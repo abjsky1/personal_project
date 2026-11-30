@@ -52,6 +52,8 @@ public class ImageProcessor {
 	private static final int MAIN_MAX_SIZE = 1280;
 	// 목록용 썸네일: 가운데를 잘라 600 × 600 정사각형으로 만든다 (목록 카드가 정사각형이라서)
 	private static final int THUMBNAIL_SIZE = 600;
+	// 썸네일을 만들 때 가운데 정사각형을 먼저 잘라 내는 사진: 긴 변이 짧은 변의 20배를 넘는 아주 가늘고 긴 사진 (JM-109, squareThumbnail)
+	private static final int THUMBNAIL_CROP_FIRST_RATIO = 20;
 	// JPEG 화질 (0~1). 0.85면 눈으로 차이가 거의 없으면서 용량은 크게 줄어든다.
 	private static final double JPEG_QUALITY = 0.85;
 	// 펼칠 때의 최대 크기: 긴 변이 이보다 긴 사진은 펼치면서 바로 2560px로 줄인다. (JM-94)
@@ -137,7 +139,7 @@ public class ImageProcessor {
 			// 6. 크기를 줄여 JPEG로 새로 저장한다.
 			// 그림(픽셀)만 새 파일로 쓰고 EXIF는 옮겨 적지 않으므로, 이 과정에서 위치 정보 등이 모두 사라진다.
 			byte[] main = toJpeg(fitWithin(rgb, MAIN_MAX_SIZE));
-			byte[] thumbnail = toJpeg(Thumbnails.of(rgb).size(THUMBNAIL_SIZE, THUMBNAIL_SIZE).crop(Positions.CENTER));
+			byte[] thumbnail = toJpeg(squareThumbnail(rgb));
 			return new ProcessedImage(main, thumbnail, metadata);
 		} catch (IOException e) {
 			// 자바의 PNG 읽기(PNGImageReader)는 펼치다 메모리가 모자라면 OutOfMemoryError를 IOException으로 감싸서 던진다 (JM-105에서 찾음).
@@ -347,6 +349,28 @@ public class ImageProcessor {
 			return Thumbnails.of(image).size(maxSize, maxSize);
 		}
 		return Thumbnails.of(image).scale(1.0);
+	}
+
+	// 목록용 썸네일: 가운데를 잘라 600 × 600 정사각형으로 만든다.
+	// 보통 사진은 crop(가운데): Thumbnailator가 짧은 변을 600에 맞춰 그림 전체를 줄이거나 키운 뒤, 가운데 600 × 600을 잘라 낸다.
+	// 그런데 아주 가늘고 긴 사진은 그림 전체를 키운 그림이 600 × (600 × 비율)이 된다 (JM-109)
+	//   예: 1 × 2560이면 600 × 1,536,000 = 9억 2천만 화소. 그림을 담을 배열의 칸 수가 int(약 21억)를 넘으면 NegativeArraySizeException,
+	//   넘지 않으면 수억에서 수십억 바이트를 한 번에 잡다가 OutOfMemoryError가 된다 → 에러 화면(500)과 에러 경보
+	//   (JPEG, RGB PNG는 화소당 바이트 3칸이라 이 예에서 넘치고, 투명 PNG를 흰 배경으로 바꾼 그림은 화소당 int 1칸이라 37억 바이트를 잡는다)
+	// 그래서 긴 변이 짧은 변의 20배를 넘으면, 가운데 정사각형(짧은 변 × 짧은 변)을 먼저 잘라 낸 뒤(sourceRegion) 600 × 600으로 맞춘다.
+	//   잘라 내는 자리는 crop과 같은 가운데다. 그림 전체를 키우지 않으므로 비율과 상관없이 메모리를 조금만 쓴다
+	//   sourceRegion은 그림을 베끼지 않고 그 자리만 가리킨다 (Thumbnailator가 BufferedImage.getSubimage로 꺼낸다)
+	// 20배까지는 전과 같이 만든다 → 휴대폰 사진, 화면 캡처, 파노라마의 썸네일은 바이트까지 그대로다.
+	//   20배일 때 키운 그림은 600 × 12,000이다 (화소당 4바이트여도 약 2,900만 바이트)
+	private Thumbnails.Builder<BufferedImage> squareThumbnail(BufferedImage image) {
+		int shortSide = Math.min(image.getWidth(), image.getHeight());
+		int longSide = Math.max(image.getWidth(), image.getHeight());
+		if (longSide > shortSide * THUMBNAIL_CROP_FIRST_RATIO) {
+			return Thumbnails.of(image)
+					.sourceRegion(Positions.CENTER, shortSide, shortSide)
+					.size(THUMBNAIL_SIZE, THUMBNAIL_SIZE);
+		}
+		return Thumbnails.of(image).size(THUMBNAIL_SIZE, THUMBNAIL_SIZE).crop(Positions.CENTER);
 	}
 
 	// 정해 둔 크기, 자르기 설정대로 JPEG 파일 내용(바이트)을 만든다.
