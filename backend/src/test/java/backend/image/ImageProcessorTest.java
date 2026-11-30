@@ -11,6 +11,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -37,6 +39,8 @@ import com.drew.metadata.exif.GpsDirectory;
 
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
+import net.coobird.thumbnailator.Thumbnails;
+import net.coobird.thumbnailator.geometry.Positions;
 
 // ImageProcessor 하나만 떼어서 검사하는 테스트 (단위 테스트 — Spring, DB 없이 빠르게 돈다)
 class ImageProcessorTest {
@@ -487,6 +491,48 @@ class ImageProcessorTest {
 		assertThat(upright.getWidth()).isEqualTo(2561);
 	}
 
+	@Test
+	void 아주_가는_사진도_썸네일을_600_정사각형으로_만든다() throws IOException {
+		// 긴 변이 짧은 변의 3000배. 펼치면 1 × 2560, 2560 × 1이 된다
+		// 전에는 썸네일을 만들다 600 × 1,536,000 그림을 만들려 해서 NegativeArraySizeException(500)이 났다 (JM-109)
+		ProcessedImage tall = processor.process(upload(TestImages.rgbPng(1, 3000)));
+		ProcessedImage wide = processor.process(upload(TestImages.jpeg(3000, 1)));
+
+		assertSize(tall.thumbnail(), 600, 600);
+		assertSize(wide.thumbnail(), 600, 600);
+		// 본 사진은 비율을 지킨 채 긴 변 1280. 짧은 변은 0이 되지 않고 1이다 (Thumbnailator가 0을 1로 올린다)
+		assertSize(tall.main(), 1, 1280);
+		assertSize(wide.main(), 1280, 1);
+	}
+
+	@Test
+	void 긴_변이_짧은_변의_20배를_넘으면_가운데_정사각형을_먼저_잘라_썸네일을_만든다() throws IOException {
+		// 2100 × 100 (21배): 가운데 100 × 100만 파랑이고 양옆은 빨강
+		ProcessedImage result = processor.process(upload(centerSquareBluePng(2100, 100)));
+
+		// 썸네일은 가운데 정사각형을 키운 것이라 한가운데와 네 귀퉁이가 모두 파랑이다 (JPEG라 값이 조금 흔들린다)
+		BufferedImage thumbnail = read(result.thumbnail());
+		for (int[] point : new int[][] {{300, 300}, {2, 2}, {597, 2}, {2, 597}, {597, 597}}) {
+			int rgb = thumbnail.getRGB(point[0], point[1]);
+			assertThat((rgb >> 16) & 0xFF).as("빨강 %s", Arrays.toString(point)).isLessThan(30);
+			assertThat(rgb & 0xFF).as("파랑 %s", Arrays.toString(point)).isGreaterThan(225);
+		}
+	}
+
+	@Test
+	void 긴_변이_짧은_변의_20배까지는_썸네일을_전과_같은_방법으로_만든다() throws IOException {
+		// 2000 × 100 (20배): 그림 전체를 600 × 12,000으로 키운 뒤 가운데 600 × 600을 잘라 낸다 (JM-109 전과 같은 방법)
+		// 보통 사진의 썸네일이 바이트까지 그대로인지 본다. 가운데를 먼저 잘라 내면 파랑과 빨강의 경계가 달라져 바이트가 다르다
+		byte[] png = centerSquareBluePng(2000, 100);
+		ProcessedImage result = processor.process(upload(png));
+
+		ByteArrayOutputStream expected = new ByteArrayOutputStream();
+		// 0.85 = ImageProcessor의 JPEG_QUALITY
+		Thumbnails.of(processor.readUpright(png, 2000)).size(600, 600).crop(Positions.CENTER)
+				.outputFormat("jpg").outputQuality(0.85).toOutputStream(expected);
+		assertThat(result.thumbnail()).isEqualTo(expected.toByteArray());
+	}
+
 	private MockMultipartFile upload(byte[] data) {
 		return new MockMultipartFile("image", "photo.jpg", "image/jpeg", data);
 	}
@@ -498,6 +544,20 @@ class ImageProcessorTest {
 
 	private BufferedImage read(byte[] data) throws IOException {
 		return ImageIO.read(new ByteArrayInputStream(data));
+	}
+
+	// 가운데 정사각형(세로 × 세로)만 파랑이고 양옆은 빨강인 가로 사진. PNG라 색이 그대로 남는다
+	private static byte[] centerSquareBluePng(int width, int height) throws IOException {
+		BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+		Graphics2D graphics = image.createGraphics();
+		graphics.setColor(Color.RED);
+		graphics.fillRect(0, 0, width, height);
+		graphics.setColor(Color.BLUE);
+		graphics.fillRect((width - height) / 2, 0, height, height);
+		graphics.dispose();
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		ImageIO.write(image, "png", out);
+		return out.toByteArray();
 	}
 
 	private void assertSize(byte[] data, int width, int height) throws IOException {

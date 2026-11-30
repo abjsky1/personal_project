@@ -568,6 +568,21 @@ class PostControllerTest {
 				.andExpect(model().attributeHasFieldErrorCode("form", "image", ErrorCode.IMAGE_DECODED_TOO_LARGE.name()));
 	}
 
+	@Test
+	void 아주_가는_사진도_글이_올라가고_사진과_썸네일이_저장된다() throws Exception {
+		// 1 × 3000 PNG: 긴 변이 짧은 변의 3000배. 전에는 썸네일을 만들다 에러 화면(500)이 됐다 (JM-109)
+		MockMultipartFile thinPng = new MockMultipartFile("image", "thin.png", "image/png", TestImages.rgbPng(1, 3000));
+
+		mockMvc.perform(multipart("/posts").file(thinPng)
+				.param("nickname", "테스터")
+				.param("password", "1234"))
+				.andExpect(status().is3xxRedirection());
+
+		Post saved = latestPost();
+		assertThat(Files.exists(Path.of("build/test-uploads", saved.getImageKey()))).isTrue();
+		assertThat(Files.exists(Path.of("build/test-uploads", saved.getThumbnailKey()))).isTrue();
+	}
+
 	// ---- 고쳐 쓰는 AI (JM-74) ----
 
 	@Test
