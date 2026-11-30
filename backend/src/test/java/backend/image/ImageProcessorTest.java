@@ -500,22 +500,24 @@ class ImageProcessorTest {
 
 		assertSize(tall.thumbnail(), 600, 600);
 		assertSize(wide.thumbnail(), 600, 600);
-		// 본 사진은 비율을 지킨 채 긴 변 1280. 짧은 변은 0이 되지 않고 1이다 (Thumbnailator가 0을 1로 올린다)
+		// 본 사진은 비율을 지킨 채 긴 변 1280이고, 짧은 변은 1이다
 		assertSize(tall.main(), 1, 1280);
 		assertSize(wide.main(), 1280, 1);
 	}
 
 	@Test
 	void 긴_변이_짧은_변의_20배를_넘으면_가운데_정사각형을_먼저_잘라_썸네일을_만든다() throws IOException {
-		// 2100 × 100 (21배): 가운데 100 × 100만 파랑이고 양옆은 빨강
-		ProcessedImage result = processor.process(upload(centerSquareBluePng(2100, 100)));
+		// 2100 × 100과 100 × 2100 (21배): 가운데 정사각형 100 × 100만 파랑이고 나머지는 빨강
+		for (byte[] png : List.of(centerSquareBluePng(2100, 100), centerSquareBluePng(100, 2100))) {
+			BufferedImage thumbnail = read(processor.process(upload(png)).thumbnail());
 
-		// 썸네일은 가운데 정사각형을 키운 것이라 한가운데와 네 귀퉁이가 모두 파랑이다 (JPEG라 값이 조금 흔들린다)
-		BufferedImage thumbnail = read(result.thumbnail());
-		for (int[] point : new int[][] {{300, 300}, {2, 2}, {597, 2}, {2, 597}, {597, 597}}) {
-			int rgb = thumbnail.getRGB(point[0], point[1]);
-			assertThat((rgb >> 16) & 0xFF).as("빨강 %s", Arrays.toString(point)).isLessThan(30);
-			assertThat(rgb & 0xFF).as("파랑 %s", Arrays.toString(point)).isGreaterThan(225);
+			// 가운데 정사각형만 키운 것이라 한가운데와 네 귀퉁이가 모두 파랑이다 (JPEG라 값이 조금 흔들린다)
+			// 전처럼 그림 전체를 키운 뒤 잘라 내면 귀퉁이에 옆의 빨강이 섞여, 빨강이 80을 넘는다
+			for (int[] point : new int[][] {{300, 300}, {0, 0}, {599, 0}, {0, 599}, {599, 599}}) {
+				int rgb = thumbnail.getRGB(point[0], point[1]);
+				assertThat((rgb >> 16) & 0xFF).as("빨강 %s", Arrays.toString(point)).isLessThan(30);
+				assertThat(rgb & 0xFF).as("파랑 %s", Arrays.toString(point)).isGreaterThan(225);
+			}
 		}
 	}
 
@@ -546,14 +548,15 @@ class ImageProcessorTest {
 		return ImageIO.read(new ByteArrayInputStream(data));
 	}
 
-	// 가운데 정사각형(세로 × 세로)만 파랑이고 양옆은 빨강인 가로 사진. PNG라 색이 그대로 남는다
+	// 가운데 정사각형(짧은 변 × 짧은 변)만 파랑이고 나머지는 빨강인 사진. PNG라 색이 그대로 남는다
 	private static byte[] centerSquareBluePng(int width, int height) throws IOException {
+		int side = Math.min(width, height);
 		BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
 		Graphics2D graphics = image.createGraphics();
 		graphics.setColor(Color.RED);
 		graphics.fillRect(0, 0, width, height);
 		graphics.setColor(Color.BLUE);
-		graphics.fillRect((width - height) / 2, 0, height, height);
+		graphics.fillRect((width - side) / 2, (height - side) / 2, side, side);
 		graphics.dispose();
 		ByteArrayOutputStream out = new ByteArrayOutputStream();
 		ImageIO.write(image, "png", out);
