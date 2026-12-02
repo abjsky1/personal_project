@@ -1,4 +1,4 @@
-package com.jjikmuk.jjikmuk
+package com.jjikmuk.app
 
 import io.flutter.embedding.android.FlutterActivity
 
