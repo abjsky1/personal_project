@@ -23,57 +23,57 @@ import jakarta.persistence.Table;
 @Table(name = "post_locations")
 public class PostLocation {
 
-	// 기본 키 = 게시글 번호. 위치는 게시글 하나에 하나뿐이라 따로 번호를 만들지 않고 게시글 번호를 그대로 쓴다.
-	@Id
-	private Long postId;
+    // 기본 키 = 게시글 번호. 위치는 게시글 하나에 하나뿐이라 따로 번호를 만들지 않고 게시글 번호를 그대로 쓴다.
+    @Id
+    private Long postId;
 
-	// @OneToOne: 게시글과 1:1 관계 / fetch = LAZY: 위치를 읽을 때 게시글까지 바로 읽어 오지는 않는다
-	// @MapsId: 위의 postId 값을 이 게시글의 id에서 가져온다 → post_id 컬럼 하나가 기본 키이자 posts를 가리키는 외래 키가 된다
-	@MapsId
-	@OneToOne(fetch = FetchType.LAZY)
-	@JoinColumn(name = "post_id")
-	private Post post;
+    // @OneToOne: 게시글과 1:1 관계 / fetch = LAZY: 위치를 읽을 때 게시글까지 바로 읽어 오지는 않는다
+    // @MapsId: 위의 postId 값을 이 게시글의 id에서 가져온다 → post_id 컬럼 하나가 기본 키이자 posts를 가리키는 외래 키가 된다
+    @MapsId
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "post_id")
+    private Post post;
 
-	// DECIMAL(9,6): 전체 9자리 중 소수점 아래 6자리 (예: 126.978012)
-	@Column(nullable = false, precision = 9, scale = 6)
-	private BigDecimal latitude;
+    // DECIMAL(9,6): 전체 9자리 중 소수점 아래 6자리 (예: 126.978012)
+    @Column(nullable = false , precision = 9 , scale = 6)
+    private BigDecimal latitude;
 
-	@Column(nullable = false, precision = 9, scale = 6)
-	private BigDecimal longitude;
+    @Column(nullable = false , precision = 9 , scale = 6)
+    private BigDecimal longitude;
 
-	// 위치를 어디서 얻었는지. 지금은 사진의 EXIF뿐이다. (나중에 브라우저 위치 기능을 쓰면 GEOLOCATION)
-	@Column(nullable = false, length = 20)
-	private String source;
+    // 위치를 어디서 얻었는지. 지금은 사진의 EXIF뿐이다. (나중에 브라우저 위치 기능을 쓰면 GEOLOCATION)
+    @Column(nullable = false , length = 20)
+    private String source;
 
-	// 사용자가 동의한 시각
-	@Column(nullable = false)
-	private Instant consentedAt;
+    // 사용자가 동의한 시각
+    @Column(nullable = false)
+    private Instant consentedAt;
 
-	protected PostLocation() {
-	}
+    protected PostLocation(){
+    }
 
-	public PostLocation(Post post, GeoPoint point, Instant consentedAt) {
-		this.post = post;
-		this.latitude = point.latitude();
-		this.longitude = point.longitude();
-		this.source = "EXIF";
-		this.consentedAt = consentedAt;
-	}
+    public PostLocation(Post post , GeoPoint point , Instant consentedAt){
+        this.post = post;
+        this.latitude = point.latitude();
+        this.longitude = point.longitude();
+        this.source = "EXIF";
+        this.consentedAt = consentedAt;
+    }
 
-	public Long getPostId() {
-		return postId;
-	}
+    public Long getPostId(){
+        return postId;
+    }
 
-	// DB의 두 컬럼을 다시 GeoPoint(값 객체) 하나로 묶어서 돌려준다.
-	public GeoPoint getPoint() {
-		return new GeoPoint(latitude, longitude);
-	}
+    // DB의 두 컬럼을 다시 GeoPoint(값 객체) 하나로 묶어서 돌려준다.
+    public GeoPoint getPoint(){
+        return new GeoPoint(latitude , longitude);
+    }
 
-	public String getSource() {
-		return source;
-	}
+    public String getSource(){
+        return source;
+    }
 
-	public Instant getConsentedAt() {
-		return consentedAt;
-	}
+    public Instant getConsentedAt(){
+        return consentedAt;
+    }
 }

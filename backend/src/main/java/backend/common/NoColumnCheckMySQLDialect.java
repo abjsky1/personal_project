@@ -13,13 +13,13 @@ import org.hibernate.engine.jdbc.dialect.spi.DialectResolutionInfo;
 // (docs/troubleshooting/2026-11-02-enum-check-constraint.md)
 public class NoColumnCheckMySQLDialect extends MySQLDialect {
 
-	// Hibernate가 DB에 접속해 알아낸 정보(MySQL 버전 등)를 이 생성자로 넘겨준다.
-	public NoColumnCheckMySQLDialect(DialectResolutionInfo info) {
-		super(info);
-	}
+    // Hibernate가 DB에 접속해 알아낸 정보(MySQL 버전 등)를 이 생성자로 넘겨준다.
+    public NoColumnCheckMySQLDialect(DialectResolutionInfo info){
+        super(info);
+    }
 
-	@Override
-	public boolean supportsColumnCheck() {
-		return false;
-	}
+    @Override
+    public boolean supportsColumnCheck(){
+        return false;
+    }
 }

@@ -24,41 +24,41 @@ import lombok.NoArgsConstructor;
 // 남기는 값은 글 번호, 플랫폼, 빌드, 앱 버전, 시각뿐이다. IP와 기기 번호는 남기지 않는다.
 // 글 번호를 외래 키로 잇지 않는다: 기록 표라서 글이 어떻게 되든 줄은 그대로 둔다 (글은 지워도 상태만 바뀐다)
 @Entity
-@Table(name = "app_post_views", indexes = @Index(name = "idx_app_post_views_post_id", columnList = "post_id"))
+@Table(name = "app_post_views" , indexes = @Index(name = "idx_app_post_views_post_id" , columnList = "post_id"))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class AppPostView {
 
-	@Id
-	@GeneratedValue(strategy = GenerationType.IDENTITY)
-	private Long id;
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
 
-	@Column(name = "post_id", nullable = false)
-	private Long postId;
+    @Column(name = "post_id" , nullable = false)
+    private Long postId;
 
-	// enum은 이름으로, 컬럼은 VARCHAR로 저장한다 (값을 더해도 저장이 실패하지 않게. Post.status와 같은 까닭)
-	@Enumerated(EnumType.STRING)
-	@JdbcTypeCode(SqlTypes.VARCHAR)
-	@Column(nullable = false, length = 10)
-	private AppAgent.Platform platform;
+    // enum은 이름으로, 컬럼은 VARCHAR로 저장한다 (값을 더해도 저장이 실패하지 않게. Post.status와 같은 까닭)
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(nullable = false , length = 10)
+    private AppAgent.Platform platform;
 
-	@Enumerated(EnumType.STRING)
-	@JdbcTypeCode(SqlTypes.VARCHAR)
-	@Column(nullable = false, length = 10)
-	private AppAgent.Build build;
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(nullable = false , length = 10)
+    private AppAgent.Build build;
 
-	// 앱 이름표의 버전 (AppAgent가 29자까지만 받는다)
-	@Column(nullable = false, length = 30)
-	private String appVersion;
+    // 앱 이름표의 버전 (AppAgent가 29자까지만 받는다)
+    @Column(nullable = false , length = 30)
+    private String appVersion;
 
-	@Column(nullable = false)
-	private Instant viewedAt;
+    @Column(nullable = false)
+    private Instant viewedAt;
 
-	public AppPostView(Long postId, AppAgent agent) {
-		this.postId = postId;
-		this.platform = agent.platform();
-		this.build = agent.build();
-		this.appVersion = agent.appVersion();
-		this.viewedAt = Instant.now();
-	}
+    public AppPostView(Long postId , AppAgent agent){
+        this.postId = postId;
+        this.platform = agent.platform();
+        this.build = agent.build();
+        this.appVersion = agent.appVersion();
+        this.viewedAt = Instant.now();
+    }
 }

@@ -14,77 +14,77 @@ import jakarta.validation.constraints.Size;
 // Controller에서 @Valid를 붙이면 검사가 실행되고, 어긋나면 message의 문장이 화면에 표시된다.
 public class PostCreateForm {
 
-	// @NotBlank: null, 빈 문자열, 공백만 있는 값을 거절한다.
-	@NotBlank(message = "닉네임을 입력해 주세요.")
-	@Size(max = 20, message = "닉네임은 20자까지 쓸 수 있어요.")
-	private String nickname;
+    // @NotBlank: null, 빈 문자열, 공백만 있는 값을 거절한다.
+    @NotBlank(message = "닉네임을 입력해 주세요.")
+    @Size(max = 20 , message = "닉네임은 20자까지 쓸 수 있어요.")
+    private String nickname;
 
-	// @Size(min, max): 글자 수 범위. 빈 값("")도 4자 미만이라 여기서 걸린다.
-	// 다만 칸이 아예 없는 요청(null)은 @Size를 통과해서, 사진을 S3에 올린 뒤 비밀번호 없이 저장하다 DB 오류(500, ERROR)가 났다 → @NotNull (JM-107)
-	@NotNull(message = "비밀번호는 4~20자로 입력해 주세요.")
-	@Size(min = 4, max = 20, message = "비밀번호는 4~20자로 입력해 주세요.")
-	private String password;
+    // @Size(min, max): 글자 수 범위. 빈 값("")도 4자 미만이라 여기서 걸린다.
+    // 다만 칸이 아예 없는 요청(null)은 @Size를 통과해서, 사진을 S3에 올린 뒤 비밀번호 없이 저장하다 DB 오류(500, ERROR)가 났다 → @NotNull (JM-107)
+    @NotNull(message = "비밀번호는 4~20자로 입력해 주세요.")
+    @Size(min = 4 , max = 20 , message = "비밀번호는 4~20자로 입력해 주세요.")
+    private String password;
 
-	@Size(max = 300, message = "메모는 300자까지 쓸 수 있어요.")
-	private String memo;
+    @Size(max = 300 , message = "메모는 300자까지 쓸 수 있어요.")
+    private String memo;
 
-	// MultipartFile: form으로 올린 파일. 파일이 있는지, 형식이 맞는지는 Controller에서 직접 검사한다.
-	private MultipartFile image;
+    // MultipartFile: form으로 올린 파일. 파일이 있는지, 형식이 맞는지는 Controller에서 직접 검사한다.
+    private MultipartFile image;
 
-	// 위치, 촬영 시각 제공 동의 (체크박스). 기본값 false = 동의하지 않음
-	private boolean locationConsent;
+    // 위치, 촬영 시각 제공 동의 (체크박스). 기본값 false = 동의하지 않음
+    private boolean locationConsent;
 
-	// 칼로리 확정 방식 (JM-74, 고쳐 쓰는 AI). 화면의 둥근 선택 칸 둘 중 하나가 온다 (AUTO, USER).
-	// 기본값은 처음부터 있던 방식(AI가 바로 확정)이다. 고르지 않고 보내도 이 값이 된다.
-	private ConfirmMode confirmMode = ConfirmMode.AUTO;
+    // 칼로리 확정 방식 (JM-74, 고쳐 쓰는 AI). 화면의 둥근 선택 칸 둘 중 하나가 온다 (AUTO, USER).
+    // 기본값은 처음부터 있던 방식(AI가 바로 확정)이다. 고르지 않고 보내도 이 값이 된다.
+    private ConfirmMode confirmMode = ConfirmMode.AUTO;
 
-	// Spring이 form 값을 채울 때 setter를, JSP가 값을 다시 보여 줄 때 getter를 쓴다.
-	public String getNickname() {
-		return nickname;
-	}
+    // Spring이 form 값을 채울 때 setter를, JSP가 값을 다시 보여 줄 때 getter를 쓴다.
+    public String getNickname(){
+        return nickname;
+    }
 
-	public void setNickname(String nickname) {
-		this.nickname = nickname;
-	}
+    public void setNickname(String nickname){
+        this.nickname = nickname;
+    }
 
-	public String getPassword() {
-		return password;
-	}
+    public String getPassword(){
+        return password;
+    }
 
-	public void setPassword(String password) {
-		this.password = password;
-	}
+    public void setPassword(String password){
+        this.password = password;
+    }
 
-	public String getMemo() {
-		return memo;
-	}
+    public String getMemo(){
+        return memo;
+    }
 
-	public void setMemo(String memo) {
-		this.memo = memo;
-	}
+    public void setMemo(String memo){
+        this.memo = memo;
+    }
 
-	public MultipartFile getImage() {
-		return image;
-	}
+    public MultipartFile getImage(){
+        return image;
+    }
 
-	public void setImage(MultipartFile image) {
-		this.image = image;
-	}
+    public void setImage(MultipartFile image){
+        this.image = image;
+    }
 
-	public ConfirmMode getConfirmMode() {
-		return confirmMode;
-	}
+    public ConfirmMode getConfirmMode(){
+        return confirmMode;
+    }
 
-	public void setConfirmMode(ConfirmMode confirmMode) {
-		this.confirmMode = confirmMode;
-	}
+    public void setConfirmMode(ConfirmMode confirmMode){
+        this.confirmMode = confirmMode;
+    }
 
-	// boolean 필드의 getter는 get 대신 is로 시작하는 것이 자바의 관례다.
-	public boolean isLocationConsent() {
-		return locationConsent;
-	}
+    // boolean 필드의 getter는 get 대신 is로 시작하는 것이 자바의 관례다.
+    public boolean isLocationConsent(){
+        return locationConsent;
+    }
 
-	public void setLocationConsent(boolean locationConsent) {
-		this.locationConsent = locationConsent;
-	}
+    public void setLocationConsent(boolean locationConsent){
+        this.locationConsent = locationConsent;
+    }
 }

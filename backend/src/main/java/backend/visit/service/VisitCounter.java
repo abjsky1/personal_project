@@ -16,17 +16,17 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class VisitCounter {
 
-	private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
+    private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
 
-	private final IpRegionResolver ipRegionResolver;
-	private final DailyRegionCountRepository dailyRegionCountRepository;
+    private final IpRegionResolver ipRegionResolver;
+    private final DailyRegionCountRepository dailyRegionCountRepository;
 
-	// 세지 못해도 화면은 그대로 나가야 해서, 예외를 밖으로 던지지 않고 경고 로그만 남긴다 (IP는 남기지 않는다)
-	public void count(VisitMetric metric, String ip) {
-		try {
-			dailyRegionCountRepository.increment(LocalDate.now(KOREA), metric.name(), ipRegionResolver.sidoOf(ip));
-		} catch (RuntimeException e) {
-			log.warn("Visit count failed: metric={}, {}", metric, e.getClass().getSimpleName());
-		}
-	}
+    // 세지 못해도 화면은 그대로 나가야 해서, 예외를 밖으로 던지지 않고 경고 로그만 남긴다 (IP는 남기지 않는다)
+    public void count(VisitMetric metric , String ip){
+        try{
+            dailyRegionCountRepository.increment(LocalDate.now(KOREA) , metric.name() , ipRegionResolver.sidoOf(ip));
+        }catch(RuntimeException e){
+            log.warn("Visit count failed: metric={}, {}" , metric , e.getClass().getSimpleName());
+        }
+    }
 }

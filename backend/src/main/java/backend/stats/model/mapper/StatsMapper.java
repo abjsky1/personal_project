@@ -25,28 +25,28 @@ import backend.stats.model.dto.VisitRegionRow;
 @Mapper
 public interface StatsMapper {
 
-	// 날짜별 글, 댓글, 피드백 수. 기록이 있는 날만 나온다.
-	List<DailyActivity> findDailyActivity(@Param("from") LocalDateTime from);
+    // 날짜별 글, 댓글, 피드백 수. 기록이 있는 날만 나온다.
+    List<DailyActivity> findDailyActivity(@Param("from") LocalDateTime from);
 
-	AnalysisCounts findAnalysisCounts(@Param("from") LocalDateTime from);
+    AnalysisCounts findAnalysisCounts(@Param("from") LocalDateTime from);
 
-	// AI 응답 시간의 95번째 백분위 (ms). 기록이 없으면 null
-	Long findLatencyP95(@Param("from") LocalDateTime from);
+    // AI 응답 시간의 95번째 백분위 (ms). 기록이 없으면 null
+    Long findLatencyP95(@Param("from") LocalDateTime from);
 
-	LocationCounts findLocationCounts(@Param("from") LocalDateTime from);
+    LocationCounts findLocationCounts(@Param("from") LocalDateTime from);
 
-	// 위치가 저장된 남아 있는 글의 좌표 (JM-85). 행정동을 찾는 데만 쓰고 내보내지 않는다
-	List<GeoPoint> findLocatedPoints(@Param("from") LocalDateTime from);
+    // 위치가 저장된 남아 있는 글의 좌표 (JM-85). 행정동을 찾는 데만 쓰고 내보내지 않는다
+    List<GeoPoint> findLocatedPoints(@Param("from") LocalDateTime from);
 
-	// IP로 본 시/도별 방문과 글 올리기의 기간 합계 (JM-86). fromDay: 기간 첫날 (한국 날짜)
-	List<VisitRegionRow> findVisitRegionCounts(@Param("fromDay") LocalDate fromDay);
+    // IP로 본 시/도별 방문과 글 올리기의 기간 합계 (JM-86). fromDay: 기간 첫날 (한국 날짜)
+    List<VisitRegionRow> findVisitRegionCounts(@Param("fromDay") LocalDate fromDay);
 
-	// 지금 남아 있는 피드백의 처리 상태별 수 (기간과 상관없이 전체)
-	FeedbackCounts findFeedbackCounts();
+    // 지금 남아 있는 피드백의 처리 상태별 수 (기간과 상관없이 전체)
+    FeedbackCounts findFeedbackCounts();
 
-	// 고쳐 쓰는 AI의 확정 통계에 쓰는 건수 (JM-75)
-	ConfirmCounts findConfirmCounts(@Param("from") LocalDateTime from);
+    // 고쳐 쓰는 AI의 확정 통계에 쓰는 건수 (JM-75)
+    ConfirmCounts findConfirmCounts(@Param("from") LocalDateTime from);
 
-	// 확정한 글의 AI 첫 답과 확정 값 (JM-75). 음식마다 무엇을 했는지는 StatsService가 JSON을 풀어 센다
-	List<ConfirmedRow> findConfirmedRows(@Param("from") LocalDateTime from);
+    // 확정한 글의 AI 첫 답과 확정 값 (JM-75). 음식마다 무엇을 했는지는 StatsService가 JSON을 풀어 센다
+    List<ConfirmedRow> findConfirmedRows(@Param("from") LocalDateTime from);
 }

@@ -5,6 +5,8 @@ plugins {
 	id 'war'
 	id 'org.springframework.boot' version '4.1.2'
 	id 'io.spring.dependency-management' version '1.1.7'
+	// Spotless: 코드 형식을 정해 둔 모양으로 맞춰 준다 (JM-122). ./gradlew spotlessApply 로 바꾸고, spotlessCheck 로 다른 곳만 알려 준다
+	id 'com.diffplug.spotless' version '8.12.0'
 }
 
 group = 'backend'
@@ -66,4 +68,15 @@ dependencies {
 
 tasks.named('test') {
 	useJUnitPlatform()
+}
+
+// 코드 형식 (JM-122): 운영자가 공부할 때 쓴 형식 (공백 4칸, if( , ){ , else는 새 줄, 쉼표 앞뒤 공백)
+// 설정은 config/eclipse-formatter.xml 하나에 두고, VS Code의 문서 서식도 같은 파일을 쓴다 (.vscode/settings.json)
+spotless {
+	// enforceCheck = false: build(CI)에서 형식 검사로 실패하지 않게 한다. 형식은 spotlessApply 로 맞추고 PR에서 본다
+	enforceCheck = false
+	java {
+		target 'src/**/*.java'
+		eclipse().configFile('config/eclipse-formatter.xml')
+	}
 }

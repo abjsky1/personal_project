@@ -4,7 +4,7 @@ package backend.comment.model.dto;
 // interface로 두면 Spring Data가 쿼리 결과(select ... as postId, ... as count)를 이 모양으로 바로 만들어 준다 (프로젝션).
 public interface CommentCount {
 
-	Long getPostId();
+    Long getPostId();
 
-	long getCount();
+    long getCount();
 }

@@ -11,11 +11,11 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class RateLimitConfig implements WebMvcConfigurer {
 
-	private final UploadRateLimitInterceptor uploadRateLimitInterceptor;
+    private final UploadRateLimitInterceptor uploadRateLimitInterceptor;
 
-	@Override
-	public void addInterceptors(InterceptorRegistry registry) {
-		// /posts 주소에만 적용한다. (GET/POST 구분은 인터셉터 안에서 한다)
-		registry.addInterceptor(uploadRateLimitInterceptor).addPathPatterns("/posts");
-	}
+    @Override
+    public void addInterceptors(InterceptorRegistry registry){
+        // /posts 주소에만 적용한다. (GET/POST 구분은 인터셉터 안에서 한다)
+        registry.addInterceptor(uploadRateLimitInterceptor).addPathPatterns("/posts");
+    }
 }

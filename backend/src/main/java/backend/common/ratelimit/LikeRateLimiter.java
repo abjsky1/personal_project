@@ -29,37 +29,37 @@ import lombok.extern.slf4j.Slf4j;
 @Component
 public class LikeRateLimiter {
 
-	private final int perMinute;
-	private final int perDay;
+    private final int perMinute;
+    private final int perDay;
 
-	// 글 번호별 양동이. 하루 동안 좋아요가 없던 글의 양동이는 자동으로 지운다 → 메모리가 끝없이 늘지 않는다.
-	private final Cache<Long, Bucket> buckets = Caffeine.newBuilder()
-			.expireAfterAccess(Duration.ofDays(1))
-			.maximumSize(100_000)
-			.build();
+    // 글 번호별 양동이. 하루 동안 좋아요가 없던 글의 양동이는 자동으로 지운다 → 메모리가 끝없이 늘지 않는다.
+    private final Cache<Long,Bucket> buckets = Caffeine.newBuilder()
+            .expireAfterAccess(Duration.ofDays(1))
+            .maximumSize(100_000)
+            .build();
 
-	public LikeRateLimiter(
-			@Value("${app.rate-limit.like-per-post-per-minute}") int perMinute,
-			@Value("${app.rate-limit.like-per-post-per-day}") int perDay) {
-		this.perMinute = perMinute;
-		this.perDay = perDay;
-	}
+    public LikeRateLimiter(
+            @Value("${app.rate-limit.like-per-post-per-minute}") int perMinute ,
+            @Value("${app.rate-limit.like-per-post-per-day}") int perDay){
+        this.perMinute = perMinute;
+        this.perDay = perDay;
+    }
 
-	// 통과하면 그냥 돌아오고, 이 글의 한도를 넘었으면 TOO_MANY_LIKES 예외(429)를 던진다.
-	public void check(Long postId) {
-		// get(키, 없을 때 만드는 방법): 이 글의 양동이가 없으면 새로 만들어 넣고, 있으면 그대로 꺼낸다.
-		Bucket bucket = buckets.get(postId, key -> newBucket());
-		if (!bucket.tryConsume(1)) {
-			log.warn("Like rate limited: postId={}", postId);
-			throw new BusinessException(ErrorCode.TOO_MANY_LIKES);
-		}
-	}
+    // 통과하면 그냥 돌아오고, 이 글의 한도를 넘었으면 TOO_MANY_LIKES 예외(429)를 던진다.
+    public void check(Long postId){
+        // get(키, 없을 때 만드는 방법): 이 글의 양동이가 없으면 새로 만들어 넣고, 있으면 그대로 꺼낸다.
+        Bucket bucket = buckets.get(postId , key -> newBucket());
+        if(!bucket.tryConsume(1)){
+            log.warn("Like rate limited: postId={}" , postId);
+            throw new BusinessException(ErrorCode.TOO_MANY_LIKES);
+        }
+    }
 
-	// 1분 양동이는 조금씩 계속 채우고, 하루 양동이는 하루가 지나면 한꺼번에 채운다 (UploadRateLimitInterceptor와 같음)
-	private Bucket newBucket() {
-		return Bucket.builder()
-				.addLimit(limit -> limit.capacity(perMinute).refillGreedy(perMinute, Duration.ofMinutes(1)))
-				.addLimit(limit -> limit.capacity(perDay).refillIntervally(perDay, Duration.ofDays(1)))
-				.build();
-	}
+    // 1분 양동이는 조금씩 계속 채우고, 하루 양동이는 하루가 지나면 한꺼번에 채운다 (UploadRateLimitInterceptor와 같음)
+    private Bucket newBucket(){
+        return Bucket.builder()
+                .addLimit(limit -> limit.capacity(perMinute).refillGreedy(perMinute , Duration.ofMinutes(1)))
+                .addLimit(limit -> limit.capacity(perDay).refillIntervally(perDay , Duration.ofDays(1)))
+                .build();
+    }
 }

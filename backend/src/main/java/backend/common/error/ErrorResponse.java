@@ -14,13 +14,13 @@ import backend.common.logging.TraceIdFilter;
 // code: 프론트가 에러를 구분할 때 쓰는 이름 (ErrorCode의 이름)
 // message: 사용자에게 그대로 보여 줘도 되는 문장
 // traceId: 이 요청의 번호. 사용자가 이 번호를 알려 주면 서버 로그에서 같은 번호로 원인을 찾을 수 있다.
-public record ErrorResponse(String code, String message, String traceId) {
+public record ErrorResponse(String code , String message , String traceId) {
 
-	// ErrorCode 하나로 응답 객체를 만든다.
-	// static 메서드라 new 없이 ErrorResponse.of(ErrorCode.NOT_FOUND)처럼 부른다.
-	public static ErrorResponse of(ErrorCode errorCode) {
-		// name(): enum 값의 이름을 문자열로 준다 (ErrorCode.NOT_FOUND → "NOT_FOUND")
-		// traceId는 TraceIdFilter가 요청 시작 때 MDC에 적어 둔 값을 꺼낸다.
-		return new ErrorResponse(errorCode.name(), errorCode.getMessage(), MDC.get(TraceIdFilter.TRACE_ID_KEY));
-	}
+    // ErrorCode 하나로 응답 객체를 만든다.
+    // static 메서드라 new 없이 ErrorResponse.of(ErrorCode.NOT_FOUND)처럼 부른다.
+    public static ErrorResponse of(ErrorCode errorCode){
+        // name(): enum 값의 이름을 문자열로 준다 (ErrorCode.NOT_FOUND → "NOT_FOUND")
+        // traceId는 TraceIdFilter가 요청 시작 때 MDC에 적어 둔 값을 꺼낸다.
+        return new ErrorResponse(errorCode.name() , errorCode.getMessage() , MDC.get(TraceIdFilter.TRACE_ID_KEY));
+    }
 }

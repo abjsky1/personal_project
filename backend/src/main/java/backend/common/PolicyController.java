@@ -10,23 +10,23 @@ import org.springframework.web.bind.annotation.GetMapping;
 @Controller
 public class PolicyController {
 
-	private final String contactEmail;
+    private final String contactEmail;
 
-	public PolicyController(@Value("${app.contact-email}") String contactEmail) {
-		this.contactEmail = contactEmail;
-	}
+    public PolicyController(@Value("${app.contact-email}") String contactEmail){
+        this.contactEmail = contactEmail;
+    }
 
-	// 이용약관 (S3-4)
-	@GetMapping("/terms")
-	public String terms(Model model) {
-		model.addAttribute("contactEmail", contactEmail);
-		return "common/terms";
-	}
+    // 이용약관 (S3-4)
+    @GetMapping("/terms")
+    public String terms(Model model){
+        model.addAttribute("contactEmail" , contactEmail);
+        return "common/terms";
+    }
 
-	// 개인정보처리방침
-	@GetMapping("/privacy")
-	public String privacy(Model model) {
-		model.addAttribute("contactEmail", contactEmail);
-		return "common/privacy";
-	}
+    // 개인정보처리방침
+    @GetMapping("/privacy")
+    public String privacy(Model model){
+        model.addAttribute("contactEmail" , contactEmail);
+        return "common/privacy";
+    }
 }

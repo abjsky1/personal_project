@@ -27,180 +27,180 @@ import jakarta.persistence.Table;
 // 인덱스 image_key, thumbnail_key: 사진 주소(/images/파일이름)마다 그 사진의 글을 찾는다 (JM-95, PhotoVisibility).
 //   색인이 없으면 글을 모두 훑는다: 글 10만 개에서 13 ~ 25 ms, 색인 둘이면 0.3 ms (로컬 MySQL, 기록 저장소 JM-95)
 @Entity
-@Table(name = "posts", indexes = {
-		@Index(name = "idx_posts_status_id", columnList = "status, id"),
-		@Index(name = "idx_posts_image_key", columnList = "image_key"),
-		@Index(name = "idx_posts_thumbnail_key", columnList = "thumbnail_key") })
+@Table(name = "posts" , indexes = {
+        @Index(name = "idx_posts_status_id" , columnList = "status, id"),
+        @Index(name = "idx_posts_image_key" , columnList = "image_key"),
+        @Index(name = "idx_posts_thumbnail_key" , columnList = "thumbnail_key")})
 public class Post {
 
-	// @Id: 기본 키(PK) / IDENTITY: 번호는 MySQL의 AUTO_INCREMENT가 1, 2, 3...으로 매긴다.
-	@Id
-	@GeneratedValue(strategy = GenerationType.IDENTITY)
-	private Long id;
+    // @Id: 기본 키(PK) / IDENTITY: 번호는 MySQL의 AUTO_INCREMENT가 1, 2, 3...으로 매긴다.
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
 
-	// nullable = false → NOT NULL, length = 20 → VARCHAR(20)
-	@Column(nullable = false, length = 20)
-	private String nickname;
+    // nullable = false → NOT NULL, length = 20 → VARCHAR(20)
+    @Column(nullable = false , length = 20)
+    private String nickname;
 
-	// 비밀번호 원문은 저장하지 않고, BCrypt로 바꾼 값(해시)만 저장한다. 해시에서 원래 비밀번호를 되돌릴 수 없다.
-	@Column(nullable = false, length = 100)
-	private String passwordHash;
+    // 비밀번호 원문은 저장하지 않고, BCrypt로 바꾼 값(해시)만 저장한다. 해시에서 원래 비밀번호를 되돌릴 수 없다.
+    @Column(nullable = false , length = 100)
+    private String passwordHash;
 
-	// 메모는 선택이라 비어 있을 수 있다 (nullable 기본값이 true)
-	@Column(length = 300)
-	private String memo;
+    // 메모는 선택이라 비어 있을 수 있다 (nullable 기본값이 true)
+    @Column(length = 300)
+    private String memo;
 
-	// 저장한 사진 파일의 이름 (사진 파일 자체는 DB가 아니라 uploads 폴더에 있다)
-	// imageKey: 긴 변 1280px 사진 (상세 화면) / thumbnailKey: 600 × 600 썸네일 (목록)
-	@Column(nullable = false)
-	private String imageKey;
+    // 저장한 사진 파일의 이름 (사진 파일 자체는 DB가 아니라 uploads 폴더에 있다)
+    // imageKey: 긴 변 1280px 사진 (상세 화면) / thumbnailKey: 600 × 600 썸네일 (목록)
+    @Column(nullable = false)
+    private String imageKey;
 
-	@Column(nullable = false)
-	private String thumbnailKey;
+    @Column(nullable = false)
+    private String thumbnailKey;
 
-	// 사진을 찍은 시각 (EXIF). 위치 제공에 동의했고 사진에 정보가 있을 때만 채워진다. 식사 시간대 분석용
-	private Instant photoTakenAt;
+    // 사진을 찍은 시각 (EXIF). 위치 제공에 동의했고 사진에 정보가 있을 때만 채워진다. 식사 시간대 분석용
+    private Instant photoTakenAt;
 
-	// @Enumerated(STRING): enum을 숫자(0, 1, 2) 대신 이름("ACTIVE")으로 저장한다.
-	// 숫자로 저장하면 나중에 enum 순서를 바꿨을 때 기존 데이터의 의미가 바뀌어 버린다.
-	// @JdbcTypeCode(VARCHAR): 컬럼을 MySQL의 ENUM 타입이 아닌 VARCHAR로 만든다.
-	// 그냥 두면 ENUM('ACTIVE', ...)으로 만들어지는데, 나중에 상태를 하나 추가하면 ddl-auto=update가 기존 컬럼을 고치지 않아서 저장이 실패한다.
-	// (같은 이유로 CHECK 제약도 만들지 않는다: NoColumnCheckMySQLDialect)
-	@Enumerated(EnumType.STRING)
-	@JdbcTypeCode(SqlTypes.VARCHAR)
-	@Column(nullable = false, length = 30)
-	private PostStatus status;
+    // @Enumerated(STRING): enum을 숫자(0, 1, 2) 대신 이름("ACTIVE")으로 저장한다.
+    // 숫자로 저장하면 나중에 enum 순서를 바꿨을 때 기존 데이터의 의미가 바뀌어 버린다.
+    // @JdbcTypeCode(VARCHAR): 컬럼을 MySQL의 ENUM 타입이 아닌 VARCHAR로 만든다.
+    // 그냥 두면 ENUM('ACTIVE', ...)으로 만들어지는데, 나중에 상태를 하나 추가하면 ddl-auto=update가 기존 컬럼을 고치지 않아서 저장이 실패한다.
+    // (같은 이유로 CHECK 제약도 만들지 않는다: NoColumnCheckMySQLDialect)
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(nullable = false , length = 30)
+    private PostStatus status;
 
-	// Instant: 시간대와 상관없는 "한 시점". DB에는 UTC(세계 표준시)로 저장하고, 화면에 보여 줄 때 한국 시간으로 바꾼다.
-	@Column(nullable = false)
-	private Instant createdAt;
+    // Instant: 시간대와 상관없는 "한 시점". DB에는 UTC(세계 표준시)로 저장하고, 화면에 보여 줄 때 한국 시간으로 바꾼다.
+    @Column(nullable = false)
+    private Instant createdAt;
 
-	// 삭제(상태 변경)된 시각. 삭제 전에는 비어 있다(null).
-	private Instant deletedAt;
+    // 삭제(상태 변경)된 시각. 삭제 전에는 비어 있다(null).
+    private Instant deletedAt;
 
-	// 좋아요 수와 조회수 (JM-59, JM-72). 숫자만 둔다: 가입이 없는 서비스라 누가 눌렀는지, 누가 봤는지는 저장하지 않는다.
-	// 값을 올리는 것은 이 클래스가 아니라 PostRepository의 UPDATE 한 줄이 한다 (여러 명이 동시에 눌러도 숫자를 잃지 않게).
-	// @ColumnDefault("0"): 컬럼을 만들 때 DEFAULT 0을 붙인다. 이미 글이 있는 테이블에 NOT NULL 컬럼을 더하려면
-	// 예전 글에 채울 값이 있어야 하는데, 이 기본값 덕분에 ddl-auto=update가 컬럼을 더할 때 예전 글들이 0으로 채워진다.
-	@ColumnDefault("0")
-	@Column(nullable = false)
-	private int likeCount;
+    // 좋아요 수와 조회수 (JM-59, JM-72). 숫자만 둔다: 가입이 없는 서비스라 누가 눌렀는지, 누가 봤는지는 저장하지 않는다.
+    // 값을 올리는 것은 이 클래스가 아니라 PostRepository의 UPDATE 한 줄이 한다 (여러 명이 동시에 눌러도 숫자를 잃지 않게).
+    // @ColumnDefault("0"): 컬럼을 만들 때 DEFAULT 0을 붙인다. 이미 글이 있는 테이블에 NOT NULL 컬럼을 더하려면
+    // 예전 글에 채울 값이 있어야 하는데, 이 기본값 덕분에 ddl-auto=update가 컬럼을 더할 때 예전 글들이 0으로 채워진다.
+    @ColumnDefault("0")
+    @Column(nullable = false)
+    private int likeCount;
 
-	@ColumnDefault("0")
-	@Column(nullable = false)
-	private int viewCount;
+    @ColumnDefault("0")
+    @Column(nullable = false)
+    private int viewCount;
 
-	// 운영자가 사진을 확인하고 올린 시각 (JM-80, 사진 검토). 검토할 일이 없었거나 아직 올리지 않았으면 비어 있다(null).
-	// 사진을 가릴지는 이 값과 AI 분석 결과로 정한다 (아래 isPhotoHeld). "검토 중" 칸을 따로 두지 않아서 두 값이 어긋날 일이 없다.
-	// 빈 값을 허용하는 컬럼이라 ddl-auto=update가 예전 글에는 null로 더한다 → 배포 전에 AI가 음식이 아니라고 본 글도 바로 검토 중이 된다
-	private Instant photoApprovedAt;
+    // 운영자가 사진을 확인하고 올린 시각 (JM-80, 사진 검토). 검토할 일이 없었거나 아직 올리지 않았으면 비어 있다(null).
+    // 사진을 가릴지는 이 값과 AI 분석 결과로 정한다 (아래 isPhotoHeld). "검토 중" 칸을 따로 두지 않아서 두 값이 어긋날 일이 없다.
+    // 빈 값을 허용하는 컬럼이라 ddl-auto=update가 예전 글에는 null로 더한다 → 배포 전에 AI가 음식이 아니라고 본 글도 바로 검토 중이 된다
+    private Instant photoApprovedAt;
 
-	// JPA는 DB에서 읽은 값을 채울 때 빈 객체부터 만들기 때문에, 매개변수 없는 생성자가 꼭 있어야 한다.
-	// protected: 우리 코드에서는 실수로 빈 게시글을 만들지 못하게 막는다.
-	protected Post() {
-	}
+    // JPA는 DB에서 읽은 값을 채울 때 빈 객체부터 만들기 때문에, 매개변수 없는 생성자가 꼭 있어야 한다.
+    // protected: 우리 코드에서는 실수로 빈 게시글을 만들지 못하게 막는다.
+    protected Post(){
+    }
 
-	// 새 글을 만들 때 쓰는 생성자. 상태와 작성 시각은 여기서 정해서, 빠뜨릴 수 없게 한다.
-	public Post(String nickname, String passwordHash, String memo, String imageKey, String thumbnailKey, Instant photoTakenAt) {
-		this.nickname = nickname;
-		this.passwordHash = passwordHash;
-		this.memo = memo;
-		this.imageKey = imageKey;
-		this.thumbnailKey = thumbnailKey;
-		this.photoTakenAt = photoTakenAt;
-		this.status = PostStatus.ACTIVE;
-		this.createdAt = Instant.now();
-	}
+    // 새 글을 만들 때 쓰는 생성자. 상태와 작성 시각은 여기서 정해서, 빠뜨릴 수 없게 한다.
+    public Post(String nickname , String passwordHash , String memo , String imageKey , String thumbnailKey , Instant photoTakenAt){
+        this.nickname = nickname;
+        this.passwordHash = passwordHash;
+        this.memo = memo;
+        this.imageKey = imageKey;
+        this.thumbnailKey = thumbnailKey;
+        this.photoTakenAt = photoTakenAt;
+        this.status = PostStatus.ACTIVE;
+        this.createdAt = Instant.now();
+    }
 
-	// 작성자 삭제: DB에서 지우지 않고 상태만 바꾼다. (기획서 5.1절)
-	// 엔티티의 값만 바꾸면, @Transactional이 끝날 때 JPA가 바뀐 것을 알아채고 UPDATE를 실행한다 (변경 감지).
-	// → save()를 따로 부르지 않아도 된다.
-	public void deleteByAuthor() {
-		this.status = PostStatus.DELETED_BY_AUTHOR;
-		this.deletedAt = Instant.now();
-	}
+    // 작성자 삭제: DB에서 지우지 않고 상태만 바꾼다. (기획서 5.1절)
+    // 엔티티의 값만 바꾸면, @Transactional이 끝날 때 JPA가 바뀐 것을 알아채고 UPDATE를 실행한다 (변경 감지).
+    // → save()를 따로 부르지 않아도 된다.
+    public void deleteByAuthor(){
+        this.status = PostStatus.DELETED_BY_AUTHOR;
+        this.deletedAt = Instant.now();
+    }
 
-	// 운영자 삭제 (관리자 API). 누가 지웠는지 상태로 구분된다.
-	public void deleteByAdmin() {
-		this.status = PostStatus.DELETED_BY_ADMIN;
-		this.deletedAt = Instant.now();
-	}
+    // 운영자 삭제 (관리자 API). 누가 지웠는지 상태로 구분된다.
+    public void deleteByAdmin(){
+        this.status = PostStatus.DELETED_BY_ADMIN;
+        this.deletedAt = Instant.now();
+    }
 
-	// 메모 수정 (JM-53, 지인 피드백 7번): 작성자가 비밀번호를 확인받고 메모를 고친다. null이면 메모 없음.
-	// 고칠 수 있는 값은 메모뿐이다 (운영자 결정). 사진, 닉네임, 작성 시각은 바꾸는 메서드를 두지 않는다.
-	public void changeMemo(String memo) {
-		this.memo = memo;
-	}
+    // 메모 수정 (JM-53, 지인 피드백 7번): 작성자가 비밀번호를 확인받고 메모를 고친다. null이면 메모 없음.
+    // 고칠 수 있는 값은 메모뿐이다 (운영자 결정). 사진, 닉네임, 작성 시각은 바꾸는 메서드를 두지 않는다.
+    public void changeMemo(String memo){
+        this.memo = memo;
+    }
 
-	// 사진 검토 (JM-80): AI가 음식이 아니라고 본 글은 운영자가 확인하고 올리기 전까지 사진을 가린다.
-	// 피드와 글 화면에는 사진 대신 "관리자가 사진을 검토 중입니다"가 보이고, 운영자는 관리자 화면에서 올리거나 지운다.
-	// analysisStatus: 이 글의 AI 분석 상태. 분석 기록이 없는 옛날 글(null)과 분석 중, 실패한 글은 가리지 않는다
-	public boolean isPhotoHeld(AnalysisStatus analysisStatus) {
-		return isPhotoHeld(analysisStatus, photoApprovedAt);
-	}
+    // 사진 검토 (JM-80): AI가 음식이 아니라고 본 글은 운영자가 확인하고 올리기 전까지 사진을 가린다.
+    // 피드와 글 화면에는 사진 대신 "관리자가 사진을 검토 중입니다"가 보이고, 운영자는 관리자 화면에서 올리거나 지운다.
+    // analysisStatus: 이 글의 AI 분석 상태. 분석 기록이 없는 옛날 글(null)과 분석 중, 실패한 글은 가리지 않는다
+    public boolean isPhotoHeld(AnalysisStatus analysisStatus){
+        return isPhotoHeld(analysisStatus , photoApprovedAt);
+    }
 
-	// 위와 같은 기준을 글 객체 없이 쓴다: 사진 주소(JM-95, PhotoVisibility)는 사진 요청마다 글을 엔티티로 읽지 않고 두 값만 읽는다.
-	// static: Post.isPhotoHeld(분석 상태, 올린 시각)로 부른다. 기준을 여기 한 곳에만 둬서 피드와 사진 주소가 어긋나지 않게 한다
-	public static boolean isPhotoHeld(AnalysisStatus analysisStatus, Instant photoApprovedAt) {
-		return analysisStatus == AnalysisStatus.NOT_FOOD && photoApprovedAt == null;
-	}
+    // 위와 같은 기준을 글 객체 없이 쓴다: 사진 주소(JM-95, PhotoVisibility)는 사진 요청마다 글을 엔티티로 읽지 않고 두 값만 읽는다.
+    // static: Post.isPhotoHeld(분석 상태, 올린 시각)로 부른다. 기준을 여기 한 곳에만 둬서 피드와 사진 주소가 어긋나지 않게 한다
+    public static boolean isPhotoHeld(AnalysisStatus analysisStatus , Instant photoApprovedAt){
+        return analysisStatus == AnalysisStatus.NOT_FOOD && photoApprovedAt == null;
+    }
 
-	// 운영자가 사진을 확인하고 피드에 보이게 한다 (관리자 화면의 "올리기", 운영자 API). 한 번 올린 사진은 다시 가리지 않는다
-	public void approvePhoto() {
-		this.photoApprovedAt = Instant.now();
-	}
+    // 운영자가 사진을 확인하고 피드에 보이게 한다 (관리자 화면의 "올리기", 운영자 API). 한 번 올린 사진은 다시 가리지 않는다
+    public void approvePhoto(){
+        this.photoApprovedAt = Instant.now();
+    }
 
-	// 값을 꺼내는 메서드(getter)만 두고 값을 바꾸는 메서드(setter)는 두지 않는다.
-	// → 값을 바꾸는 일은 위의 deleteByAuthor(), changeMemo()처럼 이름이 분명한 메서드로만 하게 한다.
-	public Long getId() {
-		return id;
-	}
+    // 값을 꺼내는 메서드(getter)만 두고 값을 바꾸는 메서드(setter)는 두지 않는다.
+    // → 값을 바꾸는 일은 위의 deleteByAuthor(), changeMemo()처럼 이름이 분명한 메서드로만 하게 한다.
+    public Long getId(){
+        return id;
+    }
 
-	public String getNickname() {
-		return nickname;
-	}
+    public String getNickname(){
+        return nickname;
+    }
 
-	public String getPasswordHash() {
-		return passwordHash;
-	}
+    public String getPasswordHash(){
+        return passwordHash;
+    }
 
-	public String getMemo() {
-		return memo;
-	}
+    public String getMemo(){
+        return memo;
+    }
 
-	public String getImageKey() {
-		return imageKey;
-	}
+    public String getImageKey(){
+        return imageKey;
+    }
 
-	public String getThumbnailKey() {
-		return thumbnailKey;
-	}
+    public String getThumbnailKey(){
+        return thumbnailKey;
+    }
 
-	public Instant getPhotoTakenAt() {
-		return photoTakenAt;
-	}
+    public Instant getPhotoTakenAt(){
+        return photoTakenAt;
+    }
 
-	public PostStatus getStatus() {
-		return status;
-	}
+    public PostStatus getStatus(){
+        return status;
+    }
 
-	public Instant getCreatedAt() {
-		return createdAt;
-	}
+    public Instant getCreatedAt(){
+        return createdAt;
+    }
 
-	public Instant getDeletedAt() {
-		return deletedAt;
-	}
+    public Instant getDeletedAt(){
+        return deletedAt;
+    }
 
-	public int getLikeCount() {
-		return likeCount;
-	}
+    public int getLikeCount(){
+        return likeCount;
+    }
 
-	public int getViewCount() {
-		return viewCount;
-	}
+    public int getViewCount(){
+        return viewCount;
+    }
 
-	public Instant getPhotoApprovedAt() {
-		return photoApprovedAt;
-	}
+    public Instant getPhotoApprovedAt(){
+        return photoApprovedAt;
+    }
 }

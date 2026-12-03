@@ -30,36 +30,36 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class DailyRegionCount {
 
-	// 한국 날짜
-	@Id
-	@Column(name = "stat_day")
-	private LocalDate statDay;
+    // 한국 날짜
+    @Id
+    @Column(name = "stat_day")
+    private LocalDate statDay;
 
-	// @JdbcTypeCode(VARCHAR): MySQL의 enum 칸이 아니라 글자 칸으로 만든다. enum 칸은 ddl-auto=update가 고치지 않아서
-	// 나중에 종류를 더하면 DB가 저장을 거절한다 (다른 상태 칸과 같은 방식, docs/troubleshooting/2026-11-02-enum-check-constraint.md)
-	@Id
-	@Enumerated(EnumType.STRING)
-	@JdbcTypeCode(SqlTypes.VARCHAR)
-	@Column(length = 10)
-	private VisitMetric metric;
+    // @JdbcTypeCode(VARCHAR): MySQL의 enum 칸이 아니라 글자 칸으로 만든다. enum 칸은 ddl-auto=update가 고치지 않아서
+    // 나중에 종류를 더하면 DB가 저장을 거절한다 (다른 상태 칸과 같은 방식, docs/troubleshooting/2026-11-02-enum-check-constraint.md)
+    @Id
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(length = 10)
+    private VisitMetric metric;
 
-	// 시/도 이름, 해외, 알 수 없음 (Sido)
-	@Id
-	@Column(length = 20)
-	private String region;
+    // 시/도 이름, 해외, 알 수 없음 (Sido)
+    @Id
+    @Column(length = 20)
+    private String region;
 
-	@Column(name = "hit_count", nullable = false)
-	private long hitCount;
+    @Column(name = "hit_count" , nullable = false)
+    private long hitCount;
 
-	// 기본 키가 칸 세 개(날짜, 종류, 시/도)라서 키를 담는 클래스를 따로 둔다. JPA가 기본 생성자와 equals, hashCode를 요구한다
-	@Getter
-	@NoArgsConstructor
-	@AllArgsConstructor
-	@EqualsAndHashCode
-	public static class Key implements Serializable {
+    // 기본 키가 칸 세 개(날짜, 종류, 시/도)라서 키를 담는 클래스를 따로 둔다. JPA가 기본 생성자와 equals, hashCode를 요구한다
+    @Getter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @EqualsAndHashCode
+    public static class Key implements Serializable {
 
-		private LocalDate statDay;
-		private VisitMetric metric;
-		private String region;
-	}
+        private LocalDate statDay;
+        private VisitMetric metric;
+        private String region;
+    }
 }

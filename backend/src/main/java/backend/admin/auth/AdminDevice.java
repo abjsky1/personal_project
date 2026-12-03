@@ -16,57 +16,57 @@ import jakarta.persistence.Table;
 @Table(name = "admin_device")
 public class AdminDevice {
 
-	public static final long ID = 1L;
+    public static final long ID = 1L;
 
-	@Id
-	private Long id;
+    @Id
+    private Long id;
 
-	// 기기 쿠키 값의 SHA-256 해시 (16진수 64글자)
-	@Column(nullable = false, length = 64)
-	private String tokenHash;
+    // 기기 쿠키 값의 SHA-256 해시 (16진수 64글자)
+    @Column(nullable = false , length = 64)
+    private String tokenHash;
 
-	// 등록한 기기를 사람이 알아보기 위한 이름 (예: "Windows, Chrome"). 브라우저가 보낸 정보로 만든다
-	@Column(nullable = false, length = 100)
-	private String label;
+    // 등록한 기기를 사람이 알아보기 위한 이름 (예: "Windows, Chrome"). 브라우저가 보낸 정보로 만든다
+    @Column(nullable = false , length = 100)
+    private String label;
 
-	@Column(nullable = false)
-	private Instant createdAt;
+    @Column(nullable = false)
+    private Instant createdAt;
 
-	// 마지막으로 이 기기에서 들어온 때
-	private Instant lastUsedAt;
+    // 마지막으로 이 기기에서 들어온 때
+    private Instant lastUsedAt;
 
-	protected AdminDevice() {
-	}
+    protected AdminDevice(){
+    }
 
-	public AdminDevice(String tokenHash, String label) {
-		this.id = ID;
-		this.tokenHash = tokenHash;
-		this.label = label;
-		this.createdAt = Instant.now();
-		this.lastUsedAt = this.createdAt;
-	}
+    public AdminDevice(String tokenHash , String label){
+        this.id = ID;
+        this.tokenHash = tokenHash;
+        this.label = label;
+        this.createdAt = Instant.now();
+        this.lastUsedAt = this.createdAt;
+    }
 
-	public void markUsed() {
-		this.lastUsedAt = Instant.now();
-	}
+    public void markUsed(){
+        this.lastUsedAt = Instant.now();
+    }
 
-	public Long getId() {
-		return id;
-	}
+    public Long getId(){
+        return id;
+    }
 
-	public String getTokenHash() {
-		return tokenHash;
-	}
+    public String getTokenHash(){
+        return tokenHash;
+    }
 
-	public String getLabel() {
-		return label;
-	}
+    public String getLabel(){
+        return label;
+    }
 
-	public Instant getCreatedAt() {
-		return createdAt;
-	}
+    public Instant getCreatedAt(){
+        return createdAt;
+    }
 
-	public Instant getLastUsedAt() {
-		return lastUsedAt;
-	}
+    public Instant getLastUsedAt(){
+        return lastUsedAt;
+    }
 }

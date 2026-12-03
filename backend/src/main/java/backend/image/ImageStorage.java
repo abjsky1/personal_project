@@ -10,9 +10,9 @@ import java.util.Optional;
 // → 저장 장소를 바꿔도 사용하는 코드는 고치지 않아도 된다.
 public interface ImageStorage {
 
-	// JPEG 파일 내용을 저장하고, 저장한 파일 이름(key)을 돌려준다. (예: 3f2a9c1e-....jpg)
-	String saveJpeg(byte[] jpeg);
+    // JPEG 파일 내용을 저장하고, 저장한 파일 이름(key)을 돌려준다. (예: 3f2a9c1e-....jpg)
+    String saveJpeg(byte[] jpeg);
 
-	// key에 해당하는 사진 파일 내용을 꺼낸다. 없으면 비어 있는 Optional
-	Optional<byte[]> load(String key);
+    // key에 해당하는 사진 파일 내용을 꺼낸다. 없으면 비어 있는 Optional
+    Optional<byte[]> load(String key);
 }

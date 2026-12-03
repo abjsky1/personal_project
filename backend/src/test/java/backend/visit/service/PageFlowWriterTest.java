@@ -27,34 +27,34 @@ import backend.visit.model.vo.VisitEntry;
 @SpringBootTest
 class PageFlowWriterTest {
 
-	private final long visitKey = new SecureRandom().nextLong() & Long.MAX_VALUE;
+    private final long visitKey = new SecureRandom().nextLong() & Long.MAX_VALUE;
 
-	@Autowired
-	private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
-	@AfterEach
-	void cleanUp() {
-		jdbcTemplate.update("DELETE FROM page_views WHERE visit_key = ?", visitKey);
-	}
+    @AfterEach
+    void cleanUp(){
+        jdbcTemplate.update("DELETE FROM page_views WHERE visit_key = ?" , visitKey);
+    }
 
-	@Test
-	void 일꾼_스레드가_트랜잭션_없이_저장해도_줄이_남는다() throws Exception {
-		PageFlowRecorder recorder = new PageFlowRecorder(jdbcTemplate, 10, 1000, Clock.system(ZoneId.of("Asia/Seoul")), 5000);
-		VisitEntry entry = new VisitEntry(ClientApp.KAKAOTALK, "www.google.com", "instagram", "bio", "writer-test", "fbclid");
+    @Test
+    void 일꾼_스레드가_트랜잭션_없이_저장해도_줄이_남는다() throws Exception{
+        PageFlowRecorder recorder = new PageFlowRecorder(jdbcTemplate , 10 , 1000 , Clock.system(ZoneId.of("Asia/Seoul")) , 5000);
+        VisitEntry entry = new VisitEntry(ClientApp.KAKAOTALK , "www.google.com" , "instagram" , "bio" , "writer-test" , "fbclid");
 
-		recorder.record(new PageView(visitKey, 1, Screen.FEED, 1L, null, Device.MOBILE, entry));
-		recorder.record(new PageView(visitKey, 2, Screen.POST, 7L, Screen.FEED, Device.MOBILE, null));
-		recorder.stop();
+        recorder.record(new PageView(visitKey , 1 , Screen.FEED , 1L , null , Device.MOBILE , entry));
+        recorder.record(new PageView(visitKey , 2 , Screen.POST , 7L , Screen.FEED , Device.MOBILE , null));
+        recorder.stop();
 
-		List<Map<String, Object>> rows = jdbcTemplate.queryForList("SELECT * FROM page_views WHERE visit_key = ? ORDER BY seq", visitKey);
-		assertThat(rows).hasSize(2);
-		assertThat(rows.get(0)).containsEntry("screen", "FEED").containsEntry("app", "KAKAOTALK").containsEntry("ref_host", "www.google.com")
-				.containsEntry("utm_source", "instagram").containsEntry("utm_medium", "bio").containsEntry("utm_campaign", "writer-test")
-				.containsEntry("click_id", "fbclid");
-		assertThat(rows.get(1)).containsEntry("seq", 2).containsEntry("screen", "POST").containsEntry("target", 7L)
-				.containsEntry("prev_screen", "FEED");
-		Long secondsAgo = jdbcTemplate.queryForObject("SELECT MAX(ABS(TIMESTAMPDIFF(SECOND, viewed_at, UTC_TIMESTAMP(6)))) "
-				+ "FROM page_views WHERE visit_key = ?", Long.class, visitKey);
-		assertThat(secondsAgo).isLessThan(120L);
-	}
+        List<Map<String,Object>> rows = jdbcTemplate.queryForList("SELECT * FROM page_views WHERE visit_key = ? ORDER BY seq" , visitKey);
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0)).containsEntry("screen" , "FEED").containsEntry("app" , "KAKAOTALK").containsEntry("ref_host" , "www.google.com")
+                .containsEntry("utm_source" , "instagram").containsEntry("utm_medium" , "bio").containsEntry("utm_campaign" , "writer-test")
+                .containsEntry("click_id" , "fbclid");
+        assertThat(rows.get(1)).containsEntry("seq" , 2).containsEntry("screen" , "POST").containsEntry("target" , 7L)
+                .containsEntry("prev_screen" , "FEED");
+        Long secondsAgo = jdbcTemplate.queryForObject("SELECT MAX(ABS(TIMESTAMPDIFF(SECOND, viewed_at, UTC_TIMESTAMP(6)))) "
+                + "FROM page_views WHERE visit_key = ?" , Long.class , visitKey);
+        assertThat(secondsAgo).isLessThan(120L);
+    }
 }

@@ -18,16 +18,16 @@ import org.springframework.test.web.servlet.MockMvc;
 @TestPropertySource(properties = "app.admin.password=")
 class AdminPageDisabledTest {
 
-	@Autowired
-	private MockMvc mockMvc;
+    @Autowired
+    private MockMvc mockMvc;
 
-	@Test
-	void 비밀번호가_없으면_관리자_화면은_404다() throws Exception {
-		mockMvc.perform(get("/admin/login")).andExpect(status().isNotFound());
-		mockMvc.perform(post("/admin/login").param("password", "")).andExpect(status().isNotFound());
-		mockMvc.perform(get("/admin/posts")).andExpect(status().isNotFound());
-		mockMvc.perform(get("/admin/stats")).andExpect(status().isNotFound());
-		// 관리자 사진 주소 (JM-95)도 꺼진다
-		mockMvc.perform(get("/admin/images/00000000-0000-0000-0000-000000000000.jpg")).andExpect(status().isNotFound());
-	}
+    @Test
+    void 비밀번호가_없으면_관리자_화면은_404다() throws Exception{
+        mockMvc.perform(get("/admin/login")).andExpect(status().isNotFound());
+        mockMvc.perform(post("/admin/login").param("password" , "")).andExpect(status().isNotFound());
+        mockMvc.perform(get("/admin/posts")).andExpect(status().isNotFound());
+        mockMvc.perform(get("/admin/stats")).andExpect(status().isNotFound());
+        // 관리자 사진 주소 (JM-95)도 꺼진다
+        mockMvc.perform(get("/admin/images/00000000-0000-0000-0000-000000000000.jpg")).andExpect(status().isNotFound());
+    }
 }

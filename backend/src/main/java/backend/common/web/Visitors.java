@@ -11,18 +11,18 @@ import java.util.regex.Pattern;
 // 같은 사람이 다시 열어도 사람으로 본다: 가려 내려면 쿠키가 필요한데, 처리방침(9절)에서 추적용 쿠키를 쓰지 않는다고 했다.
 public final class Visitors {
 
-	private static final Pattern NOT_PERSON = Pattern.compile(
-			"bot|crawl|spider|slurp|preview|facebookexternalhit|headless|curl|wget|python|go-http|okhttp|java/|node-fetch|axios"
-					+ "|httpclient|libwww|fasthttp|scan|zgrab|censys|expanse|nmap|masscan|nuclei|l9explore|semrush|ahrefs|dataprovider"
-					+ "|yeti/|daum/|googleother|inspectiontool",
-			Pattern.CASE_INSENSITIVE);
+    private static final Pattern NOT_PERSON = Pattern.compile(
+            "bot|crawl|spider|slurp|preview|facebookexternalhit|headless|curl|wget|python|go-http|okhttp|java/|node-fetch|axios"
+                    + "|httpclient|libwww|fasthttp|scan|zgrab|censys|expanse|nmap|masscan|nuclei|l9explore|semrush|ahrefs|dataprovider"
+                    + "|yeti/|daum/|googleother|inspectiontool" ,
+            Pattern.CASE_INSENSITIVE);
 
-	// 객체를 만들 일이 없는 도구 클래스라 생성자를 막아 둔다
-	private Visitors() {
-	}
+    // 객체를 만들 일이 없는 도구 클래스라 생성자를 막아 둔다
+    private Visitors(){
+    }
 
-	// User-Agent가 없거나 비어 있어도 사람이 아닌 것으로 본다 (브라우저는 항상 보낸다)
-	public static boolean isPerson(String userAgent) {
-		return userAgent != null && !userAgent.isBlank() && !NOT_PERSON.matcher(userAgent).find();
-	}
+    // User-Agent가 없거나 비어 있어도 사람이 아닌 것으로 본다 (브라우저는 항상 보낸다)
+    public static boolean isPerson(String userAgent){
+        return userAgent != null && !userAgent.isBlank() && !NOT_PERSON.matcher(userAgent).find();
+    }
 }
