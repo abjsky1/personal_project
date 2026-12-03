@@ -3,8 +3,7 @@ import 'package:jjikmuk/models.dart';
 
 import 'fake_server.dart';
 
-//  [JSON 읽기 테스트] 서버의 JSON을 클래스로 읽는다. null이 오는 칸도 본다 (JM-90, 기획서 13절 JSON API 표)
-//  [새 문법] group, test, expect : 테스트 묶음, 테스트 하나, "이 값이어야 한다" (자바의 JUnit과 같은 일)
+// 서버의 JSON을 클래스로 읽는다. null이 오는 칸도 본다 (JM-90, 기획서 13절 JSON API 표)
 void main() {
   test('피드 한 쪽: 카드의 값과 null 칸', () {
     final page = FeedPage.fromJson(
@@ -34,6 +33,31 @@ void main() {
     final held = page.posts[2];
     expect(held.photoHeld, isTrue);
     expect(held.thumbnailPath, isNull);
+  });
+
+  test('조건에 맞는 글의 수(total)를 읽고, 서버가 보내지 않으면 null (JM-123 배포 전)', () {
+    expect(FeedPage.fromJson(feedPageJson([], total: 12)).total, 12);
+    final old = feedPageJson([]);
+    old.remove('total');
+    expect(FeedPage.fromJson(old).total, isNull);
+  });
+
+  test('태그 목록: 묶음과 태그, 보이는 이름 찾기, 서버의 순서로 줄 세우기 (JM-123)', () {
+    final catalog = TagCatalog.fromJson(tagsJson());
+    expect(catalog.groups.map((group) => group.label), ['종류', '나라', '맵기']);
+    expect(catalog.groups[1].tags.map((tag) => tag.value), [
+      'KOREAN',
+      'CHINESE',
+    ]);
+    expect(catalog.kcalStep, 200);
+    expect(catalog.kcalTop, 3000);
+    expect(catalog.labelOf('KOREAN'), '한식');
+    expect(catalog.labelOf('UNKNOWN'), 'UNKNOWN');
+    expect(catalog.ordered(['SPICY', 'MEAL', 'KOREAN']), [
+      'MEAL',
+      'KOREAN',
+      'SPICY',
+    ]);
   });
 
   test('정수로 온 칼로리도 소수로 읽는다 (JSON의 225와 225.0)', () {

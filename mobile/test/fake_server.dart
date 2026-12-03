@@ -3,34 +3,41 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-//  [테스트용 값과 가짜 서버] 진짜 서버 대신 답하는 가짜 서버와, 서버의 답과 같은 모양의 JSON (JM-90)
-//  모양은 2026-12-03에 실제 서버에서 받은 피드 1쪽과 글 203의 JSON을 따랐다. 닉네임, 메모, 사진 이름은 지어낸 값이다
+// 진짜 서버 대신 답하는 가짜 서버와, 서버의 답과 같은 모양의 JSON (JM-90)
+// 모양은 2026-12-03에 실제 서버에서 받은 피드 1쪽과 글 203의 JSON을 따랐다. 닉네임, 메모, 사진 이름은 지어낸 값이다
 
-//  [가짜 서버] "GET /api/posts?page=1" 같은 열쇠로 답을 정해 두고, 받은 요청을 순서대로 적어 둔다
+// "GET /api/posts?page=1" 같은 열쇠로 답을 정해 두고, 받은 요청을 순서대로 적어 둔다
 class FakeServer {
-  //  열쇠마다의 답 (정하지 않은 주소는 404)
+  // 열쇠마다의 답 (정하지 않은 주소는 404)
   final Map<String, http.Response> answers = {};
-  //  받은 요청의 열쇠 (받은 순서)
+  // 받은 요청의 열쇠 (받은 순서)
   final List<String> received = [];
+  // 붙잡아 둔 답 (테스트가 Completer로 원하는 때에 돌려준다). 한 번 쓰면 지워서, 같은 열쇠의 다음 요청은 answers로 답한다
+  final Map<String, Future<http.Response>> held = {};
 
-  //  [JSON 답 정하기]
   void answerJson(String key, Object json, {int status = 200}) {
     answers[key] = jsonResponse(json, status: status);
   }
 
-  //  [가짜 연결] ApiClient에 넣을 http 연결. 요청을 적고, 정해 둔 답을 돌려준다
-  //  [새 문법] MockClient : http 패키지가 주는 테스트용 연결. 진짜 서버에 가지 않고 넘긴 함수가 답을 만든다
+  // ApiClient에 넣을 http 연결. 요청을 적고, 정해 둔 답을 돌려준다
+  // 열쇠의 주소 뒤 값은 사람이 읽는 글자로 바꿔 적는다: GET /api/posts?page=1&q=치킨&tag=KOREAN
   MockClient client() {
     return MockClient((request) async {
-      final query = request.url.hasQuery ? '?${request.url.query}' : '';
+      final query = request.url.hasQuery
+          ? '?${Uri.decodeQueryComponent(request.url.query)}'
+          : '';
       final key = '${request.method} ${request.url.path}$query';
       received.add(key);
+      final waiting = held.remove(key);
+      if (waiting != null) {
+        return waiting;
+      }
       return answers[key] ?? http.Response('', 404);
     });
   }
 }
 
-//  [JSON 답] 서버처럼 Content-Type에 charset 없이 UTF-8 바이트로 보낸다 (기획서 19.2절)
+// 서버처럼 Content-Type에 charset 없이 UTF-8 바이트로 보낸다 (기획서 19.2절)
 http.Response jsonResponse(Object json, {int status = 200}) {
   return http.Response.bytes(
     utf8.encode(jsonEncode(json)),
@@ -39,7 +46,7 @@ http.Response jsonResponse(Object json, {int status = 200}) {
   );
 }
 
-//  [피드 카드 JSON] 글 하나. 바꾸고 싶은 값만 이름을 붙여 넘긴다
+// 글 하나. 바꾸고 싶은 값만 이름을 붙여 넘긴다
 Map<String, dynamic> feedPostJson(
   int id, {
   String status = 'DONE',
@@ -58,19 +65,25 @@ Map<String, dynamic> feedPostJson(
   };
 }
 
-//  [피드 한 쪽 JSON]
+// total: 조건에 맞는 글의 수 (넘기지 않으면 이 쪽의 글 수)
 Map<String, dynamic> feedPageJson(
   List<Map<String, dynamic>> posts, {
   int page = 1,
   int totalPages = 1,
+  int? total,
 }) {
-  return {'posts': posts, 'page': page, 'totalPages': totalPages};
+  return {
+    'posts': posts,
+    'page': page,
+    'totalPages': totalPages,
+    'total': total ?? posts.length,
+  };
 }
 
-//  [글 상세 JSON] "내가 보고 확정"으로 올려 확정까지 한 글 (실제 글 203과 같은 값에, 뺀 음식 하나를 더했다)
-//  음식: 생굴을 데친굴로 바꿈(CHANGED), 초고추장은 그대로(SAME), 레몬은 이 음식 아님(REMOVED)
+// "내가 보고 확정"으로 올려 확정까지 한 글 (실제 글 203과 같은 값에, 뺀 음식 하나를 더했다)
+// 음식: 생굴을 데친굴로 바꿈(CHANGED), 초고추장은 그대로(SAME), 레몬은 이 음식 아님(REMOVED)
 Map<String, dynamic> confirmedPostJson() {
-  //  JSON 글자로 바꿨다가 다시 읽어, 안쪽 Map까지 모두 Map<String, dynamic>으로 만든다 (테스트가 칸에 null을 넣을 수 있게)
+  // JSON 글자로 바꿨다가 다시 읽어, 안쪽 Map까지 모두 Map<String, dynamic>으로 만든다 (테스트가 칸에 null을 넣을 수 있게)
   return _likeServer({
     'id': 203,
     'nickname': '굴 좋아',
@@ -113,12 +126,12 @@ Map<String, dynamic> confirmedPostJson() {
   });
 }
 
-//  [서버가 준 것처럼] 서버의 답을 앱이 읽을 때와 같은 타입으로 만든다 (jsonDecode는 Map<String, dynamic>을 만든다)
+// 서버의 답을 앱이 읽을 때와 같은 타입으로 만든다 (jsonDecode는 Map<String, dynamic>을 만든다)
 Map<String, dynamic> _likeServer(Map<String, dynamic> json) {
   return jsonDecode(jsonEncode(json)) as Map<String, dynamic>;
 }
 
-//  [음식 하나 JSON] 탄단지는 테스트에 쓰지 않아 정해 둔 값
+// 탄단지는 테스트에 쓰지 않아 정해 둔 값
 Map<String, dynamic> _food(String name, double amountG, double kcal) {
   return {
     'name': name,
@@ -127,5 +140,37 @@ Map<String, dynamic> _food(String name, double amountG, double kcal) {
     'carbsG': 8.1,
     'proteinG': 15.7,
     'fatG': 2.7,
+  };
+}
+
+// 서버의 GET /api/tags와 같은 모양 (묶음 셋만 줄여 둔다)
+Map<String, dynamic> tagsJson() {
+  return {
+    'groups': [
+      {
+        'label': '종류',
+        'tags': [
+          {'value': 'MEAL', 'label': '식사'},
+          {'value': 'SNACK', 'label': '간식'},
+          {'value': 'DRINK', 'label': '음료'},
+        ],
+      },
+      {
+        'label': '나라',
+        'tags': [
+          {'value': 'KOREAN', 'label': '한식'},
+          {'value': 'CHINESE', 'label': '중식'},
+        ],
+      },
+      {
+        'label': '맵기',
+        'tags': [
+          {'value': 'SPICY', 'label': '매움'},
+          {'value': 'NOT_SPICY', 'label': '안 매움'},
+        ],
+      },
+    ],
+    'kcalStep': 200,
+    'kcalTop': 3000,
   };
 }

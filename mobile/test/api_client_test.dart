@@ -4,11 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:jjikmuk/api_client.dart';
+import 'package:jjikmuk/feed_query.dart';
 
 import 'fake_server.dart';
 
-//  [서버 API 테스트] 가짜 서버로 부르는 주소, 한글 읽기, 오류를 본다 (JM-90, 기획서 19.2절)
-//  [새 문법] group, test, expect : 테스트 묶음, 테스트 하나, "이 값이어야 한다" (자바의 JUnit과 같은 일)
+// 가짜 서버로 부르는 주소, 한글 읽기, 오류를 본다 (JM-90, 기획서 19.2절)
 void main() {
   test('Content-Type이 없거나 charset이 없어도 한글을 UTF-8로 읽는다', () async {
     final body = utf8.encode(jsonEncode(feedPageJson([feedPostJson(1)])));
@@ -26,7 +26,7 @@ void main() {
       expect(page.posts.single.nickname, '찍먹러1');
     }
 
-    //  Content-Type이 없는 같은 바이트를 http 패키지가 그대로 읽으면(latin1) 한글이 깨진다: 바이트를 직접 읽는 까닭
+    // Content-Type이 없는 같은 바이트를 http 패키지가 그대로 읽으면(latin1) 한글이 깨진다: 바이트를 직접 읽는 까닭
     final response = http.Response.bytes(body, 200);
     expect(response.body.contains('찍먹러1'), isFalse);
   });
@@ -48,6 +48,32 @@ void main() {
     ]);
   });
 
+  test('조건을 주면 검색어, 태그(여럿), 칼로리 범위를 주소에 붙이고, 태그 목록을 부른다 (JM-123)', () async {
+    final server = FakeServer();
+    server.answerJson(
+      'GET /api/posts?page=1&q=치즈 떡볶이&tag=KOREAN&tag=SPICY&kcalMin=400',
+      feedPageJson([feedPostJson(1)], total: 1),
+    );
+    server.answerJson('GET /api/tags', tagsJson());
+    final api = ApiClient(baseUrl: 'https://test', client: server.client());
+
+    final page = await api.fetchFeed(
+      1,
+      query: const FeedQuery(
+        text: '치즈 떡볶이',
+        tags: ['KOREAN', 'SPICY'],
+        kcalMin: 400,
+      ),
+    );
+    final tags = await api.fetchTags();
+    expect(page.total, 1);
+    expect(tags.groups.length, 3);
+    expect(server.received, [
+      'GET /api/posts?page=1&q=치즈 떡볶이&tag=KOREAN&tag=SPICY&kcalMin=400',
+      'GET /api/tags',
+    ]);
+  });
+
   test('없는 글은 404 ApiException과 서버의 오류 이름', () async {
     final server = FakeServer();
     server.answerJson('GET /api/posts/999', {
@@ -57,7 +83,6 @@ void main() {
     }, status: 404);
     final api = ApiClient(baseUrl: 'https://test', client: server.client());
 
-    //  [새 문법] isA<ApiException>().having(...) : 그 타입이고, 고른 값이 이것이어야 한다는 뜻
     await expectLater(
       api.fetchPost(999),
       throwsA(

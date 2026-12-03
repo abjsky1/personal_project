@@ -3,10 +3,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jjikmuk/app_agent.dart';
 
-//  [앱 이름표 테스트] 서버가 받는 모양의 이름표가 나오는지 본다 (JM-90, 기획서 19.3절)
-//  [새 문법] group, test, expect : 테스트 묶음, 테스트 하나, "이 값이어야 한다" (자바의 JUnit과 같은 일)
+// 서버가 받는 모양의 이름표가 나오는지 본다 (JM-90, 기획서 19.3절)
 void main() {
-  //  서버(backend/common/web/AppAgent.java)의 FORMAT과 같은 정규식. 서버가 바뀌면 여기도 같이 고친다
+  // 서버(backend/common/web/AppAgent.java)의 FORMAT과 같은 정규식. 서버가 바뀌면 여기도 같이 고친다
   final serverFormat = RegExp(
     r'^JjikmukApp/(\d{1,4}(?:\.\d{1,4}){0,3}(?:\+\d{1,9})?) \((IOS|ANDROID) [0-9A-Za-z._-]{1,20}; (DEBUG|RELEASE)\)$',
   );
@@ -49,16 +48,15 @@ void main() {
     });
 
     test('pubspec의 지금 버전으로 만든 이름표를 서버가 받는다 (버전을 바꿀 때 서버 모양을 벗어나지 않게)', () {
-      //  1. pubspec.yaml의 version 줄을 읽는다 (예: version: 0.1.0+1)
+      // 1. pubspec.yaml의 version 줄을 읽는다 (예: version: 0.1.0+1)
       final pubspec = File('pubspec.yaml').readAsStringSync();
       final match = RegExp(
         r'^version:\s*(\S+)',
         multiLine: true,
       ).firstMatch(pubspec);
       expect(match, isNotNull);
-      //  [새 문법] ! : null이 아니라고 다트에게 알려 주고 쓴다. null이면 오류가 난다
       final parts = match!.group(1)!.split('+');
-      //  2. 그 버전으로 이름표를 만들어 서버의 정규식에 맞는지 본다
+      // 2. 그 버전으로 이름표를 만들어 서버의 정규식에 맞는지 본다
       final agent = AppAgent.format(
         ios: false,
         appVersion: parts[0],
@@ -85,7 +83,6 @@ void main() {
 
   test('AppHttpOverrides를 넣으면 새로 만드는 HttpClient의 User-Agent가 앱 이름표다', () {
     const agent = 'JjikmukApp/0.1.0+1 (IOS 27.2; DEBUG)';
-    //  [새 문법] HttpOverrides.runWithHttpOverrides : 이 함수 안에서만 HttpOverrides를 바꿔 끼운다 (테스트끼리 섞이지 않게)
     HttpOverrides.runWithHttpOverrides(() {
       final client = HttpClient();
       expect(client.userAgent, agent);

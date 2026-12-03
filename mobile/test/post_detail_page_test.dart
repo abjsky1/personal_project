@@ -7,11 +7,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'fake_server.dart';
 
-//  [글 상세 화면 테스트] 가짜 서버로 AI 줄과 REAL 줄, 음식 표, 상태마다의 안내, 앱 조회 기록을 본다 (JM-90, 기획서 19.1절, 19.3절)
-//  [새 문법] testWidgets와 WidgetTester : 화면을 테스트 안에서 그려 보고 누르는 테스트. pumpAndSettle은 그릴 것(움직임, 바뀐 화면)이 더 없을 때까지 화면을 거듭 그린다. 가짜 서버(MockClient)는 기다림 없이 답해서 그사이에 답이 온다
-//  [새 문법] find와 findsOneWidget : 화면에서 위젯을 찾고, 몇 개 있어야 하는지 본다
+// 가짜 서버로 AI 줄과 REAL 줄, 음식 표, 상태마다의 안내, 앱 조회 기록을 본다 (JM-90, 기획서 19.1절, 19.3절)
 void main() {
-  //  [상세 띄우기] 글 203의 답을 정해 두고 상세 화면을 그린다
+  // 글 203의 답을 정해 두고 상세 화면을 그린다
   Future<FakeServer> showPost(
     WidgetTester tester,
     Map<String, dynamic> json, {
@@ -21,10 +19,9 @@ void main() {
     server.answerJson('GET /api/posts/203', json, status: status);
     server.answers['POST /api/posts/203/app-view'] = http.Response('', 204);
     final api = ApiClient(baseUrl: 'https://test', client: server.client());
-    //  테스트 화면을 세로로 길게 한다 (기본 800x600이면 분석 칸이 화면 아래에 있어 목록이 아직 그리지 않는다)
+    // 테스트 화면을 세로로 길게 한다 (기본 800x600이면 분석 칸이 화면 아래에 있어 목록이 아직 그리지 않는다)
     tester.view.physicalSize = const Size(800, 4000);
     tester.view.devicePixelRatio = 1;
-    //  [새 문법] addTearDown : 테스트가 끝나면 부를 정리 함수. 바꾼 화면 크기를 되돌린다
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(home: PostDetailPage(api: api, postId: 203)),
@@ -33,7 +30,7 @@ void main() {
     return server;
   }
 
-  //  [분석 바꾸기] 확정한 글의 JSON에서 분석 칸만 바꾼다
+  // 확정한 글의 JSON에서 분석 칸만 바꾼다
   Map<String, dynamic> withAnalysis(Map<String, Object?> changes) {
     final json = confirmedPostJson();
     (json['analysis'] as Map<String, dynamic>).addAll(changes);
@@ -45,9 +42,9 @@ void main() {
   ) async {
     await showPost(tester, confirmedPostJson());
 
-    //  닉네임 줄과 메모
+    // 닉네임 줄과 메모
     expect(find.text('굴 좋아'), findsOneWidget);
-    //  올린 시각(UTC 10:34)을 휴대폰의 시간대로 (한국이면 19:34). 기대하는 글자는 시간대의 차이로 따로 만든다
+    // 올린 시각(UTC 10:34)을 휴대폰의 시간대로 (한국이면 19:34). 기대하는 글자는 시간대의 차이로 따로 만든다
     final utc = DateTime.utc(2026, 11, 27, 10, 34, 9);
     final wall = utc.add(utc.toLocal().timeZoneOffset);
     final minute = wall.minute.toString().padLeft(2, '0');
@@ -58,14 +55,14 @@ void main() {
     );
     expect(find.text('조회 11'), findsOneWidget);
     expect(find.text('저녁에 굴찜'), findsOneWidget);
-    //  합계 두 줄 (212.4 → 212, 225.0 → 225)
+    // 합계 두 줄 (212.4 → 212, 225.0 → 225)
     expect(find.text('212 kcal'), findsOneWidget);
     expect(find.text('225 kcal'), findsOneWidget);
     expect(find.text('AI'), findsOneWidget);
-    //  REAL 꼬리표: 합계 줄, 바꾼 음식, 뺀 음식
+    // REAL 꼬리표: 합계 줄, 바꾼 음식, 뺀 음식
     expect(find.text('REAL'), findsNWidgets(3));
     expect(find.text('확정 전'), findsNothing);
-    //  음식 표
+    // 음식 표
     expect(find.text('생굴'), findsOneWidget);
     expect(find.textContaining('데친굴'), findsOneWidget);
     expect(find.text('135 kcal'), findsOneWidget);
@@ -73,7 +70,7 @@ void main() {
     expect(find.text('초고추장 ✓ AI와 같음'), findsOneWidget);
     expect(find.textContaining('이 음식 아님 (뺌)'), findsOneWidget);
     expect(find.text('0 kcal'), findsOneWidget);
-    //  설명과 안내
+    // 설명과 안내
     expect(find.text('접시에 담긴 생굴과 초고추장으로 추정했습니다.'), findsOneWidget);
     expect(find.text('AI의 확신 정도: 높음'), findsOneWidget);
     expect(find.text('REAL은 사진을 올린 사람이 확정한 값이에요.'), findsOneWidget);
@@ -128,7 +125,7 @@ void main() {
       'POST /api/posts/203/app-view',
     ]);
 
-    //  새로 고침은 화면 높이의 4분의 1보다 더 당겨야 한다 (테스트 화면 높이 4000)
+    // 새로 고침은 화면 높이의 4분의 1보다 더 당겨야 한다 (테스트 화면 높이 4000)
     await tester.fling(find.byType(ListView), const Offset(0, 1500), 1000);
     await tester.pumpAndSettle();
     expect(server.received, [

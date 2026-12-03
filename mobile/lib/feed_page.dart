@@ -2,51 +2,57 @@ import 'package:material_ui/material_ui.dart';
 
 import 'api_client.dart';
 import 'common_widgets.dart';
+import 'feed_query.dart';
+import 'filter_sheet.dart';
 import 'formats.dart';
 import 'models.dart';
 import 'post_detail_page.dart';
 import 'styles.dart';
 
-//  [피드] 최신 글을 한 줄에 세 장씩 보여 주는 첫 화면 (JM-90, 기획서 19.1절)
-//  웹의 휴대폰 피드처럼 세 장씩 놓는다 (지인 피드백 3번, JM-50). 아래로 내리면 다음 쪽을 받아 붙이고, 위에서 당기면 1쪽부터 다시 받는다
-//  [새 문법] StatefulWidget : 스스로 바뀌는 값(받아 온 글, 받는 중인지)이 있는 위젯. 바뀌는 값은 짝이 되는 State 클래스에 둔다
+// 최신 글을 한 줄에 세 장씩 보여 주는 첫 화면 (JM-90, 기획서 19.1절)
+// 웹의 휴대폰 피드처럼 세 장씩 놓는다 (지인 피드백 3번, JM-50). 아래로 내리면 다음 쪽을 받아 붙이고, 위에서 당기면 1쪽부터 다시 받는다
+// 위 막대 오른쪽에 돋보기(검색)와 필터 단추가 있어 아래로 내려도 늘 보인다. 조건이 있으면 목록 맨 위에 결과 줄이 붙는다 (JM-123, 운영자가 고른 draft2)
 class FeedPage extends StatefulWidget {
-  //  [새 문법] const 생성자 : 값이 바뀌지 않는 위젯이라, 같은 값이면 한 번 만든 것을 다시 쓸 수 있다
-  //  [새 문법] super.key : 받은 key를 부모 클래스의 생성자로 넘긴다. 플러터가 위젯을 구별할 때 쓴다
-  //  [새 문법] {required this.api} : 이름을 붙여 넘기는 매개변수. required는 꼭 넘겨야 하고, this.api는 받은 값을 같은 이름의 칸에 바로 넣는다
   const FeedPage({super.key, required this.api});
 
   final ApiClient api;
 
-  //  [새 문법] @override : 부모 클래스의 메서드를 다시 쓴다는 표시 (자바의 @Override와 같다)
-  //  [새 문법] 이름 앞의 _ : 이 파일 안에서만 쓰는 이름 (자바의 private과 비슷하다)
   @override
   State<FeedPage> createState() => _FeedPageState();
 }
 
 class _FeedPageState extends State<FeedPage> {
-  //  화면에 보이는 글 (받은 순서 = 최신순)
+  // 화면에 보이는 글 (받은 순서 = 최신순)
   final List<FeedPost> _posts = [];
-  //  이미 받은 글 번호. 다음 쪽을 받기 전에 새 글이 올라오면 같은 글이 다음 쪽에 또 와서 걸러 낸다 (기획서 19.2절)
-  //  [새 문법] Set : 같은 값을 한 번만 담는 묶음. add는 처음 넣을 때만 true를 돌려준다
+  // 이미 받은 글 번호. 다음 쪽을 받기 전에 새 글이 올라오면 같은 글이 다음 쪽에 또 와서 걸러 낸다 (기획서 19.2절)
   final Set<int> _knownIds = {};
-  //  다음에 받을 쪽 번호
+  // 다음에 받을 쪽 번호
   int _nextPage = 1;
-  //  다음 쪽을 받는 중인지 (같은 쪽을 두 번 받지 않게)
+  // 다음 쪽을 받는 중인지 (같은 쪽을 두 번 받지 않게)
   bool _loading = false;
-  //  위에서 당겨 1쪽부터 다시 받는 중인지 (그동안 다음 쪽은 받지 않는다)
+  // 위에서 당겨 1쪽부터 다시 받는 중인지 (그동안 다음 쪽은 받지 않는다)
   bool _refreshing = false;
-  //  빈 목록을 받아서 더 받을 글이 없는지
+  // 빈 목록을 받아서 더 받을 글이 없는지
   bool _ended = false;
-  //  마지막으로 다음 쪽을 받다가 난 오류
-  //  [새 문법] Object? : 어떤 값이든 담는 타입에 ?를 붙여 null도 담는다. 오류가 없으면 null이다
+  // 마지막으로 다음 쪽을 받다가 난 오류
   Object? _error;
-  //  새로 고칠 때마다 1씩 오르는 번호. 새로 고치기 전에 보낸 요청의 답이 늦게 오면 번호가 달라서 버린다
+  // 새로 고칠 때마다 1씩 오르는 번호. 새로 고치기 전에 보낸 요청의 답이 늦게 오면 번호가 달라서 버린다
   int _generation = 0;
-  //  목록이 얼마나 내려갔는지 알려 준다. 끝에 가까워지면 다음 쪽을 받는다
+  // 목록이 얼마나 내려갔는지 알려 준다. 끝에 가까워지면 다음 쪽을 받는다
   final ScrollController _scroll = ScrollController();
+  // 지금 거는 검색어와 필터 (JM-123). 바꾸면 받은 글을 비우고 1쪽부터 다시 받는다
+  FeedQuery _query = FeedQuery.none;
+  // 조건에 맞는 글의 수 (결과 줄의 "N개"). 첫 쪽을 받기 전에는 null
+  int? _total;
+  // 서버가 알려 준 태그 목록. 필터 판을 처음 열 때 받아 두고 다시 쓴다
+  TagCatalog? _catalog;
+  // 검색 칸의 글자
+  final TextEditingController _searchText = TextEditingController();
+  // 위 막대가 검색 칸으로 바뀌어 있는지 (돋보기를 누르면 true, 뒤로 화살표를 누르면 false)
+  bool _searching = false;
+  // 필터 판을 여는 중인지 (태그 목록을 받는 동안 또 눌러도 판이 둘 열리지 않게)
+  bool _openingFilter = false;
 
-  //  [새 문법] initState : 위젯이 화면에 처음 붙을 때 한 번 불린다
   @override
   void initState() {
     super.initState();
@@ -54,14 +60,14 @@ class _FeedPageState extends State<FeedPage> {
     _loadMore();
   }
 
-  //  [새 문법] dispose : 위젯이 화면에서 빠질 때 불린다. 만들어 둔 컨트롤러를 정리한다
   @override
   void dispose() {
     _scroll.dispose();
+    _searchText.dispose();
     super.dispose();
   }
 
-  //  [다음 쪽이 필요한지] 아래에 남은 길이가 800보다 짧으면 다음 쪽을 받는다 (오류가 난 뒤에는 [다시 시도]를 누를 때까지 받지 않는다)
+  // 아래에 남은 길이가 800보다 짧으면 다음 쪽을 받는다 (오류가 난 뒤에는 [다시 시도]를 누를 때까지 받지 않는다)
   void _loadMoreIfNeeded() {
     if (_error != null || !_scroll.hasClients) {
       return;
@@ -71,36 +77,35 @@ class _FeedPageState extends State<FeedPage> {
     }
   }
 
-  //  [다음 쪽 받기] 다음 쪽을 받아 이미 받은 글을 빼고 뒤에 붙인다
-  //  [새 문법] Future<void> : 나중에 끝나는 일을 나타내는 값. async 함수는 Future를 돌려주고, 부르는 쪽은 await로 기다릴 수 있다
+  // 다음 쪽을 받아 이미 받은 글을 빼고 뒤에 붙인다
   Future<void> _loadMore() async {
     if (_loading || _refreshing || _ended) {
       return;
     }
     final generation = _generation;
-    //  [새 문법] setState : 값을 바꾸고 화면을 다시 그리라고 알린다
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      //  1. 다음 쪽을 받는다
-      final page = await widget.api.fetchFeed(_nextPage);
-      //  [새 문법] mounted : 이 화면이 아직 떠 있는지. 받는 사이에 화면이 닫혔으면 아무것도 하지 않는다
+      // 1. 다음 쪽을 받는다
+      final page = await widget.api.fetchFeed(_nextPage, query: _query);
       if (!mounted || generation != _generation) {
         return;
       }
       setState(() {
-        //  2. 빈 목록이면 마지막 쪽을 지났다
+        // 2. 빈 목록이면 마지막 쪽을 지났다
         if (page.posts.isEmpty) {
           _ended = true;
         }
-        //  3. 처음 보는 글만 뒤에 붙인다
+        // 3. 처음 보는 글만 뒤에 붙인다
         _addNew(page.posts);
         _nextPage++;
         _loading = false;
+        // 4. 조건에 맞는 글의 수 (결과 줄). 서버가 보내지 않으면 보던 값을 둔다
+        _total = page.total ?? _total;
       });
-      //  4. 받은 글이 화면을 다 채우지 못했으면 다음 쪽을 더 받는다 (다 그린 뒤에 남은 길이를 본다)
+      // 5. 받은 글이 화면을 다 채우지 못했으면 다음 쪽을 더 받는다 (다 그린 뒤에 남은 길이를 본다)
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadMoreIfNeeded());
     } catch (error) {
       if (!mounted || generation != _generation) {
@@ -113,17 +118,17 @@ class _FeedPageState extends State<FeedPage> {
     }
   }
 
-  //  [새로 고침] 위에서 당기면 1쪽부터 다시 받아 목록을 바꾼다. 받지 못하면 보던 목록을 그대로 두고 알린다
+  // 위에서 당기면 1쪽부터 다시 받아 목록을 바꾼다. 받지 못하면 보던 목록을 그대로 두고 알린다
   Future<void> _refresh() async {
     _generation++;
     final generation = _generation;
-    //  받는 중이던 다음 쪽의 답은 번호가 달라져 버려지므로, 받는 중 표시를 여기서 내린다
+    // 받는 중이던 다음 쪽의 답은 번호가 달라져 버려지므로, 받는 중 표시를 여기서 내린다
     setState(() {
       _refreshing = true;
       _loading = false;
     });
     try {
-      final page = await widget.api.fetchFeed(1);
+      final page = await widget.api.fetchFeed(1, query: _query);
       if (!mounted || generation != _generation) {
         return;
       }
@@ -135,6 +140,7 @@ class _FeedPageState extends State<FeedPage> {
         _ended = page.posts.isEmpty;
         _error = null;
         _refreshing = false;
+        _total = page.total;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadMoreIfNeeded());
     } catch (error) {
@@ -144,7 +150,7 @@ class _FeedPageState extends State<FeedPage> {
       setState(() {
         _refreshing = false;
       });
-      //  새로 고치는 동안 버린 다음 쪽이 있으면 다시 받는다 (목록이 짧아 내릴 수 없을 때 멈춰 있지 않게)
+      // 새로 고치는 동안 버린 다음 쪽이 있으면 다시 받는다 (목록이 짧아 내릴 수 없을 때 멈춰 있지 않게)
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadMoreIfNeeded());
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('새로 고치지 못했어요. 잠시 뒤에 다시 당겨 주세요.')),
@@ -152,7 +158,7 @@ class _FeedPageState extends State<FeedPage> {
     }
   }
 
-  //  [처음 보는 글만 붙이기] 이미 받은 번호의 글은 건너뛴다
+  // 이미 받은 번호의 글은 건너뛴다
   void _addNew(List<FeedPost> posts) {
     for (final post in posts) {
       if (_knownIds.add(post.id)) {
@@ -161,7 +167,7 @@ class _FeedPageState extends State<FeedPage> {
     }
   }
 
-  //  [다시 시도] 오류를 지우고 다음 쪽을 다시 받는다
+  // 오류를 지우고 다음 쪽을 다시 받는다
   void _retry() {
     setState(() {
       _error = null;
@@ -169,9 +175,129 @@ class _FeedPageState extends State<FeedPage> {
     _loadMore();
   }
 
-  //  [글 열기] 카드를 누르면 글 상세 화면으로 간다
+  // 검색어나 필터가 바뀌면 받은 글을 비우고 1쪽부터 다시 받는다 (JM-123)
+  // 번호(_generation)를 올려서, 받는 중이던 앞 조건의 답이 늦게 와도 버린다
+  void _applyQuery(FeedQuery next) {
+    // 1. 자판을 내리고, 검색어가 바뀌면 검색 칸의 글자도 맞춘다 (찾으면 다듬은 검색어, 전체 보기를 누르면 빈칸)
+    //    필터만 바꿀 때는 칸을 그대로 둔다 ([찾기]를 누르기 전에 쓴 글자를 지우지 않게)
+    FocusScope.of(context).unfocus();
+    if (next.text != _query.text) {
+      _searchText.text = next.text;
+    }
+    // 2. 받은 글과 쪽 번호를 처음으로 되돌린다
+    setState(() {
+      _generation++;
+      _query = next;
+      _posts.clear();
+      _knownIds.clear();
+      _nextPage = 1;
+      _ended = false;
+      _error = null;
+      _loading = false;
+      _refreshing = false;
+      _total = null;
+    });
+    // 3. 맨 위로 올리고 1쪽을 받는다
+    if (_scroll.hasClients) {
+      _scroll.jumpTo(0);
+    }
+    _loadMore();
+  }
+
+  // 검색 칸의 글자로 찾는다. 고른 필터는 그대로 둔다 (웹과 같다). 칸이 비어 있으면 검색어 없이 받는다
+  void _search() {
+    _applyQuery(_query.withText(_searchText.text));
+  }
+
+  // 검색어와 필터를 모두 지우고 피드로 (웹의 "전체 보기"는 첫 화면으로 간다). 위 막대도 제목으로 돌아간다
+  void _showAll() {
+    setState(() {
+      _searching = false;
+    });
+    _searchText.clear();
+    _applyQuery(FeedQuery.none);
+  }
+
+  // 위 막대를 검색 칸으로 바꾼다 (자판이 바로 올라온다)
+  void _openSearch() {
+    setState(() {
+      _searching = true;
+    });
+  }
+
+  // 위 막대를 제목으로 돌린다. 검색어가 걸려 있었으면 검색어만 지우고 다시 받는다 (고른 필터는 그대로)
+  void _closeSearch() {
+    setState(() {
+      _searching = false;
+    });
+    if (_query.hasText) {
+      _applyQuery(_query.withText(''));
+    } else {
+      FocusScope.of(context).unfocus();
+      _searchText.clear();
+    }
+  }
+
+  // 검색어는 남기고 필터만 지운다
+  void _clearFilter() {
+    _applyQuery(_query.withoutFilter());
+  }
+
+  // 태그 목록은 처음 열 때 한 번 받아 둔다. 판에서 [적용]하면 그 조건으로 1쪽부터 다시 받는다
+  Future<void> _openFilter() async {
+    // 태그 목록을 받는 중이거나 판이 열려 있으면 또 누른 것은 넘긴다
+    if (_openingFilter) {
+      return;
+    }
+    _openingFilter = true;
+    try {
+      final catalog = _catalog ?? await _loadCatalog();
+      // 받는 사이에 글을 열었으면(이 화면이 맨 위가 아니면) 판을 열지 않는다
+      if (catalog == null ||
+          !mounted ||
+          !(ModalRoute.of(context)?.isCurrent ?? false)) {
+        return;
+      }
+      final picked = await showModalBottomSheet<FeedQuery>(
+        context: context,
+        // 내용이 길면 화면 높이까지 올라오되, 위의 상태 표시줄 아래에서 멈춘다 (끌기 손잡이가 가리지 않게)
+        isScrollControlled: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        // 웹의 필터 창처럼 흰 바탕
+        backgroundColor: Colors.white,
+        builder: (context) => FilterSheet(catalog: catalog, current: _query),
+      );
+      if (picked != null && mounted) {
+        _applyQuery(picked);
+      }
+    } finally {
+      _openingFilter = false;
+    }
+  }
+
+  // 받으면 기억해 둔다. 받지 못하면 알리고 null (필터 판을 열지 않는다)
+  Future<TagCatalog?> _loadCatalog() async {
+    try {
+      final catalog = await widget.api.fetchTags();
+      if (mounted) {
+        setState(() {
+          _catalog = catalog;
+        });
+      }
+      return catalog;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('필터를 불러오지 못했어요. 잠시 뒤에 다시 눌러 주세요.')),
+        );
+      }
+      return null;
+    }
+  }
+
+  // 카드를 누르면 글 상세 화면으로 간다
   void _open(FeedPost post) {
-    //  [새 문법] Navigator.push : 새 화면을 지금 화면 위에 올린다. 뒤로 가면 이 화면으로 돌아온다
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => PostDetailPage(api: widget.api, postId: post.id),
@@ -179,51 +305,118 @@ class _FeedPageState extends State<FeedPage> {
     );
   }
 
-  //  [새 문법] BuildContext : 위젯 트리(위젯이 서로를 품는 나무 모양 구조)에서 이 위젯의 자리. 위쪽에 있는 화면 이동(Navigator)이나 알림(ScaffoldMessenger)을 찾을 때 쓴다
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('찍먹')),
-      body: _buildBody(),
+    // 검색 막대가 열려 있으면 안드로이드의 뒤로 단추가 앱을 닫지 않고 검색을 닫는다 (화면의 뒤로 화살표와 같다)
+    return PopScope(
+      canPop: !_searching,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) {
+          _closeSearch();
+        }
+      },
+      child: Scaffold(
+        appBar: _searching ? _searchBar() : _titleBar(),
+        body: _buildBody(),
+      ),
     );
   }
 
-  //  [화면 몸통] 받는 중, 받지 못함, 글 없음, 카드 목록 가운데 하나
+  // 왼쪽에 찍먹, 오른쪽에 돋보기(검색)와 필터 단추
+  PreferredSizeWidget _titleBar() {
+    return AppBar(
+      title: const Text('찍먹'),
+      actions: [
+        IconButton(
+          onPressed: _openSearch,
+          tooltip: '검색',
+          icon: const Icon(Icons.search),
+        ),
+        _FilterButton(count: _query.filterCount, onPressed: _openFilter),
+        const SizedBox(width: 8),
+      ],
+    );
+  }
+
+  // 뒤로 화살표, 검색 칸, [찾기], 필터 단추. 뒤로 화살표를 누르면 검색어를 지우고 제목 막대로 돌아간다
+  PreferredSizeWidget _searchBar() {
+    return AppBar(
+      leading: IconButton(
+        onPressed: _closeSearch,
+        tooltip: '검색 닫기',
+        icon: const Icon(Icons.arrow_back),
+      ),
+      titleSpacing: 0,
+      title: TextField(
+        controller: _searchText,
+        // 검색 막대가 열리면 바로 칸에 들어가 자판을 올린다
+        autofocus: true,
+        // 서버도 30자까지만 쓴다 (웹의 검색 칸과 같다)
+        maxLength: maxQueryLength,
+        textInputAction: TextInputAction.search,
+        onSubmitted: (_) => _search(),
+        style: const TextStyle(fontSize: 16, color: AppColors.text),
+        decoration: InputDecoration(
+          hintText: '닉네임이나 음식 이름',
+          // 글자 수 표시(0/30)는 숨긴다
+          counterText: '',
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 10,
+          ),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+        ),
+      ),
+      actions: [
+        Padding(
+          padding: const EdgeInsets.only(left: 8),
+          child: FilledButton(
+            onPressed: _search,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            child: const Text('찾기'),
+          ),
+        ),
+        _FilterButton(count: _query.filterCount, onPressed: _openFilter),
+        const SizedBox(width: 8),
+      ],
+    );
+  }
+
+  // 맨 위의 결과 줄 자리, 카드 줄들, 맨 아래 칸(받는 중, 받지 못함, 글 없음, 끝 표시)
   Widget _buildBody() {
-    //  1. 첫 쪽을 받는 중
-    if (_posts.isEmpty && _error == null && !_ended) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    //  2. 첫 쪽을 받지 못함
-    if (_posts.isEmpty && _error != null) {
-      return MessageView(text: '피드를 불러오지 못했어요.', onRetry: _retry);
-    }
-    //  3. 카드 목록: 세 장씩 한 줄, 맨 아래 칸은 받는 중이나 끝 표시
-    //  [새 문법] ~/ : 나눈 몫(정수). 글 7개면 (7 + 2) ~/ 3 = 3줄
+    // 세 장씩 놓을 때의 줄 수 (올림). 예: 글 7개면 (7 + 2) ~/ 3 = 3줄
     final rowCount = (_posts.length + 2) ~/ 3;
-    //  [새 문법] RefreshIndicator : 목록을 위에서 당기면 onRefresh를 부르고, 끝날 때까지 도는 표시를 보여 준다
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView.builder(
         controller: _scroll,
-        //  글이 적어 화면이 차지 않아도 당겨서 새로 고칠 수 있게 한다
+        // 글이 적어 화면이 차지 않아도 당겨서 새로 고칠 수 있게 한다
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-        itemCount: rowCount + 1,
+        // 결과 줄 자리 한 칸, 카드 줄들, 맨 아래 칸
+        itemCount: rowCount + 2,
         itemBuilder: (context, index) {
-          if (index == rowCount) {
+          if (index == 0) {
+            return _buildResultArea();
+          } else if (index == rowCount + 1) {
             return _buildFooter();
           } else {
-            return _buildRow(index);
+            return _buildRow(index - 1);
           }
         },
       ),
     );
   }
 
-  //  [카드 한 줄] row번째 줄의 카드 세 장. 마지막 줄이 세 장이 안 되면 빈칸을 남겨 칸 폭을 맞춘다 (웹의 격자와 같다)
+  // row번째 줄의 카드 세 장. 마지막 줄이 세 장이 안 되면 빈칸을 남겨 칸 폭을 맞춘다 (웹의 격자와 같다)
   Widget _buildRow(int row) {
-    //  [새 문법] <Widget>[] : Widget만 담는 빈 목록
     final cells = <Widget>[];
     for (var column = 0; column < 3; column++) {
       final index = row * 3 + column;
@@ -251,9 +444,21 @@ class _FeedPageState extends State<FeedPage> {
     );
   }
 
-  //  [맨 아래 칸] 받는 중이면 도는 표시, 받지 못했으면 [다시 시도], 끝까지 받았으면 끝 표시
+  // 받는 중이면 도는 표시, 받지 못했으면 [다시 시도], 글이 없으면 안내, 끝까지 받았으면 끝 표시
   Widget _buildFooter() {
-    if (_loading) {
+    if (_posts.isEmpty && _error == null && !_ended) {
+      // 1. 첫 쪽을 받는 중
+      return const Padding(
+        padding: EdgeInsets.only(top: 120),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    } else if (_posts.isEmpty && _error != null) {
+      // 2. 첫 쪽을 받지 못함
+      return Padding(
+        padding: const EdgeInsets.only(top: 80),
+        child: MessageView(text: '피드를 불러오지 못했어요.', onRetry: _retry),
+      );
+    } else if (_loading) {
       return const Padding(
         padding: EdgeInsets.all(16),
         child: Center(
@@ -275,12 +480,14 @@ class _FeedPageState extends State<FeedPage> {
         ],
       );
     } else if (_ended && _posts.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.only(top: 120),
+      // 3. 글이 없음: 검색했으면 검색 안내, 필터만 골랐으면 필터 안내 (웹과 같은 글)
+      return Padding(
+        padding: const EdgeInsets.only(top: 80),
         child: Center(
           child: Text(
-            '아직 올라온 글이 없어요.',
-            style: TextStyle(fontSize: 15, color: AppColors.gray),
+            _emptyText(),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 15, color: AppColors.gray),
           ),
         ),
       );
@@ -298,10 +505,146 @@ class _FeedPageState extends State<FeedPage> {
       return const SizedBox(height: 56);
     }
   }
+
+  // 조건마다 웹과 같은 글
+  String _emptyText() {
+    if (_query.hasText) {
+      return '찾은 글이 없어요.\n음식 이름의 일부만 쳐 보세요 (예: 찌개)';
+    } else if (_query.hasFilter) {
+      return '고른 것에 맞는 글이 없어요.\n고른 것을 하나씩 빼 보세요';
+    } else {
+      return '아직 올라온 글이 없어요.';
+    }
+  }
+
+  // 목록의 맨 위 칸. 검색어나 필터가 걸려 있을 때만 결과 줄을 보여 준다 (아니면 빈 칸)
+  Widget _buildResultArea() {
+    if (_query.isEmpty || _total == null) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: _buildResultLine(),
+    );
+  }
+
+  // 무엇으로 찾았는지와 몇 개인지, 되돌아가는 링크 (웹의 결과 줄과 같은 글)
+  // 검색: '치킨' 검색 결과 12개 (필터: 매움) 필터 지우기 전체 보기
+  // 필터만: 필터: 한식, 매움 글 10개 필터 지우기
+  Widget _buildResultLine() {
+    final names = _filterNames().join(', ');
+    final parts = <Widget>[];
+    if (_query.hasText) {
+      parts.add(
+        Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: "'${_query.text}'",
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              TextSpan(text: ' 검색 결과 $_total개'),
+              if (_query.hasFilter) TextSpan(text: ' (필터: $names)'),
+            ],
+          ),
+          style: const TextStyle(fontSize: 14.4, color: AppColors.text),
+        ),
+      );
+      if (_query.hasFilter) {
+        parts.add(_ResultLink(text: '필터 지우기', onTap: _clearFilter));
+      }
+      parts.add(_ResultLink(text: '전체 보기', onTap: _showAll));
+    } else {
+      parts.add(
+        Text.rich(
+          TextSpan(
+            children: [
+              const TextSpan(text: '필터: '),
+              TextSpan(
+                text: names,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              TextSpan(text: ' 글 $_total개'),
+            ],
+          ),
+          style: const TextStyle(fontSize: 14.4, color: AppColors.text),
+        ),
+      );
+      parts.add(_ResultLink(text: '필터 지우기', onTap: _clearFilter));
+    }
+    return Wrap(
+      spacing: 10,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: parts,
+    );
+  }
+
+  // 태그의 보이는 이름(서버의 순서)과 칼로리 범위의 이름. 예: 한식, 매움, 400 ~ 800 kcal
+  List<String> _filterNames() {
+    final catalog = _catalog;
+    final names = [
+      for (final tag in _query.tags)
+        catalog == null ? tag : catalog.labelOf(tag),
+    ];
+    final kcal = kcalLabel(_query.kcalMin, _query.kcalMax);
+    if (kcal != null) {
+      names.add(kcal);
+    }
+    return names;
+  }
 }
 
-//  [피드 카드] 사진, 닉네임과 칼로리, 날짜 (웹의 휴대폰 카드와 같은 자리)
-//  웹 카드의 좋아요, 댓글, 조회 수는 앱 API에 없어서 뺐다 (기획서 19.1절의 카드: 사진, 닉네임, 칼로리)
+// 위 막대의 슬라이더 모양 아이콘 (웹의 필터 단추와 같은 모양). 고른 조건이 있으면 초록이 되고 오른쪽 위에 고른 수를 붙인다
+class _FilterButton extends StatelessWidget {
+  const _FilterButton({required this.count, required this.onPressed});
+
+  // 고른 조건의 수 (0이면 수를 붙이지 않는다)
+  final int count;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = count > 0;
+    return IconButton(
+      onPressed: onPressed,
+      // 글자가 없는 단추라 화면 읽기 프로그램과 길게 누를 때 보일 이름을 단다 (웹의 aria-label과 같다)
+      tooltip: on ? '필터 ($count개 고름)' : '필터',
+      icon: Badge(
+        isLabelVisible: on,
+        label: Text('$count'),
+        backgroundColor: AppColors.green,
+        child: Icon(Icons.tune, color: on ? AppColors.green : null),
+      ),
+    );
+  }
+}
+
+// 초록 굵은 글자 (웹의 링크 색). 누르면 onTap
+class _ResultLink extends StatelessWidget {
+  const _ResultLink({required this.text, required this.onTap});
+
+  final String text;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Text(
+        text,
+        style: const TextStyle(
+          fontSize: 14.4,
+          fontWeight: FontWeight.w700,
+          color: AppColors.green,
+        ),
+      ),
+    );
+  }
+}
+
+// 사진, 닉네임과 칼로리, 날짜 (웹의 휴대폰 카드와 같은 자리)
+// 웹 카드의 좋아요, 댓글, 조회 수는 앱 API에 없어서 뺐다 (기획서 19.1절의 카드: 사진, 닉네임, 칼로리)
 class FeedCard extends StatelessWidget {
   const FeedCard({
     super.key,
@@ -312,21 +655,19 @@ class FeedCard extends StatelessWidget {
 
   final FeedPost post;
   final ApiClient api;
-  //  카드를 눌렀을 때 부를 함수
-  //  [새 문법] VoidCallback : 값을 받지도 돌려주지도 않는 함수의 타입
+  // 카드를 눌렀을 때 부를 함수
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    //  [새 문법] GestureDetector : 안의 위젯을 눌렀을 때 onTap을 부른다
     return GestureDetector(
       onTap: onTap,
-      //  사진과 글 사이의 빈 곳을 눌러도 열리게 한다
+      // 사진과 글 사이의 빈 곳을 눌러도 열리게 한다
       behavior: HitTestBehavior.opaque,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          //  1. 사진: 정사각형, 모서리를 둥글게 (가린 사진은 안내 글)
+          // 1. 사진: 정사각형, 모서리를 둥글게 (가린 사진은 안내 글)
           AspectRatio(
             aspectRatio: 1,
             child: ClipRRect(
@@ -335,7 +676,7 @@ class FeedCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          //  2. 닉네임(왼쪽, 길면 …로 줄임)과 칼로리(오른쪽 끝). 두 글자의 바닥선을 맞춘다
+          // 2. 닉네임(왼쪽, 길면 …로 줄임)과 칼로리(오른쪽 끝). 두 글자의 바닥선을 맞춘다
           Row(
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
@@ -353,7 +694,7 @@ class FeedCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 2),
-          //  3. 날짜 (오른쪽 끝). 올해 글은 11.28, 지난해까지의 글은 25.12.31
+          // 3. 날짜 (오른쪽 끝). 올해 글은 11.28, 지난해까지의 글은 25.12.31
           Text(
             formatCardDate(post.createdAt, DateTime.now()),
             textAlign: TextAlign.right,
@@ -364,7 +705,7 @@ class FeedCard extends StatelessWidget {
     );
   }
 
-  //  [카드 사진] 가린 사진이면 안내, 아니면 썸네일
+  // 가린 사진이면 안내, 아니면 썸네일
   Widget _photo() {
     final path = post.thumbnailPath;
     if (post.photoHeld || path == null) {
@@ -378,11 +719,10 @@ class FeedCard extends StatelessWidget {
     }
   }
 
-  //  [카드의 칼로리] 분석이 끝난 글만 숫자를 보여 준다. 분석 중이면 "분석 중", 음식이 아니거나 실패한 글과 분석 기록이 없는 글은 비워 둔다 (웹 카드와 같다)
+  // 분석이 끝난 글만 숫자를 보여 준다. 분석 중이면 "분석 중", 음식이 아니거나 실패한 글과 분석 기록이 없는 글은 비워 둔다 (웹 카드와 같다)
   Widget _kcal() {
     final kcal = post.totalKcal;
     if (post.analysisStatus == 'DONE' && kcal != null) {
-      //  [새 문법] Text.rich와 TextSpan : 한 줄 안에서 글자마다 다른 모양을 쓴다 (숫자는 굵게, kcal은 작게)
       return Text.rich(
         TextSpan(
           children: [

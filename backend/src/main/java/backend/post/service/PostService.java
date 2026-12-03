@@ -294,13 +294,31 @@ public class PostService {
     // 앱의 피드 한 쪽: 웹 피드(getFeed)와 같은 글, 같은 순서다 (ACTIVE만, 최신순 24개씩. loadPage를 같이 쓴다).
     // 웹과 다른 점 하나: 범위를 넘는 쪽이면 마지막 쪽을 다시 읽지 않고 빈 목록을 준다. 앱은 빈 목록을 보고 그만 받는다.
     // 0이나 음수는 웹처럼 1쪽, 아주 큰 쪽 번호는 DB가 읽을 수 있는 가장 큰 쪽으로 본다 (PageNav.readablePage, 그런 쪽은 빈 목록)
+    // 검색어와 필터를 주면 웹의 검색(search)과 필터(getFilteredFeed)와 같은 글을 같은 쿼리, 같은 순서로 준다 (JM-123)
+    // 검색어는 웹처럼 다듬고(normalizeQuery) 비면 검색하지 않는다. 웹은 빈 검색어를 피드로 보내고, 앱은 그 피드를 바로 준다
+    // total: 조건에 맞는 글의 수 (조건이 없으면 피드의 글 수). 쪽을 나눌 때 이미 세는 값이라 쿼리가 늘지 않는다
     @Transactional(readOnly = true)
-    public AppFeedPage getAppFeed(int requestedPage){
-        Page<Post> page = loadPage(PageNav.readablePage(requestedPage , PAGE_SIZE));
+    public AppFeedPage getAppFeed(int requestedPage , String rawQuery , FeedFilter filter){
+        // 1. 웹과 같은 규칙으로 검색어를 다듬고 쪽 번호를 맞춘다
+        String query = normalizeQuery(rawQuery);
+        int pageNumber = PageNav.readablePage(requestedPage , PAGE_SIZE);
+        // 2. 웹과 같은 쿼리로 한 쪽을 읽는다: 필터가 있으면 검색어와 함께 PostFilterQuery, 검색어만 있으면 검색, 둘 다 없으면 피드
+        Page<Post> page;
+        if(!filter.isEmpty()){
+            String pattern = query.isEmpty() ? null : likePattern(query);
+            page = postFilterQuery.find(filter , pattern , PageRequest.of(pageNumber - 1 , PAGE_SIZE));
+        }
+        else if(!query.isEmpty()){
+            page = loadSearch(likePattern(query) , pageNumber);
+        }
+        else{
+            page = loadPage(pageNumber);
+        }
+        // 3. 카드로 바꾼다 (이 쪽 글들의 분석 기록은 한 번에 읽는다)
         List<Post> posts = page.getContent();
         Map<Long,FoodAnalysis> analyses = analysesOf(posts.stream().map(Post::getId).toList());
         List<AppPostCard> cards = posts.stream().map(post -> AppPostCard.from(post , analyses.get(post.getId()))).toList();
-        return new AppFeedPage(cards , page.getNumber() + 1 , page.getTotalPages());
+        return new AppFeedPage(cards , page.getNumber() + 1 , page.getTotalPages() , page.getTotalElements());
     }
 
     // 앱의 글 상세: 웹 상세 화면과 같은 글(ACTIVE만)과 같은 분석 결과. 없거나 지운 글이면 POST_NOT_FOUND (404)
