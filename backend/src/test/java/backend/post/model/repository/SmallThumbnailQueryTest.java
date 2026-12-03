@@ -8,8 +8,13 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
+import backend.analysis.model.dto.FoodAnalysisResult;
+import backend.analysis.model.dto.FoodAnalyzerResponse;
+import backend.analysis.model.entity.FoodAnalysis;
+import backend.analysis.model.repository.FoodAnalysisRepository;
 import backend.post.model.dto.SmallThumbnailTarget;
 import backend.post.model.entity.Post;
 import backend.post.model.entity.PostStatus;
@@ -22,6 +27,12 @@ class SmallThumbnailQueryTest {
 
     @Autowired
     private PostRepository postRepository;
+
+    @Autowired
+    private FoodAnalysisRepository foodAnalysisRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Test
     void 지우지_않았고_작은_썸네일이_없는_글만_최신_글부터_찾는다(){
@@ -39,6 +50,32 @@ class SmallThumbnailQueryTest {
 
         assertThat(found).containsExactly(new SmallThumbnailTarget(newer.getId() , "newer.jpg") ,
                 new SmallThumbnailTarget(older.getId() , "older.jpg"));
+    }
+
+    // 사진을 가린 글(JM-80)은 운영자가 올릴 수 있으므로 미리 만들어 둔다 (가린 동안에는 PhotoVisibility가 내주지 않는다)
+    @Test
+    void 사진을_가린_글도_찾는다(){
+        Post held = save("held.jpg");
+        FoodAnalysis analysis = new FoodAnalysis(held);
+        analysis.markNotFood(new FoodAnalyzerResponse(
+                new FoodAnalysisResult(false , List.of() , "HIGH" , "음식이 아니에요") , "test-model" , 1300 , 50) , 1500);
+        foodAnalysisRepository.saveAndFlush(analysis);
+
+        assertThat(postRepository.findWithoutSmallThumbnail(PostStatus.ACTIVE))
+                .contains(new SmallThumbnailTarget(held.getId() , "held.jpg"));
+    }
+
+    // 글을 읽어 둔 사이에 다른 곳에서 작은 썸네일 이름이 채워지고 조회수가 올라도, 메모를 고치는 저장이 되돌리지 않는다 (@DynamicUpdate)
+    @Test
+    void 메모를_고쳐도_그사이_채워진_이름과_조회수는_그대로다(){
+        Post post = save("memo.jpg");
+        jdbcTemplate.update("UPDATE posts SET small_thumbnail_key = 'filled.jpg', view_count = view_count + 3 WHERE id = ?" , post.getId());
+
+        post.changeMemo("고친 메모");
+        postRepository.flush();
+
+        assertThat(jdbcTemplate.queryForMap("SELECT memo, small_thumbnail_key, view_count FROM posts WHERE id = ?" , post.getId()))
+                .containsEntry("memo" , "고친 메모").containsEntry("small_thumbnail_key" , "filled.jpg").containsEntry("view_count" , 3);
     }
 
     // 무중단 배포로 app 둘이 같이 채워도, 먼저 적은 이름(이미 화면에 나갔을 주소)이 남는다

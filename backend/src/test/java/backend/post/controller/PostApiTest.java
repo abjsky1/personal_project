@@ -172,6 +172,8 @@ class PostApiTest {
     @Test
     void 사진을_가린_글은_사진_경로를_비우고_검토_중_표시만_준다() throws Exception{
         Post held = notFoodPost();
+        held.addSmallThumbnail("held-small.jpg");
+        postRepository.saveAndFlush(held);
 
         assertThat(cardOf(json(get("/api/posts")) , held)).containsEntry("thumbnailPath" , null).containsEntry("photoHeld" , true);
 

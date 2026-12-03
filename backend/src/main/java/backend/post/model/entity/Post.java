@@ -3,6 +3,7 @@ package backend.post.model.entity;
 import java.time.Instant;
 
 import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -26,7 +27,10 @@ import jakarta.persistence.Table;
 // 인덱스 (status, id): 목록 조회("ACTIVE인 글을 id 큰 순서로 20개")를 빠르게 하려고 만든다.
 // 인덱스 image_key, thumbnail_key, small_thumbnail_key: 사진 주소(/images/파일이름)마다 그 사진의 글을 찾는다 (JM-95, PhotoVisibility).
 //   색인이 없으면 글을 모두 훑는다: 글 10만 개에서 13 ~ 25 ms, 색인 둘이면 0.3 ms (로컬 MySQL, 기록 저장소 JM-95)
+// @DynamicUpdate: 바뀐 칸만 UPDATE에 넣는다 (JM-102). 없으면 JPA가 글을 읽었을 때의 값으로 모든 칸을 다시 쓴다
+//   → 메모를 고치는 사이에 작은 썸네일 이름이 채워지거나 조회수가 오르면, 읽었을 때의 값(빈 이름, 옛 숫자)으로 되돌려 버린다
 @Entity
+@DynamicUpdate
 @Table(name = "posts" , indexes = {
         @Index(name = "idx_posts_status_id" , columnList = "status, id"),
         @Index(name = "idx_posts_image_key" , columnList = "image_key"),
