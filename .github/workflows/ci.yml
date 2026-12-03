@@ -48,11 +48,17 @@ jobs:
 
       # 로컬, 운영과 같은 Amazon Corretto 17을 설치한다
       # cache: gradle → Gradle이 내려받은 라이브러리를 저장해 두고 다음 실행 때 재사용한다 (실행 속도 단축)
+      # cache-dependency-path → 캐시의 열쇠를 backend의 Gradle 파일로만 만든다. 없으면 저장소 전체의 Gradle 파일을 보아서,
+      #   앱(mobile/android)의 Gradle 파일이 바뀔 때마다 캐시를 못 찾고 라이브러리를 모두 다시 받는다
+      #   (setup-java는 열쇠가 정확히 같을 때만 캐시를 쓴다. 2026-12-03 PR #80에서 다시 받다가 Maven Central이 429로 막음, 기획서 19.5절)
       - uses: actions/setup-java@v6
         with:
           distribution: corretto
           java-version: '17'
           cache: gradle
+          cache-dependency-path: |
+            backend/*.gradle*
+            backend/gradle/wrapper/gradle-wrapper.properties
 
       # run: 가상 머신의 터미널에서 직접 실행할 명령
       # 로컬에서 쓰는 compose.yaml 그대로 MySQL을 띄운다.
