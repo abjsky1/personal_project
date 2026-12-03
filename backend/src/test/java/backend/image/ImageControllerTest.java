@@ -138,13 +138,35 @@ class ImageControllerTest {
         mockMvc.perform(get("/images/application.properties")).andExpect(status().isNotFound());
     }
 
-    // 사진 요청마다 사진 이름으로 글을 찾으므로 두 이름에 색인이 있어야 한다 (Post의 @Table, ddl-auto=update가 만든다)
+    // 작은 썸네일(400, JM-102)도 본 사진, 썸네일과 같은 기준을 따른다
+    @Test
+    void 작은_썸네일도_보이는_글의_것만_보낸다() throws Exception{
+        Post visible = savePost(savedPhoto() , savedPhoto());
+        visible.addSmallThumbnail(savedPhoto());
+        Post deleted = savePost(savedPhoto() , savedPhoto());
+        deleted.addSmallThumbnail(savedPhoto());
+        deleted.deleteByAuthor();
+        Post held = notFoodPost();
+        held.addSmallThumbnail(savedPhoto());
+        postRepository.flush();
+
+        mockMvc.perform(get("/images/" + visible.getSmallThumbnailKey()))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_JPEG));
+        for(Post hidden : List.of(deleted , held)){
+            mockMvc.perform(get("/images/" + hidden.getSmallThumbnailKey()))
+                    .andExpect(status().isNotFound())
+                    .andExpect(header().string("Cache-Control" , "no-store"));
+        }
+    }
+
+    // 사진 요청마다 사진 이름으로 글을 찾으므로 세 이름에 색인이 있어야 한다 (Post의 @Table, ddl-auto=update가 만든다)
     @Test
     void 사진_이름으로_글을_찾는_색인이_있다(){
         List<String> columns = jdbcTemplate.queryForList("SELECT column_name FROM information_schema.statistics"
                 + " WHERE table_schema = DATABASE() AND table_name = 'posts'"
-                + " AND index_name IN ('idx_posts_image_key', 'idx_posts_thumbnail_key')" , String.class);
-        assertThat(columns).containsExactlyInAnyOrder("image_key" , "thumbnail_key");
+                + " AND index_name IN ('idx_posts_image_key', 'idx_posts_thumbnail_key', 'idx_posts_small_thumbnail_key')" , String.class);
+        assertThat(columns).containsExactlyInAnyOrder("image_key" , "thumbnail_key" , "small_thumbnail_key");
     }
 
     private String savedPhoto(){

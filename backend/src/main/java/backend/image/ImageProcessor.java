@@ -52,6 +52,8 @@ public class ImageProcessor {
     private static final int MAIN_MAX_SIZE = 1280;
     // 목록용 썸네일: 가운데를 잘라 600 × 600 정사각형으로 만든다 (목록 카드가 정사각형이라서)
     private static final int THUMBNAIL_SIZE = 600;
+    // 작은 썸네일: 400 × 400 (JM-102). 휴대폰은 한 줄에 세 장이라 칸에 필요한 화소가 312 ~ 392다 (폭 360 ~ 440, 3배 화면)
+    private static final int SMALL_THUMBNAIL_SIZE = 400;
     // 썸네일을 만들 때 가운데 정사각형을 먼저 잘라 내는 사진: 긴 변이 짧은 변의 20배를 넘는 아주 가늘고 긴 사진 (JM-109, squareThumbnail)
     private static final int THUMBNAIL_CROP_FIRST_RATIO = 20;
     // JPEG 화질 (0~1). 0.85면 눈으로 차이가 거의 없으면서 용량은 크게 줄어든다.
@@ -139,8 +141,9 @@ public class ImageProcessor {
             // 6. 크기를 줄여 JPEG로 새로 저장한다.
             // 그림(픽셀)만 새 파일로 쓰고 EXIF는 옮겨 적지 않으므로, 이 과정에서 위치 정보 등이 모두 사라진다.
             byte[] main = toJpeg(fitWithin(rgb , MAIN_MAX_SIZE));
-            byte[] thumbnail = toJpeg(squareThumbnail(rgb));
-            return new ProcessedImage(main , thumbnail , metadata);
+            byte[] thumbnail = toJpeg(squareThumbnail(rgb , THUMBNAIL_SIZE));
+            byte[] smallThumbnail = toJpeg(squareThumbnail(rgb , SMALL_THUMBNAIL_SIZE));
+            return new ProcessedImage(main , thumbnail , smallThumbnail , metadata);
         }catch(IOException e){
             // 자바의 PNG 읽기(PNGImageReader)는 펼치다 메모리가 모자라면 OutOfMemoryError를 IOException으로 감싸서 던진다 (JM-105에서 찾음).
             // 사진이 잘못된 것이 아니라 서버 메모리가 모자란 것이라, "읽을 수 없는 사진"(400)으로 바꾸지 않는다.
@@ -351,7 +354,7 @@ public class ImageProcessor {
         return Thumbnails.of(image).scale(1.0);
     }
 
-    // 목록용 썸네일: 가운데를 잘라 600 × 600 정사각형으로 만든다.
+    // 목록용 썸네일: 가운데를 잘라 size × size 정사각형으로 만든다 (600과 400. 아래 설명의 숫자는 600일 때).
     // 보통 사진은 crop(가운데): Thumbnailator가 짧은 변을 600에 맞춰 그림 전체를 줄이거나 키운 뒤, 가운데 600 × 600을 잘라 낸다.
     // 그런데 아주 가늘고 긴 사진은 그림 전체를 키운 그림이 600 × (600 × 비율)이 된다 (JM-109)
     //   예: 1 × 2560이면 600 × 1,536,000 = 9억 2천만 화소. 그림을 담을 배열의 칸 수가 int(약 21억)를 넘으면 NegativeArraySizeException,
@@ -362,15 +365,30 @@ public class ImageProcessor {
     //   sourceRegion은 그림을 베끼지 않고 그 자리만 가리킨다 (Thumbnailator가 BufferedImage.getSubimage로 꺼낸다)
     // 20배까지는 전과 같이 만든다 → 휴대폰 사진, 화면 캡처, 파노라마의 썸네일은 바이트까지 그대로다.
     //   20배일 때 키운 그림은 600 × 12,000이다 (화소당 4바이트여도 약 2,900만 바이트)
-    private Thumbnails.Builder<BufferedImage> squareThumbnail(BufferedImage image){
+    private Thumbnails.Builder<BufferedImage> squareThumbnail(BufferedImage image , int size){
         int shortSide = Math.min(image.getWidth() , image.getHeight());
         int longSide = Math.max(image.getWidth() , image.getHeight());
         if(longSide > shortSide * THUMBNAIL_CROP_FIRST_RATIO){
             return Thumbnails.of(image)
                     .sourceRegion(Positions.CENTER , shortSide , shortSide)
-                    .size(THUMBNAIL_SIZE , THUMBNAIL_SIZE);
+                    .size(size , size);
         }
-        return Thumbnails.of(image).size(THUMBNAIL_SIZE , THUMBNAIL_SIZE).crop(Positions.CENTER);
+        return Thumbnails.of(image).size(size , size).crop(Positions.CENTER);
+    }
+
+    // 이미 저장해 둔 큰 사진(1280)에서 작은 썸네일을 만든다 (JM-102, SmallThumbnailFiller: 작은 썸네일이 생기기 전의 글).
+    // 저장한 사진은 EXIF가 없고 똑바로 세운 JPEG라서 펼쳐서 줄이기만 하면 된다.
+    // synchronized: 올리는 사진의 처리(process)와 동시에 펼치지 않는다
+    public synchronized byte[] smallThumbnailOf(byte[] savedJpeg){
+        try{
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(savedJpeg));
+            if(image == null){
+                throw new IOException("사진으로 읽을 수 없는 파일");
+            }
+            return toJpeg(squareThumbnail(image , SMALL_THUMBNAIL_SIZE));
+        }catch(IOException e){
+            throw new UncheckedIOException("작은 썸네일 만들기 실패" , e);
+        }
     }
 
     // 정해 둔 크기, 자르기 설정대로 JPEG 파일 내용(바이트)을 만든다.

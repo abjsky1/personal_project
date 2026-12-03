@@ -189,13 +189,18 @@
 			<%-- 카드 전체가 링크라서 사진이나 글씨 아무 곳을 눌러도 상세 화면(/posts/글번호)으로 간다. --%>
 			<%-- 글 번호와 사진 주소는 서버가 만든 값이라 그대로 출력해도 안전하다. --%>
 			<a class="card" href="/posts/${post.id}">
-				<%-- 목록에는 큰 사진 대신 600 × 600 썸네일을 쓴다 (보통 수십 KB라 목록이 빨리 뜬다) --%>
+				<%-- 목록에는 큰 사진 대신 정사각형 썸네일을 쓴다. 400과 600 두 장이 있고, 브라우저가 화면에 맞는 것 하나만 받는다 (JM-102)
+				     srcset: 받을 수 있는 사진들과 그 폭 / sizes: 이 화면에서 칸의 폭. 브라우저는 "칸의 폭 × 화면 배율"에 맞는 것을 고른다
+				     → 휴대폰(칸 104 ~ 131px, 3배 화면)과 보통 PC는 400, 맥북 같은 2배 화면의 PC와 태블릿은 600
+				     칸의 폭은 app.css의 .feed와 같아야 한다: 휴대폰은 (화면 폭 - 좌우 여백 32 - 칸 사이 16) / 3, PC는 한 줄에 네 장일 때 286px
+				     작은 썸네일이 아직 없는 예전 글은 600 하나만 쓴다 (SmallThumbnailFiller가 채운다) --%>
 				<%-- loading="lazy": 화면에 가까워졌을 때 사진을 불러온다 (휴대폰 데이터 절약) --%>
 				<%-- 사진 검토 (JM-80): AI가 음식이 아니라고 본 글은 운영자가 올리기 전까지 사진 대신 안내를 보여 준다.
 				     사진 주소를 쓰지 않아서 페이지 소스에도 남지 않는다. 자리는 썸네일과 같은 정사각형이다 (app.css의 .photo-held) --%>
 				<c:choose>
 					<c:when test="${post.photoHeld}"><span class="photo-held card-held">관리자가 사진을 검토 중입니다</span></c:when>
-					<c:otherwise><img src="${post.thumbnailUrl}" alt="음식 사진" loading="lazy"></c:otherwise>
+					<c:when test="${empty post.smallThumbnailUrl}"><img src="${post.thumbnailUrl}" alt="음식 사진" loading="lazy"></c:when>
+					<c:otherwise><img src="${post.thumbnailUrl}" srcset="${post.smallThumbnailUrl} 400w, ${post.thumbnailUrl} 600w" sizes="(max-width: 768px) calc((100vw - 48px) / 3), 286px" alt="음식 사진" loading="lazy"></c:otherwise>
 				</c:choose>
 				<%-- 글자 두 줄 (JM-72). 네 값이 카드마다 같은 자리에 온다.
 				     첫 줄: 왼쪽에 닉네임(길면 …으로 줄인다), 오른쪽 끝에 칼로리

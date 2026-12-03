@@ -17,6 +17,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -49,13 +50,15 @@ class ImageProcessorTest {
     private final ImageProcessor processor = new ImageProcessor(50_000_000 , 150_000_000);
 
     @Test
-    void 큰_사진은_긴_변을_1280으로_줄이고_썸네일은_600_정사각형으로_만든다() throws IOException{
+    void 큰_사진은_긴_변을_1280으로_줄이고_썸네일은_600과_400_정사각형으로_만든다() throws IOException{
         ProcessedImage result = processor.process(upload(TestImages.jpeg(2000 , 1000)));
 
         // 비율(2:1)을 유지한 채 긴 변이 1280
         assertSize(result.main() , 1280 , 640);
-        // 썸네일은 가운데를 잘라 정사각형
+        // 썸네일은 가운데를 잘라 정사각형. 작은 썸네일(400)은 휴대폰 피드용 (JM-102)
         assertSize(result.thumbnail() , 600 , 600);
+        assertSize(result.smallThumbnail() , 400 , 400);
+        assertThat(result.smallThumbnail().length).isLessThan(result.thumbnail().length);
     }
 
     @Test
@@ -133,6 +136,7 @@ class ImageProcessorTest {
         // 큰 사진과 썸네일 모두 EXIF가 없어야 한다 → 위치 정보 등이 공개되지 않는다.
         assertThat(TestImages.containsExif(result.main())).isFalse();
         assertThat(TestImages.containsExif(result.thumbnail())).isFalse();
+        assertThat(TestImages.containsExif(result.smallThumbnail())).isFalse();
     }
 
     @Test
@@ -160,6 +164,7 @@ class ImageProcessorTest {
         assertThat(result.metadata().hasLocation()).isTrue();
         assertThat(TestImages.containsExif(result.main())).isFalse();
         assertThat(TestImages.containsExif(result.thumbnail())).isFalse();
+        assertThat(TestImages.containsExif(result.smallThumbnail())).isFalse();
     }
 
     @Test
@@ -364,6 +369,7 @@ class ImageProcessorTest {
         // 공개되는 파일 두 개에는 GPS가 없다
         assertThat(hasGps(result.main())).isFalse();
         assertThat(hasGps(result.thumbnail())).isFalse();
+        assertThat(hasGps(result.smallThumbnail())).isFalse();
     }
 
     @Test
@@ -500,6 +506,8 @@ class ImageProcessorTest {
 
         assertSize(tall.thumbnail() , 600 , 600);
         assertSize(wide.thumbnail() , 600 , 600);
+        assertSize(tall.smallThumbnail() , 400 , 400);
+        assertSize(wide.smallThumbnail() , 400 , 400);
         // 본 사진은 비율을 지킨 채 긴 변 1280이고, 짧은 변은 1이다
         assertSize(tall.main() , 1 , 1280);
         assertSize(wide.main() , 1280 , 1);
@@ -533,6 +541,22 @@ class ImageProcessorTest {
         Thumbnails.of(processor.readUpright(png , 2000)).size(600 , 600).crop(Positions.CENTER)
                 .outputFormat("jpg").outputQuality(0.85).toOutputStream(expected);
         assertThat(result.thumbnail()).isEqualTo(expected.toByteArray());
+    }
+
+    // 작은 썸네일(400)이 생기기 전의 글은 저장해 둔 큰 사진에서 만든다 (JM-102, SmallThumbnailFiller)
+    @Test
+    void 저장한_큰_사진에서_400_정사각형의_작은_썸네일을_만든다() throws IOException{
+        ProcessedImage saved = processor.process(upload(TestImages.jpeg(2000 , 1000)));
+        ProcessedImage thin = processor.process(upload(TestImages.jpeg(3000 , 1)));
+
+        assertSize(processor.smallThumbnailOf(saved.main()) , 400 , 400);
+        // 아주 가는 사진(1280 × 1)도 600 썸네일과 같은 방법으로 만든다
+        assertSize(processor.smallThumbnailOf(thin.main()) , 400 , 400);
+    }
+
+    @Test
+    void 사진으로_읽을_수_없는_파일에서는_작은_썸네일을_만들지_못한다(){
+        assertThatThrownBy(() -> processor.smallThumbnailOf(new byte[] {1, 2, 3})).isInstanceOf(UncheckedIOException.class);
     }
 
     private MockMultipartFile upload(byte[] data){

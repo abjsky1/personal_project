@@ -10,8 +10,10 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import backend.analysis.model.entity.AnalysisStatus;
+import backend.post.model.dto.SmallThumbnailTarget;
 import backend.post.model.entity.Post;
 import backend.post.model.entity.PostStatus;
 
@@ -81,6 +83,17 @@ public interface PostRepository extends JpaRepository<Post,Long> {
     @Query("select p from Post p, FoodAnalysis a where a.postId = p.id and p.status = :status"
             + " and a.status = :analysisStatus and p.photoApprovedAt is null order by p.id desc")
     List<Post> findPhotoHeld(@Param("status") PostStatus status , @Param("analysisStatus") AnalysisStatus analysisStatus);
+
+    // 작은 썸네일(JM-102)이 아직 없는 글, 최신순. 지운 글의 사진은 사이트에 나가지 않으므로 빼고, 가린 글(JM-80)은 올릴 수 있으므로 넣는다
+    @Query("select new backend.post.model.dto.SmallThumbnailTarget(p.id, p.imageKey) from Post p"
+            + " where p.status = :status and p.smallThumbnailKey is null order by p.id desc")
+    List<SmallThumbnailTarget> findWithoutSmallThumbnail(@Param("status") PostStatus status);
+
+    // 예전 글의 작은 썸네일을 적는다 (SmallThumbnailFiller). 그새 채워졌으면 바꾸지 않는다(0): 이미 나간 사진 주소가 바뀌지 않게
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update Post p set p.smallThumbnailKey = :key where p.id = :id and p.smallThumbnailKey is null")
+    int fillSmallThumbnail(@Param("id") Long id , @Param("key") String key);
 
     // 조회수 1 올리기 (JM-72) → UPDATE posts SET view_count = view_count + 1 WHERE id = ? AND status = ?
     // 글을 읽어서 +1 한 뒤 저장하면, 두 사람이 동시에 열었을 때 둘 다 같은 숫자를 읽고 같은 값으로 저장해서 하나를 잃는다.

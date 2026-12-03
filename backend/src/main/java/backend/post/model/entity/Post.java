@@ -24,13 +24,14 @@ import jakarta.persistence.Table;
 // @Entity: JPA가 관리하는 클래스라는 표시
 // @Table: 테이블 이름과 인덱스를 정한다.
 // 인덱스 (status, id): 목록 조회("ACTIVE인 글을 id 큰 순서로 20개")를 빠르게 하려고 만든다.
-// 인덱스 image_key, thumbnail_key: 사진 주소(/images/파일이름)마다 그 사진의 글을 찾는다 (JM-95, PhotoVisibility).
+// 인덱스 image_key, thumbnail_key, small_thumbnail_key: 사진 주소(/images/파일이름)마다 그 사진의 글을 찾는다 (JM-95, PhotoVisibility).
 //   색인이 없으면 글을 모두 훑는다: 글 10만 개에서 13 ~ 25 ms, 색인 둘이면 0.3 ms (로컬 MySQL, 기록 저장소 JM-95)
 @Entity
 @Table(name = "posts" , indexes = {
         @Index(name = "idx_posts_status_id" , columnList = "status, id"),
         @Index(name = "idx_posts_image_key" , columnList = "image_key"),
-        @Index(name = "idx_posts_thumbnail_key" , columnList = "thumbnail_key")})
+        @Index(name = "idx_posts_thumbnail_key" , columnList = "thumbnail_key"),
+        @Index(name = "idx_posts_small_thumbnail_key" , columnList = "small_thumbnail_key")})
 public class Post {
 
     // @Id: 기본 키(PK) / IDENTITY: 번호는 MySQL의 AUTO_INCREMENT가 1, 2, 3...으로 매긴다.
@@ -51,12 +52,17 @@ public class Post {
     private String memo;
 
     // 저장한 사진 파일의 이름 (사진 파일 자체는 DB가 아니라 uploads 폴더에 있다)
-    // imageKey: 긴 변 1280px 사진 (상세 화면) / thumbnailKey: 600 × 600 썸네일 (목록)
+    // imageKey: 긴 변 1280px 사진 (상세 화면) / thumbnailKey: 600 × 600 썸네일 (목록, 화소가 촘촘한 PC와 태블릿)
     @Column(nullable = false)
     private String imageKey;
 
     @Column(nullable = false)
     private String thumbnailKey;
+
+    // 400 × 400 작은 썸네일 (목록, 휴대폰과 보통 PC. JM-102). 휴대폰은 한 줄에 세 장이라 600이 필요 없다.
+    // 빈 값을 허용하는 컬럼이라 ddl-auto=update가 예전 글에는 null로 더한다. 예전 글의 것은 SmallThumbnailFiller가 만들어 채우고,
+    // 아직 비어 있는 글은 화면과 앱이 600을 그대로 쓴다
+    private String smallThumbnailKey;
 
     // 사진을 찍은 시각 (EXIF). 위치 제공에 동의했고 사진에 정보가 있을 때만 채워진다. 식사 시간대 분석용
     private Instant photoTakenAt;
@@ -132,6 +138,11 @@ public class Post {
         this.memo = memo;
     }
 
+    // 새 글의 작은 썸네일을 적는다 (JM-102). 예전 글의 것은 PostRepository.fillSmallThumbnail이 채운다
+    public void addSmallThumbnail(String smallThumbnailKey){
+        this.smallThumbnailKey = smallThumbnailKey;
+    }
+
     // 사진 검토 (JM-80): AI가 음식이 아니라고 본 글은 운영자가 확인하고 올리기 전까지 사진을 가린다.
     // 피드와 글 화면에는 사진 대신 "관리자가 사진을 검토 중입니다"가 보이고, 운영자는 관리자 화면에서 올리거나 지운다.
     // analysisStatus: 이 글의 AI 분석 상태. 분석 기록이 없는 옛날 글(null)과 분석 중, 실패한 글은 가리지 않는다
@@ -174,6 +185,11 @@ public class Post {
 
     public String getThumbnailKey(){
         return thumbnailKey;
+    }
+
+    // 작은 썸네일이 아직 없는 글은 null
+    public String getSmallThumbnailKey(){
+        return smallThumbnailKey;
     }
 
     public Instant getPhotoTakenAt(){

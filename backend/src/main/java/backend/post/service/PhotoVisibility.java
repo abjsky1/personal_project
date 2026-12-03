@@ -20,7 +20,7 @@ import lombok.RequiredArgsConstructor;
 //
 // 사진 요청마다 부르므로 가볍게 한다
 // - JdbcTemplate으로 한 문장만 보낸다 (트랜잭션 없이, autocommit). 트랜잭션을 열면 여닫는 문장이 더 간다 (PageFlowRecorder와 같은 까닭)
-// - 본 사진 이름과 썸네일 이름에 색인이 있다 (Post의 @Table). MySQL은 두 색인을 함께 쓴다 (index_merge)
+// - 본 사진 이름과 썸네일 이름 둘(600, 400)에 색인이 있다 (Post의 @Table). MySQL은 세 색인을 함께 쓴다 (index_merge)
 // - 글을 엔티티로 읽지 않고 정하는 데 필요한 세 값만 읽는다
 @Component
 @RequiredArgsConstructor
@@ -29,14 +29,15 @@ public class PhotoVisibility {
     // 분석 기록은 글과 번호가 같다 (food_analyses.post_id). 분석 기록이 없는 옛날 글도 찾게 LEFT JOIN
     // 사진 이름은 저장할 때마다 새로 만든 무작위 이름(UUID)이라 한 글에만 있다 → 한 줄만 읽는다
     private static final String FIND = "SELECT p.status, p.photo_approved_at, a.status FROM posts p"
-            + " LEFT JOIN food_analyses a ON a.post_id = p.id WHERE p.image_key = ? OR p.thumbnail_key = ? LIMIT 1";
+            + " LEFT JOIN food_analyses a ON a.post_id = p.id WHERE p.image_key = ? OR p.thumbnail_key = ?"
+            + " OR p.small_thumbnail_key = ? LIMIT 1";
 
     private final JdbcTemplate jdbcTemplate;
 
-    // key: 사진 파일 이름 (모양은 ImageController가 먼저 확인한다). 본 사진이든 썸네일이든 같은 글의 기준을 따른다
+    // key: 사진 파일 이름 (모양은 ImageController가 먼저 확인한다). 본 사진이든 두 썸네일이든 같은 글의 기준을 따른다
     public boolean isPublic(String key){
         List<Boolean> found = jdbcTemplate.query(FIND ,
-                (row , rowNum) -> isPublic(row.getString(1) , row.getTimestamp(2) , row.getString(3)) , key , key);
+                (row , rowNum) -> isPublic(row.getString(1) , row.getTimestamp(2) , row.getString(3)) , key , key , key);
         return !found.isEmpty() && found.get(0);
     }
 

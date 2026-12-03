@@ -14,7 +14,8 @@ import backend.post.model.entity.Post;
 // 엔티티(Post)를 화면에 그대로 넘기지 않는 이유: 비밀번호 해시처럼 화면에 나가면 안 되는 값이 실수로 노출될 수 있다.
 //
 // record: 값을 담기만 하는 클래스를 짧게 만드는 문법. JSP에서는 ${post.nickname}처럼 꺼내 쓴다.
-// imageUrl: 상세 화면용 큰 사진 / thumbnailUrl: 목록용 정사각형 썸네일
+// imageUrl: 상세 화면용 큰 사진 / thumbnailUrl: 목록용 정사각형 썸네일 (600)
+// smallThumbnailUrl: 목록용 작은 썸네일 (400, JM-102). 아직 만들지 않은 예전 글은 null이고, 화면은 thumbnailUrl만 쓴다
 // createdAt: 상세 화면의 "11월 11일 18:43" / createdDate: 목록 카드의 "2026.11.11" / createdShort: 휴대폰 카드의 짧은 날짜 (아래 shortWhen)
 // analysisStatus, totalKcal: 목록 카드에 보여 줄 분석 상태와 칼로리. 분석 기록이 없으면 null
 // commentCount: 목록 카드의 댓글 수 (상세 화면은 댓글 목록 쪽에서 따로 세므로 0으로 둔다)
@@ -27,6 +28,7 @@ public record PostSummary(
         String memo ,
         String imageUrl ,
         String thumbnailUrl ,
+        String smallThumbnailUrl ,
         String createdAt ,
         String createdDate ,
         String createdShort ,
@@ -56,6 +58,7 @@ public record PostSummary(
                 // 사진 주소: /images/파일이름 → ImageController가 저장소(폴더 또는 S3)에서 꺼내 보내 준다.
                 "/images/" + post.getImageKey() ,
                 "/images/" + post.getThumbnailKey() ,
+                post.getSmallThumbnailKey() == null ? null : "/images/" + post.getSmallThumbnailKey() ,
                 TIME_FORMAT.format(post.getCreatedAt()) ,
                 DATE_FORMAT.format(post.getCreatedAt()) ,
                 shortWhen(post.getCreatedAt() , LocalDate.now(KOREA)) ,
