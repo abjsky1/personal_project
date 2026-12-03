@@ -1,0 +1,111 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:jjikmuk/models.dart';
+
+import 'fake_server.dart';
+
+//  [JSON 읽기 테스트] 서버의 JSON을 클래스로 읽는다. null이 오는 칸도 본다 (JM-90, 기획서 13절 JSON API 표)
+//  [새 문법] group, test, expect : 테스트 묶음, 테스트 하나, "이 값이어야 한다" (자바의 JUnit과 같은 일)
+void main() {
+  test('피드 한 쪽: 카드의 값과 null 칸', () {
+    final page = FeedPage.fromJson(
+      feedPageJson(
+        [
+          feedPostJson(220, kcal: 1094.0),
+          feedPostJson(219, status: 'PENDING', kcal: null),
+          feedPostJson(218, status: 'NOT_FOOD', kcal: null, photoHeld: true),
+        ],
+        page: 1,
+        totalPages: 9,
+      ),
+    );
+    expect(page.page, 1);
+    expect(page.totalPages, 9);
+    expect(page.posts.length, 3);
+
+    final done = page.posts[0];
+    expect(done.id, 220);
+    expect(done.nickname, '찍먹러220');
+    expect(done.thumbnailPath, '/images/thumb-220.jpg');
+    expect(done.analysisStatus, 'DONE');
+    expect(done.totalKcal, 1094.0);
+    expect(done.createdAt, DateTime.utc(2026, 11, 28, 8, 24, 58));
+
+    expect(page.posts[1].totalKcal, isNull);
+    final held = page.posts[2];
+    expect(held.photoHeld, isTrue);
+    expect(held.thumbnailPath, isNull);
+  });
+
+  test('정수로 온 칼로리도 소수로 읽는다 (JSON의 225와 225.0)', () {
+    final json = feedPostJson(1);
+    json['totalKcal'] = 225;
+    expect(FeedPost.fromJson(json).totalKcal, 225.0);
+  });
+
+  test('분석 기록이 없는 옛날 글: analysisStatus와 totalKcal이 null', () {
+    final json = feedPostJson(3);
+    json['analysisStatus'] = null;
+    json['totalKcal'] = null;
+    final post = FeedPost.fromJson(json);
+    expect(post.analysisStatus, isNull);
+    expect(post.totalKcal, isNull);
+  });
+
+  test('글 상세: 확정한 글의 합계 두 줄과 음식 표', () {
+    final post = PostDetail.fromJson(confirmedPostJson());
+    expect(post.id, 203);
+    expect(post.memo, '저녁에 굴찜');
+    expect(post.imagePath, '/images/big-203.jpg');
+    expect(post.viewCount, 11);
+
+    final analysis = post.analysis!;
+    expect(analysis.status, 'DONE');
+    expect(analysis.userMode, isTrue);
+    expect(analysis.confirmed, isTrue);
+    expect(analysis.aiTotals!.kcal, 212.4);
+    expect(analysis.confirmedTotals!.proteinG, 19.5);
+    expect(analysis.foods.length, 3);
+    expect(analysis.foods[0].change, 'CHANGED');
+    expect(analysis.foods[0].confirmed!.name, '데친굴');
+    expect(analysis.foods[2].change, 'REMOVED');
+    expect(analysis.foods[2].confirmed, isNull);
+    expect(analysis.confidenceLabel, '높음');
+  });
+
+  test('확정하지 않은 글과 AI가 바로 확정한 글', () {
+    final json = confirmedPostJson();
+    final analysisJson = json['analysis'] as Map<String, dynamic>;
+    analysisJson['confirmedTotals'] = null;
+    expect(PostDetail.fromJson(json).analysis!.confirmed, isFalse);
+
+    analysisJson['confirmMode'] = 'AUTO';
+    expect(PostDetail.fromJson(json).analysis!.userMode, isFalse);
+  });
+
+  test('분석 기록이 없는 옛날 글은 analysis가 null, 음식 표가 없으면 빈 목록', () {
+    final json = confirmedPostJson();
+    json['analysis'] = null;
+    expect(PostDetail.fromJson(json).analysis, isNull);
+
+    final pending = confirmedPostJson();
+    pending['analysis'] = {
+      'status': 'PENDING',
+      'confirmMode': 'AUTO',
+      'aiTotals': null,
+      'confirmedTotals': null,
+      'foods': null,
+      'confidenceLabel': null,
+      'comment': null,
+    };
+    final analysis = PostDetail.fromJson(pending).analysis!;
+    expect(analysis.aiTotals, isNull);
+    expect(analysis.foods, isEmpty);
+  });
+
+  test('합계의 빠진 칸은 null', () {
+    final totals = Totals.fromJson({'kcal': 100, 'carbsG': null});
+    expect(totals.kcal, 100.0);
+    expect(totals.carbsG, isNull);
+    expect(totals.fatG, isNull);
+  });
+}

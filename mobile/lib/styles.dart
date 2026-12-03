@@ -1,0 +1,38 @@
+import 'package:material_ui/material_ui.dart';
+
+//  [색] 웹(app.css)과 같은 색을 모아 둔다 (JM-90)
+//  글자 크기도 웹의 휴대폰 화면과 같은 값을 쓴다. 웹의 1rem은 16px이고, 앱도 같은 단위(논리 픽셀)라 0.8rem은 12.8이 된다
+class AppColors {
+  //  찍먹의 초록 (웹의 링크와 단추 색)
+  //  [새 문법] static const : 빌드할 때 값이 정해지는 클래스의 상수 (자바의 static final과 비슷하다)
+  static const Color green = Color(0xFF2F7D32);
+  //  본문 글자
+  static const Color text = Color(0xFF222222);
+  //  보조 글자 (시각, 조회수, 분석 중)
+  static const Color gray = Color(0xFF666666);
+  //  카드 아래 줄의 날짜
+  static const Color sub = Color(0xFF777777);
+  //  안내 글 (AI의 설명, 확신 정도, 끝 표시)
+  static const Color hint = Color(0xFF888888);
+  //  흐리게 보이는 값 (확정한 글의 AI 줄, 바꾸거나 뺀 음식의 AI 줄)
+  static const Color faded = Color(0xFF999999);
+  //  줄 사이의 선
+  static const Color line = Color(0xFFEEEEEE);
+  //  카드 사진이 오기 전이나 가린 사진 자리의 바탕
+  static const Color photoBack = Color(0xFFEEEEEE);
+  //  상세 사진 자리의 바탕
+  static const Color detailPhotoBack = Color(0xFFF0F0F0);
+  //  꼬리표 AI (회색)
+  static const Color tagBack = Color(0xFFEEEEEE);
+  static const Color tagText = Color(0xFF555555);
+  //  꼬리표 REAL (초록)
+  static const Color realBack = Color(0xFFE3F2E4);
+  static const Color realText = Color(0xFF1F5F24);
+  //  꼬리표 확정 전 (노랑)
+  static const Color waitBack = Color(0xFFFFF4D6);
+  static const Color waitText = Color(0xFF7A5200);
+}
+
+//  [같은 폭 숫자] 숫자마다 폭이 같은 글꼴 모양 (웹의 font-variant-numeric: tabular-nums)
+//  1과 8의 폭이 달라 위아래 줄의 숫자 자리가 어긋나는 일이 없다. 합계 줄과 음식 표의 숫자에 쓴다
+const List<FontFeature> tabularFigures = [FontFeature.tabularFigures()];
