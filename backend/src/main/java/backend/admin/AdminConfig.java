@@ -13,13 +13,13 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class AdminConfig implements WebMvcConfigurer {
 
-	private final AdminTokenInterceptor adminTokenInterceptor;
-	private final AdminSessionInterceptor adminSessionInterceptor;
+    private final AdminTokenInterceptor adminTokenInterceptor;
+    private final AdminSessionInterceptor adminSessionInterceptor;
 
-	@Override
-	public void addInterceptors(InterceptorRegistry registry) {
-		registry.addInterceptor(adminTokenInterceptor).addPathPatterns("/api/admin/**");
-		registry.addInterceptor(adminSessionInterceptor).addPathPatterns("/admin", "/admin/**")
-				.excludePathPatterns("/admin/login", "/admin/setup");
-	}
+    @Override
+    public void addInterceptors(InterceptorRegistry registry){
+        registry.addInterceptor(adminTokenInterceptor).addPathPatterns("/api/admin/**");
+        registry.addInterceptor(adminSessionInterceptor).addPathPatterns("/admin" , "/admin/**")
+                .excludePathPatterns("/admin/login" , "/admin/setup");
+    }
 }

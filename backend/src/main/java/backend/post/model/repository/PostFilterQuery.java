@@ -36,62 +36,62 @@ import jakarta.persistence.Query;
 @Repository
 public class PostFilterQuery {
 
-	// round: 카드에 보이는 숫자(소수점 없이 반올림)와 같은 값으로 견준다. 799.6 kcal은 카드에 800으로 보이므로 "800 이상"에 든다 (PR 전 검토)
-	private static final String SHOWN_KCAL = "round(case when fa.confirmed_at is not null then fa.confirmed_total_kcal else fa.total_kcal end)";
+    // round: 카드에 보이는 숫자(소수점 없이 반올림)와 같은 값으로 견준다. 799.6 kcal은 카드에 800으로 보이므로 "800 이상"에 든다 (PR 전 검토)
+    private static final String SHOWN_KCAL = "round(case when fa.confirmed_at is not null then fa.confirmed_total_kcal else fa.total_kcal end)";
 
-	@PersistenceContext
-	private EntityManager entityManager;
+    @PersistenceContext
+    private EntityManager entityManager;
 
-	// pattern: 검색어의 LIKE 모양 (PostService.likePattern). 검색이 아니면 null
-	public Page<Post> find(FeedFilter filter, String pattern, Pageable pageable) {
-		Map<String, Object> params = new HashMap<>();
-		String where = where(filter, pattern, params);
+    // pattern: 검색어의 LIKE 모양 (PostService.likePattern). 검색이 아니면 null
+    public Page<Post> find(FeedFilter filter , String pattern , Pageable pageable){
+        Map<String,Object> params = new HashMap<>();
+        String where = where(filter , pattern , params);
 
-		Query select = entityManager.createNativeQuery("select p.*" + where + " order by p.id desc", Post.class);
-		params.forEach(select::setParameter);
-		select.setFirstResult((int) pageable.getOffset());
-		select.setMaxResults(pageable.getPageSize());
-		@SuppressWarnings("unchecked")
-		List<Post> posts = select.getResultList();
+        Query select = entityManager.createNativeQuery("select p.*" + where + " order by p.id desc" , Post.class);
+        params.forEach(select::setParameter);
+        select.setFirstResult((int) pageable.getOffset());
+        select.setMaxResults(pageable.getPageSize());
+        @SuppressWarnings("unchecked")
+        List<Post> posts = select.getResultList();
 
-		Query count = entityManager.createNativeQuery("select count(*)" + where);
-		params.forEach(count::setParameter);
-		long total = ((Number) count.getSingleResult()).longValue();
-		return new PageImpl<>(posts, pageable, total);
-	}
+        Query count = entityManager.createNativeQuery("select count(*)" + where);
+        params.forEach(count::setParameter);
+        long total = ((Number) count.getSingleResult()).longValue();
+        return new PageImpl<>(posts , pageable , total);
+    }
 
-	private String where(FeedFilter filter, String pattern, Map<String, Object> params) {
-		StringBuilder sql = new StringBuilder(" from posts p");
-		if (filter.hasKcal()) {
-			sql.append(" join food_analyses fa on fa.post_id = p.id");
-		}
-		sql.append(" where p.status = :active");
-		params.put("active", PostStatus.ACTIVE.name());
+    private String where(FeedFilter filter , String pattern , Map<String,Object> params){
+        StringBuilder sql = new StringBuilder(" from posts p");
+        if(filter.hasKcal()){
+            sql.append(" join food_analyses fa on fa.post_id = p.id");
+        }
+        sql.append(" where p.status = :active");
+        params.put("active" , PostStatus.ACTIVE.name());
 
-		int g = 0;
-		for (Set<FoodTag> tags : filter.byGroup().values()) {
-			sql.append(" and exists (select 1 from post_tags t where t.post_id = p.id and t.tag in (:g").append(g).append("))");
-			params.put("g" + g, tags.stream().map(FoodTag::name).toList());
-			g++;
-		}
+        int g = 0;
+        for(Set<FoodTag> tags : filter.byGroup().values()){
+            sql.append(" and exists (select 1 from post_tags t where t.post_id = p.id and t.tag in (:g").append(g).append("))");
+            params.put("g" + g , tags.stream().map(FoodTag::name).toList());
+            g++;
+        }
 
-		if (filter.hasKcal()) {
-			sql.append(" and fa.status = :done");
-			params.put("done", AnalysisStatus.DONE.name());
-			if (filter.kcalMin() != null) {
-				sql.append(" and ").append(SHOWN_KCAL).append(" >= :kcalMin");
-				params.put("kcalMin", filter.kcalMin());
-			}
-			if (filter.kcalMax() != null) {
-				sql.append(" and ").append(SHOWN_KCAL).append(" < :kcalMax");
-				params.put("kcalMax", filter.kcalMax());
-			}
-		}
+        if(filter.hasKcal()){
+            sql.append(" and fa.status = :done");
+            params.put("done" , AnalysisStatus.DONE.name());
+            if(filter.kcalMin() != null){
+                sql.append(" and ").append(SHOWN_KCAL).append(" >= :kcalMin");
+                params.put("kcalMin" , filter.kcalMin());
+            }
+            if(filter.kcalMax() != null){
+                sql.append(" and ").append(SHOWN_KCAL).append(" < :kcalMax");
+                params.put("kcalMax" , filter.kcalMax());
+            }
+        }
 
-		if (pattern != null) {
-			sql.append(" and ").append(PostRepository.SEARCH_MATCH);
-			params.put("pattern", pattern);
-		}
-		return sql.toString();
-	}
+        if(pattern != null){
+            sql.append(" and ").append(PostRepository.SEARCH_MATCH);
+            params.put("pattern" , pattern);
+        }
+        return sql.toString();
+    }
 }

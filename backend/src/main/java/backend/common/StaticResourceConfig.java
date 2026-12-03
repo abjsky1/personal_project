@@ -11,9 +11,9 @@ import org.springframework.web.servlet.resource.ResourceUrlEncodingFilter;
 @Configuration
 public class StaticResourceConfig {
 
-	// Filter 객체를 @Bean으로 돌려주면 Spring Boot가 모든 요청에 이 필터를 건다.
-	@Bean
-	public ResourceUrlEncodingFilter resourceUrlEncodingFilter() {
-		return new ResourceUrlEncodingFilter();
-	}
+    // Filter 객체를 @Bean으로 돌려주면 Spring Boot가 모든 요청에 이 필터를 건다.
+    @Bean
+    public ResourceUrlEncodingFilter resourceUrlEncodingFilter(){
+        return new ResourceUrlEncodingFilter();
+    }
 }

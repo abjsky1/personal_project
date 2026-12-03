@@ -20,19 +20,19 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class AdminSessionInterceptor implements HandlerInterceptor {
 
-	private final AdminAuthService adminAuthService;
+    private final AdminAuthService adminAuthService;
 
-	@Override
-	public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws IOException {
-		adminAuthService.requireEnabled();
-		HttpSession session = request.getSession(false);
-		if (!adminAuthService.isLoggedIn(session)) {
-			response.sendRedirect("/admin/login");
-			return false;
-		}
-		if ("POST".equals(request.getMethod()) && !adminAuthService.csrfMatches(session, request.getParameter("_csrf"))) {
-			throw new BusinessException(ErrorCode.ADMIN_UNAUTHORIZED);
-		}
-		return true;
-	}
+    @Override
+    public boolean preHandle(HttpServletRequest request , HttpServletResponse response , Object handler) throws IOException{
+        adminAuthService.requireEnabled();
+        HttpSession session = request.getSession(false);
+        if(!adminAuthService.isLoggedIn(session)){
+            response.sendRedirect("/admin/login");
+            return false;
+        }
+        if("POST".equals(request.getMethod()) && !adminAuthService.csrfMatches(session , request.getParameter("_csrf"))){
+            throw new BusinessException(ErrorCode.ADMIN_UNAUTHORIZED);
+        }
+        return true;
+    }
 }

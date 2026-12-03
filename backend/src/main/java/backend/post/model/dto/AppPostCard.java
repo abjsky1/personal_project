@@ -15,25 +15,25 @@ import backend.post.model.entity.Post;
 // createdAt: 올린 시각. JSON에는 UTC의 ISO-8601 글자로 나간다 (예: 2026-11-28T08:24:58Z). 앱이 휴대폰의 시간대로 바꿔 보여 준다.
 //   화면에는 분까지만 보이므로 초 아래는 버린다
 public record AppPostCard(
-		Long id,
-		String nickname,
-		String thumbnailPath,
-		boolean photoHeld,
-		AnalysisStatus analysisStatus,
-		BigDecimal totalKcal,
-		Instant createdAt) {
+        Long id ,
+        String nickname ,
+        String thumbnailPath ,
+        boolean photoHeld ,
+        AnalysisStatus analysisStatus ,
+        BigDecimal totalKcal ,
+        Instant createdAt) {
 
-	// analysis: 그 글의 분석 기록 (없으면 null)
-	public static AppPostCard from(Post post, FoodAnalysis analysis) {
-		AnalysisStatus status = analysis == null ? null : analysis.getStatus();
-		boolean photoHeld = post.isPhotoHeld(status);
-		return new AppPostCard(
-				post.getId(),
-				post.getNickname(),
-				photoHeld ? null : "/images/" + post.getThumbnailKey(),
-				photoHeld,
-				status,
-				analysis == null ? null : analysis.getShownTotalKcal(),
-				post.getCreatedAt().truncatedTo(ChronoUnit.SECONDS));
-	}
+    // analysis: 그 글의 분석 기록 (없으면 null)
+    public static AppPostCard from(Post post , FoodAnalysis analysis){
+        AnalysisStatus status = analysis == null ? null : analysis.getStatus();
+        boolean photoHeld = post.isPhotoHeld(status);
+        return new AppPostCard(
+                post.getId() ,
+                post.getNickname() ,
+                photoHeld ? null : "/images/" + post.getThumbnailKey() ,
+                photoHeld ,
+                status ,
+                analysis == null ? null : analysis.getShownTotalKcal() ,
+                post.getCreatedAt().truncatedTo(ChronoUnit.SECONDS));
+    }
 }

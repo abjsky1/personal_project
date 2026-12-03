@@ -20,16 +20,16 @@ import backend.admin.AdminTokenInterceptor;
 @TestPropertySource(properties = "app.admin.token=")
 class AdminApiDisabledTest {
 
-	@Autowired
-	private MockMvc mockMvc;
+    @Autowired
+    private MockMvc mockMvc;
 
-	@Test
-	void 토큰이_설정되어_있지_않으면_빈_토큰을_보내도_403이다() throws Exception {
-		mockMvc.perform(post("/api/admin/posts/1/delete").header(AdminTokenInterceptor.HEADER, ""))
-				.andExpect(status().isForbidden())
-				.andExpect(jsonPath("$.code").value("ADMIN_DISABLED"));
+    @Test
+    void 토큰이_설정되어_있지_않으면_빈_토큰을_보내도_403이다() throws Exception{
+        mockMvc.perform(post("/api/admin/posts/1/delete").header(AdminTokenInterceptor.HEADER , ""))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ADMIN_DISABLED"));
 
-		mockMvc.perform(post("/api/admin/posts/1/delete"))
-				.andExpect(status().isForbidden());
-	}
+        mockMvc.perform(post("/api/admin/posts/1/delete"))
+                .andExpect(status().isForbidden());
+    }
 }

@@ -29,122 +29,122 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class AdminPageController {
 
-	private final AdminAuthService adminAuthService;
-	private final PostService postService;
-	private final StatsService statsService;
+    private final AdminAuthService adminAuthService;
+    private final PostService postService;
+    private final StatsService statsService;
 
-	@GetMapping({"", "/"})
-	public String home() {
-		return "redirect:/admin/posts";
-	}
+    @GetMapping({"", "/"})
+    public String home(){
+        return "redirect:/admin/posts";
+    }
 
-	// 등록한 기기가 있는데 이 브라우저가 그 기기가 아니면, 비밀번호 칸 없이 안내만 보여 준다 (403)
-	@GetMapping("/login")
-	public String loginForm(HttpServletRequest request, HttpServletResponse response, Model model) {
-		adminAuthService.requireEnabled();
-		if (adminAuthService.isLoggedIn(request.getSession(false))) {
-			return "redirect:/admin/posts";
-		}
-		return loginPage(request, response, model);
-	}
+    // 등록한 기기가 있는데 이 브라우저가 그 기기가 아니면, 비밀번호 칸 없이 안내만 보여 준다 (403)
+    @GetMapping("/login")
+    public String loginForm(HttpServletRequest request , HttpServletResponse response , Model model){
+        adminAuthService.requireEnabled();
+        if(adminAuthService.isLoggedIn(request.getSession(false))){
+            return "redirect:/admin/posts";
+        }
+        return loginPage(request , response , model);
+    }
 
-	@PostMapping("/login")
-	public String login(@RequestParam(defaultValue = "") String password, HttpServletRequest request,
-			HttpServletResponse response, Model model) {
-		adminAuthService.requireEnabled();
-		switch (adminAuthService.login(request, password)) {
-			case LOGGED_IN:
-				return "redirect:/admin/posts";
-			case NEEDS_REGISTRATION:
-				return "redirect:/admin/setup";
-			case BLOCKED:
-				response.setStatus(429);
-				model.addAttribute("error", "비밀번호를 여러 번 틀려서 15분 동안 막혔습니다. 잠시 후 다시 해 주세요.");
-				break;
-			case UNKNOWN_DEVICE:
-				break;
-			default:
-				model.addAttribute("error", "비밀번호가 맞지 않습니다.");
-		}
-		return loginPage(request, response, model);
-	}
+    @PostMapping("/login")
+    public String login(@RequestParam(defaultValue = "") String password , HttpServletRequest request ,
+            HttpServletResponse response , Model model){
+        adminAuthService.requireEnabled();
+        switch(adminAuthService.login(request , password)){
+            case LOGGED_IN:
+                return "redirect:/admin/posts";
+            case NEEDS_REGISTRATION:
+                return "redirect:/admin/setup";
+            case BLOCKED:
+                response.setStatus(429);
+                model.addAttribute("error" , "비밀번호를 여러 번 틀려서 15분 동안 막혔습니다. 잠시 후 다시 해 주세요.");
+                break;
+            case UNKNOWN_DEVICE:
+                break;
+            default:
+                model.addAttribute("error" , "비밀번호가 맞지 않습니다.");
+        }
+        return loginPage(request , response , model);
+    }
 
-	private String loginPage(HttpServletRequest request, HttpServletResponse response, Model model) {
-		boolean registered = adminAuthService.deviceRegistered();
-		boolean thisDevice = registered && adminAuthService.isRegisteredDevice(request);
-		model.addAttribute("deviceRegistered", registered);
-		model.addAttribute("unknownDevice", registered && !thisDevice);
-		if (registered && !thisDevice) {
-			response.setStatus(403);
-		}
-		return "admin/login";
-	}
+    private String loginPage(HttpServletRequest request , HttpServletResponse response , Model model){
+        boolean registered = adminAuthService.deviceRegistered();
+        boolean thisDevice = registered && adminAuthService.isRegisteredDevice(request);
+        model.addAttribute("deviceRegistered" , registered);
+        model.addAttribute("unknownDevice" , registered && !thisDevice);
+        if(registered && !thisDevice){
+            response.setStatus(403);
+        }
+        return "admin/login";
+    }
 
-	@GetMapping("/setup")
-	public String setupForm(HttpServletRequest request, Model model) {
-		adminAuthService.requireEnabled();
-		if (!adminAuthService.registrationPending(request.getSession(false))) {
-			return "redirect:/admin/login";
-		}
-		model.addAttribute("deviceLabel", AdminAuthService.deviceLabel(request.getHeader("User-Agent")));
-		return "admin/setup";
-	}
+    @GetMapping("/setup")
+    public String setupForm(HttpServletRequest request , Model model){
+        adminAuthService.requireEnabled();
+        if(!adminAuthService.registrationPending(request.getSession(false))){
+            return "redirect:/admin/login";
+        }
+        model.addAttribute("deviceLabel" , AdminAuthService.deviceLabel(request.getHeader("User-Agent")));
+        return "admin/setup";
+    }
 
-	@PostMapping("/setup")
-	public String setup(HttpServletRequest request, HttpServletResponse response) {
-		adminAuthService.requireEnabled();
-		if (adminAuthService.registerDevice(request, response)) {
-			return "redirect:/admin/posts";
-		}
-		return "redirect:/admin/login";
-	}
+    @PostMapping("/setup")
+    public String setup(HttpServletRequest request , HttpServletResponse response){
+        adminAuthService.requireEnabled();
+        if(adminAuthService.registerDevice(request , response)){
+            return "redirect:/admin/posts";
+        }
+        return "redirect:/admin/login";
+    }
 
-	@PostMapping("/logout")
-	public String logout(HttpServletRequest request, RedirectAttributes redirectAttributes) {
-		adminAuthService.logout(request.getSession(false));
-		redirectAttributes.addFlashAttribute("message", "로그아웃했습니다.");
-		return "redirect:/admin/login";
-	}
+    @PostMapping("/logout")
+    public String logout(HttpServletRequest request , RedirectAttributes redirectAttributes){
+        adminAuthService.logout(request.getSession(false));
+        redirectAttributes.addFlashAttribute("message" , "로그아웃했습니다.");
+        return "redirect:/admin/login";
+    }
 
-	// 글 목록: 피드와 같은 순서(최신순, 24개씩)로, 지우지 않은 글을 보여 준다
-	// 첫 쪽에는 사진을 가린 글(검토할 사진, JM-80)을 위에 따로 모아 보여 준다
-	@GetMapping("/posts")
-	public String posts(@RequestParam(defaultValue = "1") int page, HttpServletRequest request, Model model) {
-		FeedPage feed = postService.getFeed(page);
-		model.addAttribute("feed", feed);
-		if (feed.nav().page() == 1) {
-			model.addAttribute("held", postService.getPhotoHeldPosts());
-		}
-		model.addAttribute("csrf", adminAuthService.csrfToken(request.getSession(false)));
-		return "admin/posts";
-	}
+    // 글 목록: 피드와 같은 순서(최신순, 24개씩)로, 지우지 않은 글을 보여 준다
+    // 첫 쪽에는 사진을 가린 글(검토할 사진, JM-80)을 위에 따로 모아 보여 준다
+    @GetMapping("/posts")
+    public String posts(@RequestParam(defaultValue = "1") int page , HttpServletRequest request , Model model){
+        FeedPage feed = postService.getFeed(page);
+        model.addAttribute("feed" , feed);
+        if(feed.nav().page() == 1){
+            model.addAttribute("held" , postService.getPhotoHeldPosts());
+        }
+        model.addAttribute("csrf" , adminAuthService.csrfToken(request.getSession(false)));
+        return "admin/posts";
+    }
 
-	// 운영 통계 (JM-75). 운영자 API(/api/admin/stats)와 같은 값을 서버에서 읽어 그린다: 화면이 API를 부르지 않으므로 API 열쇠는 서버 밖으로 나가지 않는다
-	// days: 오늘을 포함한 기간 (1~90일, 안 주면 7일). 범위 밖이면 400 에러 화면
-	// csrf: 머리말의 로그아웃 폼이 보내는 값
-	@GetMapping("/stats")
-	public String stats(@RequestParam(defaultValue = "7") int days, HttpServletRequest request, Model model) {
-		model.addAttribute("stats", statsService.getStats(days));
-		model.addAttribute("days", days);
-		model.addAttribute("csrf", adminAuthService.csrfToken(request.getSession(false)));
-		return "admin/stats";
-	}
+    // 운영 통계 (JM-75). 운영자 API(/api/admin/stats)와 같은 값을 서버에서 읽어 그린다: 화면이 API를 부르지 않으므로 API 열쇠는 서버 밖으로 나가지 않는다
+    // days: 오늘을 포함한 기간 (1~90일, 안 주면 7일). 범위 밖이면 400 에러 화면
+    // csrf: 머리말의 로그아웃 폼이 보내는 값
+    @GetMapping("/stats")
+    public String stats(@RequestParam(defaultValue = "7") int days , HttpServletRequest request , Model model){
+        model.addAttribute("stats" , statsService.getStats(days));
+        model.addAttribute("days" , days);
+        model.addAttribute("csrf" , adminAuthService.csrfToken(request.getSession(false)));
+        return "admin/stats";
+    }
 
-	// 운영자 삭제: 운영자 API의 글 삭제와 같다 (상태만 바꾸고, 위치 정보는 완전히 지운다)
-	@PostMapping("/posts/{id}/delete")
-	public String deletePost(@PathVariable Long id, @RequestParam(defaultValue = "1") int page,
-			RedirectAttributes redirectAttributes) {
-		postService.deleteByAdmin(id);
-		redirectAttributes.addFlashAttribute("message", id + "번 글을 지웠습니다.");
-		return "redirect:/admin/posts?page=" + page;
-	}
+    // 운영자 삭제: 운영자 API의 글 삭제와 같다 (상태만 바꾸고, 위치 정보는 완전히 지운다)
+    @PostMapping("/posts/{id}/delete")
+    public String deletePost(@PathVariable Long id , @RequestParam(defaultValue = "1") int page ,
+            RedirectAttributes redirectAttributes){
+        postService.deleteByAdmin(id);
+        redirectAttributes.addFlashAttribute("message" , id + "번 글을 지웠습니다.");
+        return "redirect:/admin/posts?page=" + page;
+    }
 
-	// 사진 검토의 "올리기" (JM-80): 가렸던 사진을 피드와 글 화면에 보이게 한다. 운영자 API의 사진 올리기와 같다
-	@PostMapping("/posts/{id}/approve")
-	public String approvePhoto(@PathVariable Long id, @RequestParam(defaultValue = "1") int page,
-			RedirectAttributes redirectAttributes) {
-		postService.approvePhotoByAdmin(id);
-		redirectAttributes.addFlashAttribute("message", id + "번 글의 사진을 올렸습니다. 이제 피드에 사진이 보입니다.");
-		return "redirect:/admin/posts?page=" + page;
-	}
+    // 사진 검토의 "올리기" (JM-80): 가렸던 사진을 피드와 글 화면에 보이게 한다. 운영자 API의 사진 올리기와 같다
+    @PostMapping("/posts/{id}/approve")
+    public String approvePhoto(@PathVariable Long id , @RequestParam(defaultValue = "1") int page ,
+            RedirectAttributes redirectAttributes){
+        postService.approvePhotoByAdmin(id);
+        redirectAttributes.addFlashAttribute("message" , id + "번 글의 사진을 올렸습니다. 이제 피드에 사진이 보입니다.");
+        return "redirect:/admin/posts?page=" + page;
+    }
 }

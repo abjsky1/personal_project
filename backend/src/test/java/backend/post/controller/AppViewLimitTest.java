@@ -26,26 +26,26 @@ import backend.post.model.repository.PostRepository;
 @TestPropertySource(properties = "app.app-view.daily-limit=2")
 class AppViewLimitTest {
 
-	@Autowired
-	private MockMvc mockMvc;
+    @Autowired
+    private MockMvc mockMvc;
 
-	@Autowired
-	private PostRepository postRepository;
+    @Autowired
+    private PostRepository postRepository;
 
-	@Autowired
-	private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
-	@Test
-	void 하루_상한을_넘은_기록은_남기지_않고_응답은_그대로_204다() throws Exception {
-		String key = UUID.randomUUID().toString();
-		Post post = postRepository.save(new Post("앱시험", "hash", null, key + ".jpg", key + "-thumb.jpg", null));
+    @Test
+    void 하루_상한을_넘은_기록은_남기지_않고_응답은_그대로_204다() throws Exception{
+        String key = UUID.randomUUID().toString();
+        Post post = postRepository.save(new Post("앱시험" , "hash" , null , key + ".jpg" , key + "-thumb.jpg" , null));
 
-		for (int i = 0; i < 3; i++) {
-			mockMvc.perform(post("/api/posts/" + post.getId() + "/app-view").header("User-Agent", "JjikmukApp/1.0.0+1 (IOS 27.2; DEBUG)"))
-					.andExpect(status().isNoContent());
-		}
+        for(int i = 0; i < 3; i++){
+            mockMvc.perform(post("/api/posts/" + post.getId() + "/app-view").header("User-Agent" , "JjikmukApp/1.0.0+1 (IOS 27.2; DEBUG)"))
+                    .andExpect(status().isNoContent());
+        }
 
-		Integer rows = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM app_post_views WHERE post_id = ?", Integer.class, post.getId());
-		assertThat(rows).isEqualTo(2);
-	}
+        Integer rows = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM app_post_views WHERE post_id = ?" , Integer.class , post.getId());
+        assertThat(rows).isEqualTo(2);
+    }
 }

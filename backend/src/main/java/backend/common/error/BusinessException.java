@@ -9,15 +9,15 @@ package backend.common.error;
 // RuntimeException을 상속한 이유: 메서드마다 throws를 적지 않아도 던질 수 있다 (Spring에서 흔히 쓰는 방식)
 public class BusinessException extends RuntimeException {
 
-	private final ErrorCode errorCode;
+    private final ErrorCode errorCode;
 
-	public BusinessException(ErrorCode errorCode) {
-		// 부모(RuntimeException)에 메시지를 넘겨 둔다 → 로그나 디버깅 화면에서 예외 메시지로 보인다.
-		super(errorCode.getMessage());
-		this.errorCode = errorCode;
-	}
+    public BusinessException(ErrorCode errorCode){
+        // 부모(RuntimeException)에 메시지를 넘겨 둔다 → 로그나 디버깅 화면에서 예외 메시지로 보인다.
+        super(errorCode.getMessage());
+        this.errorCode = errorCode;
+    }
 
-	public ErrorCode getErrorCode() {
-		return errorCode;
-	}
+    public ErrorCode getErrorCode(){
+        return errorCode;
+    }
 }

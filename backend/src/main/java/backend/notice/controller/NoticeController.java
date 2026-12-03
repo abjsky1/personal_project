@@ -17,20 +17,20 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class NoticeController {
 
-	private final NoticeService noticeService;
+    private final NoticeService noticeService;
 
-	// 목록 (최신순, 쪽 번호 방식 ?page=2. 없으면 1쪽)
-	@GetMapping("/notice")
-	public String list(@RequestParam(defaultValue = "1") int page, Model model) {
-		model.addAttribute("page", noticeService.getPage(page));
-		return "notice/list";
-	}
+    // 목록 (최신순, 쪽 번호 방식 ?page=2. 없으면 1쪽)
+    @GetMapping("/notice")
+    public String list(@RequestParam(defaultValue = "1") int page , Model model){
+        model.addAttribute("page" , noticeService.getPage(page));
+        return "notice/list";
+    }
 
-	// 상세. 사람이 열면 조회수 1 (봇, 캡처 도구는 User-Agent로 거른다)
-	@GetMapping("/notice/{id}")
-	public String detail(@PathVariable long id,
-			@RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent, Model model) {
-		model.addAttribute("notice", noticeService.getDetail(id, userAgent));
-		return "notice/detail";
-	}
+    // 상세. 사람이 열면 조회수 1 (봇, 캡처 도구는 User-Agent로 거른다)
+    @GetMapping("/notice/{id}")
+    public String detail(@PathVariable long id ,
+            @RequestHeader(value = HttpHeaders.USER_AGENT , required = false) String userAgent , Model model){
+        model.addAttribute("notice" , noticeService.getDetail(id , userAgent));
+        return "notice/detail";
+    }
 }

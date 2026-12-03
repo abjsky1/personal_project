@@ -26,72 +26,72 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class NoticeCatalog {
 
-	private static final String SOURCE = "notices.json";
+    private static final String SOURCE = "notices.json";
 
-	// 번호가 큰 것(최신)부터
-	private final List<Notice> notices;
+    // 번호가 큰 것(최신)부터
+    private final List<Notice> notices;
 
-	public NoticeCatalog(JsonMapper jsonMapper) {
-		List<NoticeSource> sources;
-		try (InputStream in = new ClassPathResource(SOURCE).getInputStream()) {
-			sources = jsonMapper.readValue(in, new TypeReference<List<NoticeSource>>() {
-			});
-		} catch (IOException e) {
-			throw new UncheckedIOException(SOURCE + "를 읽지 못했습니다", e);
-		}
-		Set<Long> ids = new HashSet<>();
-		List<Notice> list = new ArrayList<>();
-		for (NoticeSource source : sources) {
-			if (source.id() <= 0 || !ids.add(source.id())) {
-				throw new IllegalStateException(SOURCE + ": 공지 번호가 없거나 겹칩니다: " + source.id());
-			}
-			if (isBlank(source.category()) || isBlank(source.title()) || isBlank(source.date())
-					|| source.body() == null || source.body().isEmpty()) {
-				throw new IllegalStateException(SOURCE + ": " + source.id() + "번 공지에 분류, 제목, 날짜, 본문이 다 있어야 합니다");
-			}
-			list.add(new Notice(source.id(), source.category(), source.title(), LocalDate.parse(source.date()),
-					toBlocks(source.body())));
-		}
-		list.sort(Comparator.comparingLong(Notice::id).reversed());
-		this.notices = List.copyOf(list);
-	}
+    public NoticeCatalog(JsonMapper jsonMapper){
+        List<NoticeSource> sources;
+        try(InputStream in = new ClassPathResource(SOURCE).getInputStream()){
+            sources = jsonMapper.readValue(in , new TypeReference<List<NoticeSource>>() {
+            });
+        }catch(IOException e){
+            throw new UncheckedIOException(SOURCE + "를 읽지 못했습니다" , e);
+        }
+        Set<Long> ids = new HashSet<>();
+        List<Notice> list = new ArrayList<>();
+        for(NoticeSource source : sources){
+            if(source.id() <= 0 || !ids.add(source.id())){
+                throw new IllegalStateException(SOURCE + ": 공지 번호가 없거나 겹칩니다: " + source.id());
+            }
+            if(isBlank(source.category()) || isBlank(source.title()) || isBlank(source.date())
+                    || source.body() == null || source.body().isEmpty()){
+                throw new IllegalStateException(SOURCE + ": " + source.id() + "번 공지에 분류, 제목, 날짜, 본문이 다 있어야 합니다");
+            }
+            list.add(new Notice(source.id() , source.category() , source.title() , LocalDate.parse(source.date()) ,
+                    toBlocks(source.body())));
+        }
+        list.sort(Comparator.comparingLong(Notice::id).reversed());
+        this.notices = List.copyOf(list);
+    }
 
-	public List<Notice> all() {
-		return notices;
-	}
+    public List<Notice> all(){
+        return notices;
+    }
 
-	// 가장 큰 공지 번호. 공지가 하나도 없으면 0.
-	// 목록은 이 번호부터 1번까지 번호마다 한 줄을 만든다 (JM-76): 중간에 없는 번호는 "지운 공지"의 자리다
-	public long maxId() {
-		return notices.isEmpty() ? 0 : notices.get(0).id();
-	}
+    // 가장 큰 공지 번호. 공지가 하나도 없으면 0.
+    // 목록은 이 번호부터 1번까지 번호마다 한 줄을 만든다 (JM-76): 중간에 없는 번호는 "지운 공지"의 자리다
+    public long maxId(){
+        return notices.isEmpty() ? 0 : notices.get(0).id();
+    }
 
-	public Optional<Notice> find(long id) {
-		return notices.stream().filter(notice -> notice.id() == id).findFirst();
-	}
+    public Optional<Notice> find(long id){
+        return notices.stream().filter(notice -> notice.id() == id).findFirst();
+    }
 
-	// 본문 줄들을 덩어리로: "- "로 시작하는 줄이 이어지면 점 목록 하나, 나머지 줄은 문단 하나씩
-	static List<NoticeBlock> toBlocks(List<String> lines) {
-		List<NoticeBlock> blocks = new ArrayList<>();
-		List<String> items = new ArrayList<>();
-		for (String line : lines) {
-			if (line.startsWith("- ")) {
-				items.add(line.substring(2).trim());
-				continue;
-			}
-			if (!items.isEmpty()) {
-				blocks.add(new NoticeBlock("", List.copyOf(items)));
-				items.clear();
-			}
-			blocks.add(new NoticeBlock(line.trim(), List.of()));
-		}
-		if (!items.isEmpty()) {
-			blocks.add(new NoticeBlock("", List.copyOf(items)));
-		}
-		return List.copyOf(blocks);
-	}
+    // 본문 줄들을 덩어리로: "- "로 시작하는 줄이 이어지면 점 목록 하나, 나머지 줄은 문단 하나씩
+    static List<NoticeBlock> toBlocks(List<String> lines){
+        List<NoticeBlock> blocks = new ArrayList<>();
+        List<String> items = new ArrayList<>();
+        for(String line : lines){
+            if(line.startsWith("- ")){
+                items.add(line.substring(2).trim());
+                continue;
+            }
+            if(!items.isEmpty()){
+                blocks.add(new NoticeBlock("" , List.copyOf(items)));
+                items.clear();
+            }
+            blocks.add(new NoticeBlock(line.trim() , List.of()));
+        }
+        if(!items.isEmpty()){
+            blocks.add(new NoticeBlock("" , List.copyOf(items)));
+        }
+        return List.copyOf(blocks);
+    }
 
-	private static boolean isBlank(String value) {
-		return value == null || value.isBlank();
-	}
+    private static boolean isBlank(String value){
+        return value == null || value.isBlank();
+    }
 }

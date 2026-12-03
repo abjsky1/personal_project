@@ -19,19 +19,19 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class UploadRateLimitInterceptor implements HandlerInterceptor {
 
-	private final UploadLimiter uploadLimiter;
+    private final UploadLimiter uploadLimiter;
 
-	@Override
-	public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
-		// 글 올리기(POST)만 센다. 글쓰기 화면을 여는 것(GET)은 세지 않는다.
-		if (!"POST".equals(request.getMethod())) {
-			return true;
-		}
-		// getSession(): 이 브라우저의 세션. 없으면 새로 만들고, 세션 번호가 쿠키(JSESSIONID)로 브라우저에 남는다
-		// → 다음에 올릴 때 같은 브라우저인지 안다. 같은 와이파이를 쓰는 사람들도 브라우저가 다르면 따로 센다.
-		// getRemoteAddr(): 요청을 보낸 쪽의 IP. 배포 서버에서는 Nginx를 거쳐 오지만,
-		// application-prod.properties의 forward-headers-strategy 설정 덕분에 Nginx의 IP가 아니라 진짜 사용자 IP가 나온다.
-		uploadLimiter.check(request.getSession().getId(), request.getRemoteAddr());
-		return true;
-	}
+    @Override
+    public boolean preHandle(HttpServletRequest request , HttpServletResponse response , Object handler){
+        // 글 올리기(POST)만 센다. 글쓰기 화면을 여는 것(GET)은 세지 않는다.
+        if(!"POST".equals(request.getMethod())){
+            return true;
+        }
+        // getSession(): 이 브라우저의 세션. 없으면 새로 만들고, 세션 번호가 쿠키(JSESSIONID)로 브라우저에 남는다
+        // → 다음에 올릴 때 같은 브라우저인지 안다. 같은 와이파이를 쓰는 사람들도 브라우저가 다르면 따로 센다.
+        // getRemoteAddr(): 요청을 보낸 쪽의 IP. 배포 서버에서는 Nginx를 거쳐 오지만,
+        // application-prod.properties의 forward-headers-strategy 설정 덕분에 Nginx의 IP가 아니라 진짜 사용자 IP가 나온다.
+        uploadLimiter.check(request.getSession().getId() , request.getRemoteAddr());
+        return true;
+    }
 }

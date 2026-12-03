@@ -21,32 +21,32 @@ import lombok.extern.slf4j.Slf4j;
 @Component
 public class AdminTokenInterceptor implements HandlerInterceptor {
 
-	public static final String HEADER = "X-Admin-Token";
+    public static final String HEADER = "X-Admin-Token";
 
-	private final String configuredToken;
+    private final String configuredToken;
 
-	// @Value: 설정값을 받는다. app.admin.token은 환경 변수 APP_ADMIN_TOKEN에서 오고, 없으면 빈 문자열(:) = 운영자 기능 꺼짐
-	public AdminTokenInterceptor(@Value("${app.admin.token:}") String configuredToken) {
-		this.configuredToken = configuredToken;
-	}
+    // @Value: 설정값을 받는다. app.admin.token은 환경 변수 APP_ADMIN_TOKEN에서 오고, 없으면 빈 문자열(:) = 운영자 기능 꺼짐
+    public AdminTokenInterceptor(@Value("${app.admin.token:}") String configuredToken){
+        this.configuredToken = configuredToken;
+    }
 
-	// preHandle: Controller가 실행되기 전에 먼저 불린다. 예외를 던지면 Controller는 실행되지 않고 ApiExceptionHandler가 JSON 에러로 응답한다.
-	@Override
-	public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
-		// 토큰이 설정되어 있지 않으면(개발 PC 등) 운영자 기능 자체를 닫아 둔다. 빈 헤더로 통과되는 일이 없게.
-		if (configuredToken == null || configuredToken.isBlank()) {
-			throw new BusinessException(ErrorCode.ADMIN_DISABLED);
-		}
+    // preHandle: Controller가 실행되기 전에 먼저 불린다. 예외를 던지면 Controller는 실행되지 않고 ApiExceptionHandler가 JSON 에러로 응답한다.
+    @Override
+    public boolean preHandle(HttpServletRequest request , HttpServletResponse response , Object handler){
+        // 토큰이 설정되어 있지 않으면(개발 PC 등) 운영자 기능 자체를 닫아 둔다. 빈 헤더로 통과되는 일이 없게.
+        if(configuredToken == null || configuredToken.isBlank()){
+            throw new BusinessException(ErrorCode.ADMIN_DISABLED);
+        }
 
-		String given = request.getHeader(HEADER);
-		// MessageDigest.isEqual: 두 값을 끝까지 비교한다. equals()는 앞에서 다른 글자가 나오면 바로 끝나서,
-		// 걸린 시간을 재면 몇 글자까지 맞았는지 짐작할 여지가 생긴다(타이밍 공격). 비밀값 비교는 이 메서드로 한다.
-		if (given == null || !MessageDigest.isEqual(
-				given.getBytes(StandardCharsets.UTF_8), configuredToken.getBytes(StandardCharsets.UTF_8))) {
-			// 어떤 값을 보냈는지는 로그에 남기지 않는다. 어느 주소로 누가 시도했는지만 (IP는 TraceIdFilter 규칙대로 남기지 않는다)
-			log.warn("Admin token rejected: {} {}", request.getMethod(), request.getRequestURI());
-			throw new BusinessException(ErrorCode.ADMIN_UNAUTHORIZED);
-		}
-		return true;
-	}
+        String given = request.getHeader(HEADER);
+        // MessageDigest.isEqual: 두 값을 끝까지 비교한다. equals()는 앞에서 다른 글자가 나오면 바로 끝나서,
+        // 걸린 시간을 재면 몇 글자까지 맞았는지 짐작할 여지가 생긴다(타이밍 공격). 비밀값 비교는 이 메서드로 한다.
+        if(given == null || !MessageDigest.isEqual(
+                given.getBytes(StandardCharsets.UTF_8) , configuredToken.getBytes(StandardCharsets.UTF_8))){
+            // 어떤 값을 보냈는지는 로그에 남기지 않는다. 어느 주소로 누가 시도했는지만 (IP는 TraceIdFilter 규칙대로 남기지 않는다)
+            log.warn("Admin token rejected: {} {}" , request.getMethod() , request.getRequestURI());
+            throw new BusinessException(ErrorCode.ADMIN_UNAUTHORIZED);
+        }
+        return true;
+    }
 }

@@ -23,28 +23,28 @@ import org.springframework.test.util.ReflectionTestUtils;
 @DirtiesContext
 class PendingAnalysisRequeuerScheduleTest {
 
-	@Autowired
-	private PendingAnalysisRequeuer requeuer;
+    @Autowired
+    private PendingAnalysisRequeuer requeuer;
 
-	// @Scheduled를 처리하는 Spring 부품이 이 모양으로 등록한 일정을 보여 준다
-	@Autowired
-	private ScheduledTaskHolder scheduledTaskHolder;
+    // @Scheduled를 처리하는 Spring 부품이 이 모양으로 등록한 일정을 보여 준다
+    @Autowired
+    private ScheduledTaskHolder scheduledTaskHolder;
 
-	@Test
-	void 켜면_2분_뒤부터_5분마다_도는_일정으로_올라가고_설정_값을_읽는다() {
-		FixedDelayTask task = scheduledTaskHolder.getScheduledTasks().stream()
-				.map(ScheduledTask::getTask)
-				.filter(FixedDelayTask.class::isInstance)
-				.map(FixedDelayTask.class::cast)
-				// Spring 7은 일정 작업을 결과를 기록하는 껍데기로 한 번 감싼다. 감싼 것의 이름(toString)은 원래 메서드 이름이다
-				.filter(t -> t.getRunnable().toString().equals(PendingAnalysisRequeuer.class.getName() + ".requeue"))
-				.findFirst()
-				.orElseThrow();
+    @Test
+    void 켜면_2분_뒤부터_5분마다_도는_일정으로_올라가고_설정_값을_읽는다(){
+        FixedDelayTask task = scheduledTaskHolder.getScheduledTasks().stream()
+                .map(ScheduledTask::getTask)
+                .filter(FixedDelayTask.class::isInstance)
+                .map(FixedDelayTask.class::cast)
+                // Spring 7은 일정 작업을 결과를 기록하는 껍데기로 한 번 감싼다. 감싼 것의 이름(toString)은 원래 메서드 이름이다
+                .filter(t -> t.getRunnable().toString().equals(PendingAnalysisRequeuer.class.getName() + ".requeue"))
+                .findFirst()
+                .orElseThrow();
 
-		assertThat(task.getInitialDelayDuration()).isEqualTo(Duration.ofMinutes(2));
-		assertThat(task.getIntervalDuration()).isEqualTo(Duration.ofMinutes(5));
-		assertThat(ReflectionTestUtils.getField(requeuer, "minAge")).isEqualTo(Duration.ofMinutes(3));
-		assertThat(ReflectionTestUtils.getField(requeuer, "maxAge")).isEqualTo(Duration.ofDays(1));
-		assertThat(ReflectionTestUtils.getField(requeuer, "batchSize")).isEqualTo(10);
-	}
+        assertThat(task.getInitialDelayDuration()).isEqualTo(Duration.ofMinutes(2));
+        assertThat(task.getIntervalDuration()).isEqualTo(Duration.ofMinutes(5));
+        assertThat(ReflectionTestUtils.getField(requeuer , "minAge")).isEqualTo(Duration.ofMinutes(3));
+        assertThat(ReflectionTestUtils.getField(requeuer , "maxAge")).isEqualTo(Duration.ofDays(1));
+        assertThat(ReflectionTestUtils.getField(requeuer , "batchSize")).isEqualTo(10);
+    }
 }

@@ -13,11 +13,11 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class FoodAnalysisApiController {
 
-	private final FoodAnalysisService foodAnalysisService;
+    private final FoodAnalysisService foodAnalysisService;
 
-	// 분석이 끝났는지 알려 준다. 상세 화면의 JavaScript가 2초마다 부른다. (detail.jsp)
-	@GetMapping("/api/posts/{id}/analysis")
-	public AnalysisStatusResponse status(@PathVariable Long id) {
-		return foodAnalysisService.getStatus(id);
-	}
+    // 분석이 끝났는지 알려 준다. 상세 화면의 JavaScript가 2초마다 부른다. (detail.jsp)
+    @GetMapping("/api/posts/{id}/analysis")
+    public AnalysisStatusResponse status(@PathVariable Long id){
+        return foodAnalysisService.getStatus(id);
+    }
 }

@@ -18,43 +18,43 @@ import lombok.extern.slf4j.Slf4j;
 @Component
 public class AppViewDailyLimit {
 
-	private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
+    private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
 
-	private final int dailyLimit;
-	private final Clock clock;
-	private LocalDate countedDay;
-	private int countedToday;
-	// 경고 로그를 마지막으로 남긴 분 (1분에 한 줄만)
-	private long lastWarnMinute = -1;
+    private final int dailyLimit;
+    private final Clock clock;
+    private LocalDate countedDay;
+    private int countedToday;
+    // 경고 로그를 마지막으로 남긴 분 (1분에 한 줄만)
+    private long lastWarnMinute = -1;
 
-	@Autowired
-	public AppViewDailyLimit(@Value("${app.app-view.daily-limit:5000}") int dailyLimit) {
-		this(dailyLimit, Clock.system(KOREA));
-	}
+    @Autowired
+    public AppViewDailyLimit(@Value("${app.app-view.daily-limit:5000}") int dailyLimit){
+        this(dailyLimit , Clock.system(KOREA));
+    }
 
-	// 상한과 시계를 바꿔 보는 테스트도 이 생성자를 쓴다
-	AppViewDailyLimit(int dailyLimit, Clock clock) {
-		this.dailyLimit = dailyLimit;
-		this.clock = clock;
-	}
+    // 상한과 시계를 바꿔 보는 테스트도 이 생성자를 쓴다
+    AppViewDailyLimit(int dailyLimit , Clock clock){
+        this.dailyLimit = dailyLimit;
+        this.clock = clock;
+    }
 
-	// 오늘 받은 기록 수를 하나 올리고 true. 오늘 상한을 다 썼으면 올리지 않고 false (1분에 한 번 경고 로그)
-	// 한국 날짜가 바뀌면 0부터 다시 센다
-	public synchronized boolean tryCount() {
-		LocalDate today = LocalDate.now(clock);
-		if (!today.equals(countedDay)) {
-			countedDay = today;
-			countedToday = 0;
-		}
-		if (countedToday >= dailyLimit) {
-			long minute = clock.millis() / 60_000;
-			if (minute != lastWarnMinute) {
-				lastWarnMinute = minute;
-				log.warn("App view dropped: daily limit {} reached", dailyLimit);
-			}
-			return false;
-		}
-		countedToday++;
-		return true;
-	}
+    // 오늘 받은 기록 수를 하나 올리고 true. 오늘 상한을 다 썼으면 올리지 않고 false (1분에 한 번 경고 로그)
+    // 한국 날짜가 바뀌면 0부터 다시 센다
+    public synchronized boolean tryCount(){
+        LocalDate today = LocalDate.now(clock);
+        if(!today.equals(countedDay)){
+            countedDay = today;
+            countedToday = 0;
+        }
+        if(countedToday >= dailyLimit){
+            long minute = clock.millis() / 60_000;
+            if(minute != lastWarnMinute){
+                lastWarnMinute = minute;
+                log.warn("App view dropped: daily limit {} reached" , dailyLimit);
+            }
+            return false;
+        }
+        countedToday++;
+        return true;
+    }
 }

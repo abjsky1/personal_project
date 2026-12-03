@@ -15,16 +15,16 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class NoticeView {
 
-	// notices.json의 id
-	@Id
-	@Column(name = "notice_id")
-	private Long noticeId;
+    // notices.json의 id
+    @Id
+    @Column(name = "notice_id")
+    private Long noticeId;
 
-	@Column(name = "view_count", nullable = false)
-	private long viewCount;
+    @Column(name = "view_count" , nullable = false)
+    private long viewCount;
 
-	public NoticeView(Long noticeId, long viewCount) {
-		this.noticeId = noticeId;
-		this.viewCount = viewCount;
-	}
+    public NoticeView(Long noticeId , long viewCount){
+        this.noticeId = noticeId;
+        this.viewCount = viewCount;
+    }
 }

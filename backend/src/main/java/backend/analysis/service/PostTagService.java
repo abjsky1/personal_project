@@ -17,16 +17,16 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class PostTagService {
 
-	private final PostTagRepository postTagRepository;
-	private final FoodAnalysisRepository foodAnalysisRepository;
+    private final PostTagRepository postTagRepository;
+    private final FoodAnalysisRepository foodAnalysisRepository;
 
-	// 한 글의 태그를 통째로 바꿔 쓴다: 있던 태그를 지우고, 새 태그를 넣고, 분석 기록에 "태그를 채웠음"(tagged_at)을 적는다.
-	// @Transactional: 셋이 한꺼번에 되거나 한꺼번에 안 된다. 중간에 실패하면 태그가 없는 글로 남고, 태그 채우기가 다시 채운다
-	@Transactional
-	public void replace(Long postId, Set<FoodTag> tags) {
-		Instant now = Instant.now();
-		postTagRepository.deleteByPostId(postId);
-		postTagRepository.saveAll(tags.stream().map(tag -> new PostTag(postId, tag, now)).toList());
-		foodAnalysisRepository.markTagged(postId, now);
-	}
+    // 한 글의 태그를 통째로 바꿔 쓴다: 있던 태그를 지우고, 새 태그를 넣고, 분석 기록에 "태그를 채웠음"(tagged_at)을 적는다.
+    // @Transactional: 셋이 한꺼번에 되거나 한꺼번에 안 된다. 중간에 실패하면 태그가 없는 글로 남고, 태그 채우기가 다시 채운다
+    @Transactional
+    public void replace(Long postId , Set<FoodTag> tags){
+        Instant now = Instant.now();
+        postTagRepository.deleteByPostId(postId);
+        postTagRepository.saveAll(tags.stream().map(tag -> new PostTag(postId , tag , now)).toList());
+        foodAnalysisRepository.markTagged(postId , now);
+    }
 }

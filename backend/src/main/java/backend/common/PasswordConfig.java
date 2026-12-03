@@ -10,10 +10,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 @Configuration
 public class PasswordConfig {
 
-	// @Bean: 이 메서드가 돌려준 객체를 Spring이 관리한다. 다른 클래스의 생성자에 PasswordEncoder를 적으면 이 객체가 들어간다.
-	// BCrypt: 일부러 느리게 계산하는 해시 방식 → 해시가 유출돼도 비밀번호를 하나씩 대입해 알아내기 어렵다.
-	@Bean
-	public PasswordEncoder passwordEncoder() {
-		return new BCryptPasswordEncoder();
-	}
+    // @Bean: 이 메서드가 돌려준 객체를 Spring이 관리한다. 다른 클래스의 생성자에 PasswordEncoder를 적으면 이 객체가 들어간다.
+    // BCrypt: 일부러 느리게 계산하는 해시 방식 → 해시가 유출돼도 비밀번호를 하나씩 대입해 알아내기 어렵다.
+    @Bean
+    public PasswordEncoder passwordEncoder(){
+        return new BCryptPasswordEncoder();
+    }
 }

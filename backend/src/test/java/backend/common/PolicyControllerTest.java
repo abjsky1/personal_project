@@ -16,22 +16,22 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 class PolicyControllerTest {
 
-	@Autowired
-	private MockMvc mockMvc;
+    @Autowired
+    private MockMvc mockMvc;
 
-	@Test
-	void 이용약관_화면이_열린다() throws Exception {
-		mockMvc.perform(get("/terms"))
-				.andExpect(status().isOk())
-				.andExpect(view().name("common/terms"))
-				.andExpect(model().attributeExists("contactEmail"));
-	}
+    @Test
+    void 이용약관_화면이_열린다() throws Exception{
+        mockMvc.perform(get("/terms"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("common/terms"))
+                .andExpect(model().attributeExists("contactEmail"));
+    }
 
-	@Test
-	void 개인정보처리방침_화면이_열린다() throws Exception {
-		mockMvc.perform(get("/privacy"))
-				.andExpect(status().isOk())
-				.andExpect(view().name("common/privacy"))
-				.andExpect(model().attributeExists("contactEmail"));
-	}
+    @Test
+    void 개인정보처리방침_화면이_열린다() throws Exception{
+        mockMvc.perform(get("/privacy"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("common/privacy"))
+                .andExpect(model().attributeExists("contactEmail"));
+    }
 }

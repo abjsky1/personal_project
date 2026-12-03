@@ -26,50 +26,50 @@ import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 // DisposableBean: 서버가 꺼질 때 destroy()를 불러 준다 → S3 연결을 정리한다.
 @Slf4j
 @Component
-@ConditionalOnProperty(name = "app.image-storage", havingValue = "s3")
+@ConditionalOnProperty(name = "app.image-storage" , havingValue = "s3")
 public class S3ImageStorage implements ImageStorage, DisposableBean {
 
-	// 버킷 안에서 사진을 모아 두는 폴더 이름 (S3에는 진짜 폴더가 없고, 이름 앞부분으로 구분한다)
-	private static final String PREFIX = "images/";
+    // 버킷 안에서 사진을 모아 두는 폴더 이름 (S3에는 진짜 폴더가 없고, 이름 앞부분으로 구분한다)
+    private static final String PREFIX = "images/";
 
-	private final S3Client s3;
-	private final String bucket;
+    private final S3Client s3;
+    private final String bucket;
 
-	// 버킷 이름과 지역(예: ap-northeast-2 = 서울)은 설정에서 받는다.
-	public S3ImageStorage(@Value("${app.s3.bucket}") String bucket, @Value("${app.s3.region}") String region) {
-		this.bucket = bucket;
-		// S3Client: S3와 통신하는 도구
-		// 접근 권한(자격 증명)은 코드나 설정 파일에 적지 않는다.
-		// EC2 서버에 붙여 둔 IAM 역할(권한 묶음)을 AWS SDK가 자동으로 찾아서 쓴다. → 비밀 키가 어디에도 남지 않는다.
-		this.s3 = S3Client.builder().region(Region.of(region)).build();
-		log.info("Image storage: S3 bucket={}, region={}", bucket, region);
-	}
+    // 버킷 이름과 지역(예: ap-northeast-2 = 서울)은 설정에서 받는다.
+    public S3ImageStorage(@Value("${app.s3.bucket}") String bucket , @Value("${app.s3.region}") String region){
+        this.bucket = bucket;
+        // S3Client: S3와 통신하는 도구
+        // 접근 권한(자격 증명)은 코드나 설정 파일에 적지 않는다.
+        // EC2 서버에 붙여 둔 IAM 역할(권한 묶음)을 AWS SDK가 자동으로 찾아서 쓴다. → 비밀 키가 어디에도 남지 않는다.
+        this.s3 = S3Client.builder().region(Region.of(region)).build();
+        log.info("Image storage: S3 bucket={}, region={}" , bucket , region);
+    }
 
-	@Override
-	public String saveJpeg(byte[] jpeg) {
-		String key = UUID.randomUUID() + ".jpg";
-		// putObject: S3에 파일 하나를 올린다. contentType을 적어 두면 S3에서도 JPEG로 알아본다.
-		s3.putObject(
-				PutObjectRequest.builder().bucket(bucket).key(PREFIX + key).contentType("image/jpeg").build(),
-				RequestBody.fromBytes(jpeg));
-		return key;
-	}
+    @Override
+    public String saveJpeg(byte[] jpeg){
+        String key = UUID.randomUUID() + ".jpg";
+        // putObject: S3에 파일 하나를 올린다. contentType을 적어 두면 S3에서도 JPEG로 알아본다.
+        s3.putObject(
+                PutObjectRequest.builder().bucket(bucket).key(PREFIX + key).contentType("image/jpeg").build() ,
+                RequestBody.fromBytes(jpeg));
+        return key;
+    }
 
-	@Override
-	public Optional<byte[]> load(String key) {
-		try {
-			// getObjectAsBytes: S3에서 파일 하나를 통째로 받아 온다. (사진 하나가 수백 KB라 메모리로 받아도 괜찮다)
-			byte[] bytes = s3.getObjectAsBytes(GetObjectRequest.builder().bucket(bucket).key(PREFIX + key).build())
-					.asByteArray();
-			return Optional.of(bytes);
-		} catch (NoSuchKeyException e) {
-			// 그런 파일이 없음 → 404로 응답하게 비어 있는 결과를 돌려준다.
-			return Optional.empty();
-		}
-	}
+    @Override
+    public Optional<byte[]> load(String key){
+        try{
+            // getObjectAsBytes: S3에서 파일 하나를 통째로 받아 온다. (사진 하나가 수백 KB라 메모리로 받아도 괜찮다)
+            byte[] bytes = s3.getObjectAsBytes(GetObjectRequest.builder().bucket(bucket).key(PREFIX + key).build())
+                    .asByteArray();
+            return Optional.of(bytes);
+        }catch(NoSuchKeyException e){
+            // 그런 파일이 없음 → 404로 응답하게 비어 있는 결과를 돌려준다.
+            return Optional.empty();
+        }
+    }
 
-	@Override
-	public void destroy() {
-		s3.close();
-	}
+    @Override
+    public void destroy(){
+        s3.close();
+    }
 }

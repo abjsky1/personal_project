@@ -10,13 +10,13 @@ import org.junit.jupiter.api.Test;
 // 배포 전에 올라온 글은 컬럼 기본값 때문에 모두 "AI가 바로 확정"으로 남아 있어서 세지 않는다
 class StatsServiceConfirmStartTest {
 
-	@Test
-	void 배포_전에_시작하는_기간은_배포_시각부터_센다() {
-		LocalDateTime before = LocalDateTime.of(2026, 11, 1, 15, 0);
-		LocalDateTime after = LocalDateTime.of(2026, 11, 20, 15, 0);
+    @Test
+    void 배포_전에_시작하는_기간은_배포_시각부터_센다(){
+        LocalDateTime before = LocalDateTime.of(2026 , 11 , 1 , 15 , 0);
+        LocalDateTime after = LocalDateTime.of(2026 , 11 , 20 , 15 , 0);
 
-		assertThat(StatsService.confirmStart(before)).isEqualTo(StatsService.CONFIRM_RELEASED_UTC);
-		assertThat(StatsService.confirmStart(after)).isEqualTo(after);
-		assertThat(StatsService.CONFIRM_RELEASED_UTC).isEqualTo(LocalDateTime.of(2026, 11, 13, 1, 5));
-	}
+        assertThat(StatsService.confirmStart(before)).isEqualTo(StatsService.CONFIRM_RELEASED_UTC);
+        assertThat(StatsService.confirmStart(after)).isEqualTo(after);
+        assertThat(StatsService.CONFIRM_RELEASED_UTC).isEqualTo(LocalDateTime.of(2026 , 11 , 13 , 1 , 5));
+    }
 }
