@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 서버(API와 사진)를 부르려면 인터넷 권한이 있어야 한다 (JM-90, 기획서 19.6절).
+         플러터의 빈 틀은 이 줄을 debug와 profile 빌드에만 두어서, 출시 빌드에도 들어가게 여기에 더한다 -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="찍먹"
         android:name="${applicationName}"

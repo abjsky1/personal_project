@@ -1,0 +1,131 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+//  [테스트용 값과 가짜 서버] 진짜 서버 대신 답하는 가짜 서버와, 서버의 답과 같은 모양의 JSON (JM-90)
+//  모양은 2026-12-03에 실제 서버에서 받은 피드 1쪽과 글 203의 JSON을 따랐다. 닉네임, 메모, 사진 이름은 지어낸 값이다
+
+//  [가짜 서버] "GET /api/posts?page=1" 같은 열쇠로 답을 정해 두고, 받은 요청을 순서대로 적어 둔다
+class FakeServer {
+  //  열쇠마다의 답 (정하지 않은 주소는 404)
+  final Map<String, http.Response> answers = {};
+  //  받은 요청의 열쇠 (받은 순서)
+  final List<String> received = [];
+
+  //  [JSON 답 정하기]
+  void answerJson(String key, Object json, {int status = 200}) {
+    answers[key] = jsonResponse(json, status: status);
+  }
+
+  //  [가짜 연결] ApiClient에 넣을 http 연결. 요청을 적고, 정해 둔 답을 돌려준다
+  //  [새 문법] MockClient : http 패키지가 주는 테스트용 연결. 진짜 서버에 가지 않고 넘긴 함수가 답을 만든다
+  MockClient client() {
+    return MockClient((request) async {
+      final query = request.url.hasQuery ? '?${request.url.query}' : '';
+      final key = '${request.method} ${request.url.path}$query';
+      received.add(key);
+      return answers[key] ?? http.Response('', 404);
+    });
+  }
+}
+
+//  [JSON 답] 서버처럼 Content-Type에 charset 없이 UTF-8 바이트로 보낸다 (기획서 19.2절)
+http.Response jsonResponse(Object json, {int status = 200}) {
+  return http.Response.bytes(
+    utf8.encode(jsonEncode(json)),
+    status,
+    headers: {'content-type': 'application/json'},
+  );
+}
+
+//  [피드 카드 JSON] 글 하나. 바꾸고 싶은 값만 이름을 붙여 넘긴다
+Map<String, dynamic> feedPostJson(
+  int id, {
+  String status = 'DONE',
+  double? kcal = 650.0,
+  bool photoHeld = false,
+  String createdAt = '2026-11-28T08:24:58Z',
+}) {
+  return {
+    'id': id,
+    'nickname': '찍먹러$id',
+    'thumbnailPath': photoHeld ? null : '/images/thumb-$id.jpg',
+    'photoHeld': photoHeld,
+    'analysisStatus': status,
+    'totalKcal': kcal,
+    'createdAt': createdAt,
+  };
+}
+
+//  [피드 한 쪽 JSON]
+Map<String, dynamic> feedPageJson(
+  List<Map<String, dynamic>> posts, {
+  int page = 1,
+  int totalPages = 1,
+}) {
+  return {'posts': posts, 'page': page, 'totalPages': totalPages};
+}
+
+//  [글 상세 JSON] "내가 보고 확정"으로 올려 확정까지 한 글 (실제 글 203과 같은 값에, 뺀 음식 하나를 더했다)
+//  음식: 생굴을 데친굴로 바꿈(CHANGED), 초고추장은 그대로(SAME), 레몬은 이 음식 아님(REMOVED)
+Map<String, dynamic> confirmedPostJson() {
+  //  JSON 글자로 바꿨다가 다시 읽어, 안쪽 Map까지 모두 Map<String, dynamic>으로 만든다 (테스트가 칸에 null을 넣을 수 있게)
+  return _likeServer({
+    'id': 203,
+    'nickname': '굴 좋아',
+    'memo': '저녁에 굴찜',
+    'imagePath': '/images/big-203.jpg',
+    'photoHeld': false,
+    'createdAt': '2026-11-27T10:34:09Z',
+    'viewCount': 11,
+    'analysis': {
+      'status': 'DONE',
+      'confirmMode': 'USER',
+      'aiTotals': {
+        'kcal': 212.4,
+        'carbsG': 29.1,
+        'proteinG': 17.2,
+        'fatG': 3.0,
+      },
+      'confirmedTotals': {
+        'kcal': 225.0,
+        'carbsG': 28.2,
+        'proteinG': 19.5,
+        'fatG': 3.9,
+      },
+      'foods': [
+        {
+          'ai': _food('생굴', 180.0, 122.4),
+          'confirmed': _food('데친굴', 180.0, 135.0),
+          'change': 'CHANGED',
+        },
+        {
+          'ai': _food('초고추장', 50.0, 90.0),
+          'confirmed': _food('초고추장', 50.0, 90.0),
+          'change': 'SAME',
+        },
+        {'ai': _food('레몬', 20.0, 6.0), 'confirmed': null, 'change': 'REMOVED'},
+      ],
+      'confidenceLabel': '높음',
+      'comment': '접시에 담긴 생굴과 초고추장으로 추정했습니다.',
+    },
+  });
+}
+
+//  [서버가 준 것처럼] 서버의 답을 앱이 읽을 때와 같은 타입으로 만든다 (jsonDecode는 Map<String, dynamic>을 만든다)
+Map<String, dynamic> _likeServer(Map<String, dynamic> json) {
+  return jsonDecode(jsonEncode(json)) as Map<String, dynamic>;
+}
+
+//  [음식 하나 JSON] 탄단지는 테스트에 쓰지 않아 정해 둔 값
+Map<String, dynamic> _food(String name, double amountG, double kcal) {
+  return {
+    'name': name,
+    'amountG': amountG,
+    'kcal': kcal,
+    'carbsG': 8.1,
+    'proteinG': 15.7,
+    'fatG': 2.7,
+  };
+}
