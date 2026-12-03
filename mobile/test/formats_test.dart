@@ -1,10 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jjikmuk/formats.dart';
 
-//  [숫자와 날짜 모양 테스트] 웹 화면과 같은 글자가 나오는지 본다 (JM-90)
-//  [새 문법] group, test, expect : 테스트 묶음, 테스트 하나, "이 값이어야 한다" (자바의 JUnit과 같은 일)
-//  시간대 테스트는 기대하는 글자를 검사할 함수(toLocal)가 아니라 시간대의 차이(timeZoneOffset)로 따로 만든다.
-//  UTC 시간대에서 돌리면 바꾸기 전과 후가 같아 가려내지 못하므로, CI에서는 TZ=Asia/Seoul로 돌린다
+// 웹 화면과 같은 글자가 나오는지 본다 (JM-90)
+// 시간대 테스트는 기대하는 글자를 검사할 함수(toLocal)가 아니라 시간대의 차이(timeZoneOffset)로 따로 만든다.
+// UTC 시간대에서 돌리면 바꾸기 전과 후가 같아 가려내지 못하므로, CI에서는 TZ=Asia/Seoul로 돌린다
 void main() {
   group('formatNumber', () {
     test('소수점 아래를 반올림하고 세 자리마다 쉼표를 찍는다', () {
@@ -45,7 +44,7 @@ void main() {
     });
 
     test('서버의 UTC 시각을 휴대폰의 시간대로 바꿔 보여 준다', () {
-      //  한국 시간으로는 다음 날 새벽 5시라, 시간대를 바꾸지 않으면 날짜가 하루 다르다
+      // 한국 시간으로는 다음 날 새벽 5시라, 시간대를 바꾸지 않으면 날짜가 하루 다르다
       final utc = DateTime.utc(2026, 11, 27, 20, 0);
       final wall = wallClock(utc);
       expect(
@@ -72,12 +71,12 @@ void main() {
   });
 }
 
-//  [휴대폰의 벽시계] UTC 시각에 이 휴대폰(테스트를 돌리는 컴퓨터)의 시간대 차이를 더한다. 월, 일, 시가 휴대폰에서 보이는 값이 된다
+// UTC 시각에 이 휴대폰(테스트를 돌리는 컴퓨터)의 시간대 차이를 더한다. 월, 일, 시가 휴대폰에서 보이는 값이 된다
 DateTime wallClock(DateTime utc) {
   return utc.add(utc.toLocal().timeZoneOffset);
 }
 
-//  [두 자리] 7 → 07
+// 두 자리로 맞춘 글자. 7 → 07
 String two(int value) {
   return value.toString().padLeft(2, '0');
 }
