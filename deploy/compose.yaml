@@ -5,6 +5,7 @@
 #   nginx가 지금 어느 쪽을 보는지는 nginx/active-app.inc에 적혀 있다 (deploy.sh가 쓴다)
 # DB는 이 파일에 없다: AWS가 관리하는 RDS를 쓰고, app이 .env의 DB_HOST(RDS 주소)로 접속한다.
 # 평소 배포: main에 push하면 GitHub Actions가 이미지를 만들고 서버에서 deploy.sh를 실행한다 (사람이 할 일 없음)
+#   앱(mobile/)과 문서(docs/)만 바뀐 머지는 이미지만 만들고 deploy.sh는 건너뛴다 (기획서 19.5절)
 # 주의: 서비스 이름 없이 docker compose up -d 를 하면 app1과 app2가 둘 다 켜진다 (자바 둘, 메모리 약 1GB).
 #   서버에서 직접 켤 때는 이름을 붙인다: docker compose up -d nginx certbot  /  app은 deploy.sh로 (.env를 바꾼 뒤에는 bash deploy.sh current)
 # nginx/active-app.inc를 지우지 않는다: 없으면 nginx는 app1을 본다
