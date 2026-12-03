@@ -101,6 +101,7 @@ button {
 /* grid: 칸을 바둑판처럼 나눈다. */
 /* repeat(auto-fill, minmax(260px, 1fr)): 한 칸을 최소 260px로 잡고, 화면 폭에 들어가는 만큼 칸 수를 자동으로 정한다. */
 /* → PC(1280px)는 4칸, 태블릿은 2~3칸이 된다. 휴대폰은 아래 "좁은 화면" 규칙에서 3칸으로 고정한다 (지인 피드백 3번, JM-50). */
+/* 칸의 폭이나 main의 여백, gap을 바꾸면 list.jsp의 sizes도 같이 고친다 (브라우저가 400과 600 썸네일 가운데 고르는 기준, JM-102) */
 .feed {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));

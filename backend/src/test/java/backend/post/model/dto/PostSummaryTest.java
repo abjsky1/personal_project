@@ -9,11 +9,26 @@ import java.time.ZoneId;
 
 import org.junit.jupiter.api.Test;
 
-// 휴대폰 카드에 넣는 짧은 날짜 (JM-72). 해가 바뀔 때 지난해 글을 어떻게 보여 주는지가 핵심이라 따로 검사한다.
+import backend.post.model.entity.Post;
+
+// 화면에 넘기는 글 하나: 작은 썸네일의 주소(JM-102)와 휴대폰 카드에 넣는 짧은 날짜 (JM-72). 날짜는 해가 바뀔 때 지난해 글을 어떻게 보여 주는지가 핵심이라 따로 검사한다.
 // Spring을 띄우지 않는 순수한 계산 테스트라 아주 빠르다. "오늘"을 인자로 넘기므로 언제 돌려도 결과가 같다.
 class PostSummaryTest {
 
     private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
+
+    // list.jsp는 작은 썸네일의 주소가 비어 있으면 600 하나만 쓴다
+    @Test
+    void 작은_썸네일이_있으면_그_주소를_주고_없으면_비운다(){
+        Post post = new Post("테스터" , "hash" , null , "main.jpg" , "thumb.jpg" , null);
+
+        assertThat(PostSummary.from(post , null , 0).smallThumbnailUrl()).isNull();
+
+        post.addSmallThumbnail("small.jpg");
+        PostSummary summary = PostSummary.from(post , null , 0);
+        assertThat(summary.smallThumbnailUrl()).isEqualTo("/images/small.jpg");
+        assertThat(summary.thumbnailUrl()).isEqualTo("/images/thumb.jpg");
+    }
 
     @Test
     void 올해_글의_짧은_날짜는_월과_일_두_자리씩이다(){

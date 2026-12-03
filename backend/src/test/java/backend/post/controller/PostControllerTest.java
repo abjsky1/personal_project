@@ -15,6 +15,8 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 
+import javax.imageio.ImageIO;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -200,9 +202,13 @@ class PostControllerTest {
         assertThat(saved.getStatus()).isEqualTo(PostStatus.ACTIVE);
         // 비밀번호는 원문 그대로가 아니라 해시로 저장되고, 원문과 맞춰 볼 수는 있어야 한다.
         assertThat(saved.getPasswordHash()).isNotEqualTo("1234");
-        // 큰 사진과 썸네일 파일이 실제로 저장돼 있어야 한다.
+        // 큰 사진과 썸네일 둘(600, 400)의 파일이 실제로 저장돼 있어야 한다.
         assertThat(Files.exists(Path.of("build/test-uploads" , saved.getImageKey()))).isTrue();
         assertThat(Files.exists(Path.of("build/test-uploads" , saved.getThumbnailKey()))).isTrue();
+        assertThat(Files.exists(Path.of("build/test-uploads" , saved.getSmallThumbnailKey()))).isTrue();
+        // 600과 400이 서로 바뀌어 저장되지 않았는지 크기로 본다 (srcset의 400w, 600w와 맞아야 한다)
+        assertThat(ImageIO.read(Path.of("build/test-uploads" , saved.getThumbnailKey()).toFile()).getWidth()).isEqualTo(600);
+        assertThat(ImageIO.read(Path.of("build/test-uploads" , saved.getSmallThumbnailKey()).toFile()).getWidth()).isEqualTo(400);
         assertThat(passwordEncoder.matches("1234" , saved.getPasswordHash())).isTrue();
     }
 

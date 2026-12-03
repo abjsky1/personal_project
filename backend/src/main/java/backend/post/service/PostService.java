@@ -92,10 +92,11 @@ public class PostService {
         // 사진 검사, 위치 읽기, 회전 보정, EXIF 제거, 크기 줄이기. 사진이 아니거나 너무 크면 BusinessException이 난다.
         ProcessedImage image = imageProcessor.process(form.getImage());
 
-        // 큰 사진과 썸네일을 저장하고, 파일 이름(key)을 받는다.
+        // 큰 사진과 썸네일 둘(600, 400)을 저장하고, 파일 이름(key)을 받는다.
         // (DB 저장이 실패하면 파일만 남을 수 있지만, 쓰이지 않는 파일일 뿐이라 MVP에서는 그대로 둔다)
         String imageKey = imageStorage.saveJpeg(image.main());
         String thumbnailKey = imageStorage.saveJpeg(image.thumbnail());
+        String smallThumbnailKey = imageStorage.saveJpeg(image.smallThumbnail());
 
         // 위치, 촬영 시각은 사용자가 동의했을 때만 쓴다. 동의하지 않았으면 사진에 있었더라도 빈 값으로 취급한다.
         boolean consent = form.isLocationConsent();
@@ -110,6 +111,7 @@ public class PostService {
                 imageKey ,
                 thumbnailKey ,
                 metadata.takenAt());
+        post.addSmallThumbnail(smallThumbnailKey);
 
         // 칼로리 확정 방식 (JM-74). 고르지 않고 온 요청(직접 만든 요청 등)은 처음부터 있던 방식으로 본다.
         ConfirmMode confirmMode = form.getConfirmMode() == null ? ConfirmMode.AUTO : form.getConfirmMode();

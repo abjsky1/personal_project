@@ -159,9 +159,21 @@ class PostApiTest {
         assertThat(cardOf(feed , old)).containsEntry("analysisStatus" , null).containsEntry("totalKcal" , null);
     }
 
+    // 작은 썸네일(400, JM-102)이 있으면 앱은 그것을 받는다. 아직 없는 글(위의 글들)은 600을 받는다
+    @Test
+    void 작은_썸네일이_있으면_피드_카드는_그_경로를_준다() throws Exception{
+        Post post = savePost();
+        post.addSmallThumbnail("test-small.jpg");
+        postRepository.saveAndFlush(post);
+
+        assertThat(cardOf(json(get("/api/posts")) , post)).containsEntry("thumbnailPath" , "/images/test-small.jpg");
+    }
+
     @Test
     void 사진을_가린_글은_사진_경로를_비우고_검토_중_표시만_준다() throws Exception{
         Post held = notFoodPost();
+        held.addSmallThumbnail("held-small.jpg");
+        postRepository.saveAndFlush(held);
 
         assertThat(cardOf(json(get("/api/posts")) , held)).containsEntry("thumbnailPath" , null).containsEntry("photoHeld" , true);
 

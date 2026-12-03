@@ -220,6 +220,10 @@ warm() {
 first_id() {
   nginx_wget -O - -T 30 "http://$NEXT:8080$1" | grep -o "href=\"$2/[0-9]*\"" | head -1 | grep -o '[0-9]*' || true
 }
+# 첫 화면에서 사진 주소 하나를 찾는다. 없으면 빈 값
+first_photo() {
+  nginx_wget -O - -T 30 "http://$NEXT:8080/" | grep -o '/images/[0-9a-f-]*\.jpg' | head -1 || true
+}
 if ! warm /; then
   fail_before_switch "새 버전의 첫 화면이 열리지 않는다"
 fi
@@ -232,6 +236,9 @@ FEEDBACK_ID=$(first_id /feedback /feedback)
 if [ -n "$POST_ID" ]; then warm "/posts/$POST_ID" || true; fi
 if [ -n "$NOTICE_ID" ]; then warm "/notice/$NOTICE_ID" || true; fi
 if [ -n "$FEEDBACK_ID" ]; then warm "/feedback/$FEEDBACK_ID" || true; fi
+# 사진 한 장 (JM-102): 켜진 뒤 S3를 처음 부를 때 준비에 0.7초쯤 걸린다. 그때 피드의 사진 24장이 한꺼번에 오면 모두 1초쯤 기다렸다
+PHOTO=$(first_photo)
+if [ -n "$PHOTO" ]; then warm "$PHOTO" || true; fi
 
 # ── 5. nginx가 보는 자리를 바꾼다 ──
 # 바꾸기 전 파일을 남겨 두고, 검사나 reload가 실패하면 되돌린 뒤 새 자리를 끄고 멈춘다
