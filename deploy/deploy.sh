@@ -9,7 +9,8 @@
 #   1. 지금 사이트를 맡은 자리를 알아낸다 (nginx/active-app.inc. 그 자리가 꺼져 있거나 파일이 없으면 켜져 있는 컨테이너로)
 #   2. 다른 자리를 새 이미지로 켠다 (그동안 사용자는 계속 옛 자리를 쓴다)
 #   3. 새 자리가 요청을 받을 수 있을 때까지 기다린다. 끝내 안 되면 새 자리만 끄고 멈춘다 (사이트는 옛 자리 그대로)
-#   4. 데운다: 화면마다 한 번씩 미리 불러, 배포 뒤 첫 사용자가 JSP 컴파일을 기다리지 않게 한다. 첫 화면이 안 열리면 멈춘다
+#   4. 데운다: 화면마다 한 번씩, 첫 화면의 사진들은 한꺼번에 두 번 미리 불러, 배포 뒤 첫 사용자가 JSP 컴파일과 S3 준비를 기다리지 않게 한다.
+#      첫 화면이 안 열리면 멈춘다
 #   5. nginx가 보는 자리를 바꾸고 reload한다 (reload는 하던 연결을 끊지 않는다)
 #   6. 옛 nginx 일꾼이 하던 요청(느린 사진 올리기 포함)을 다 마칠 때까지 기다리고, 새 자리를 한 번 더 확인한 뒤 옛 자리를 끈다
 #      (새 자리가 그새 죽었으면 옛 자리로 되돌린다)
@@ -220,9 +221,29 @@ warm() {
 first_id() {
   nginx_wget -O - -T 30 "http://$NEXT:8080$1" | grep -o "href=\"$2/[0-9]*\"" | head -1 | grep -o '[0-9]*' || true
 }
-# 첫 화면에서 사진 주소 하나를 찾는다. 없으면 빈 값
-first_photo() {
-  nginx_wget -O - -T 30 "http://$NEXT:8080/" | grep -o '/images/[0-9a-f-]*\.jpg' | head -1 || true
+# 첫 화면(피드 1쪽)의 사진 주소를 한 줄에 하나씩 찾는다 (카드마다 img의 src 하나, 24개까지). 없으면 빈 값
+first_photos() {
+  nginx_wget -O - -T 30 "http://$NEXT:8080/" | grep -o ' src="/images/[0-9a-f-]*\.jpg"' | cut -d'"' -f2 | head -24 | sed "s|^|http://$NEXT:8080|" || true
+}
+# 사진들을 한꺼번에 부르고 모두 끝날 때까지 기다린다. $1: 몇 번째인지(기록용), 나머지: 사진 주소들
+# 장마다 docker compose exec를 부르면 그만큼 무거운 프로그램이 같이 뜨므로, 컨테이너에 한 번 들어가 그 안에서 작은 curl을 나란히 띄운다
+# (&: 기다리지 않고 뒤에서 돌린다 / wait: 뒤에서 도는 것이 모두 끝날 때까지 기다린다). 받지 못한 주소만 출력하고 그 줄 수를 센다
+# curl -I: HEAD 요청. 앱은 GET과 똑같이 S3에서 사진을 꺼내고 본문만 보내지 않는다. 앱 기록에 HEAD로 남아서
+#   사람의 사진(GET)을 재는 숫자에 배포마다 48번의 데우기가 섞이지 않는다 (nginx 이미지의 wget은 HEAD를 보내지 못한다)
+# -f: 404 같은 답도 실패로 / -m 10: 한 장에 최대 10초 (느릴 때도 1.4초였다)
+# 한 장이라도 받았으면 성공(0), 모두 실패했거나 컨테이너에 들어가지 못했으면 실패(1)
+warm_photos() {
+  local round="$1" start end failed
+  shift
+  start=$(date +%s%N)
+  if failed=$(docker compose exec -T nginx sh -c 'ua="$1"; shift; for url in "$@"; do (curl -sfI -A "$ua" -m 10 -o /dev/null "$url" || echo "$url") & done; wait' sh "$UA" "$@" 2>/dev/null | wc -l); then
+    end=$(date +%s%N)
+    log "데우기 첫 화면 사진 $#장 한꺼번에 (${round}번째) $(( (end - start) / 1000000 ))ms, 실패 $(( failed ))장"
+    if [ "$(( failed ))" -ge "$#" ]; then return 1; fi
+  else
+    log "데우기 실패: 첫 화면 사진 (${round}번째)"
+    return 1
+  fi
 }
 if ! warm /; then
   fail_before_switch "새 버전의 첫 화면이 열리지 않는다"
@@ -236,9 +257,18 @@ FEEDBACK_ID=$(first_id /feedback /feedback)
 if [ -n "$POST_ID" ]; then warm "/posts/$POST_ID" || true; fi
 if [ -n "$NOTICE_ID" ]; then warm "/notice/$NOTICE_ID" || true; fi
 if [ -n "$FEEDBACK_ID" ]; then warm "/feedback/$FEEDBACK_ID" || true; fi
-# 사진 한 장 (JM-102): 켜진 뒤 S3를 처음 부를 때 준비에 0.7초쯤 걸린다. 그때 피드의 사진 24장이 한꺼번에 오면 모두 1초쯤 기다렸다
-PHOTO=$(first_photo)
-if [ -n "$PHOTO" ]; then warm "$PHOTO" || true; fi
+# 첫 화면의 사진 (JM-102): 켜진 뒤 S3를 처음 부를 때 준비에 0.7초쯤 걸려, 그때 피드를 연 사람의 사진 24장이 모두 1초쯤 걸렸다.
+# 한 장만 데운 배포에서는 바로 뒤의 24장이 아직 0.2 ~ 0.8초였다 (2026-12-03, PR #83). 그래서 사람이 여는 모양 그대로 한꺼번에, 두 번 부른다.
+# 사진을 저장해 두는 것이 아니다: S3 연결과 사진을 내주는 코드를 미리 여러 번 돌려 두는 것이다
+mapfile -t PHOTOS < <(first_photos)
+if [ "${#PHOTOS[@]}" -gt 0 ]; then
+  # 첫 번째가 모두 실패하면(S3가 멈춘 때 등) 두 번째는 부르지 않는다: 멈춘 요청을 더 쌓아 새 자리를 막지 않게
+  if warm_photos 1 "${PHOTOS[@]}"; then
+    warm_photos 2 "${PHOTOS[@]}" || true
+  fi
+else
+  log "데우기: 첫 화면에 사진이 없다"
+fi
 
 # ── 5. nginx가 보는 자리를 바꾼다 ──
 # 바꾸기 전 파일을 남겨 두고, 검사나 reload가 실패하면 되돌린 뒤 새 자리를 끄고 멈춘다
