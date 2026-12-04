@@ -297,6 +297,7 @@ public class PostService {
     // 검색어와 필터를 주면 웹의 검색(search)과 필터(getFilteredFeed)와 같은 글을 같은 쿼리, 같은 순서로 준다 (JM-123)
     // 검색어는 웹처럼 다듬고(normalizeQuery) 비면 검색하지 않는다. 웹은 빈 검색어를 피드로 보내고, 앱은 그 피드를 바로 준다
     // total: 조건에 맞는 글의 수 (조건이 없으면 피드의 글 수). 쪽을 나눌 때 이미 세는 값이라 쿼리가 늘지 않는다
+    // 카드의 좋아요, 댓글, 조회수(JM-124)는 웹 카드와 같은 값이다. 댓글 수는 웹 피드처럼 이 쪽의 글을 쿼리 한 번으로 센다 (빈 쪽이면 세지 않는다)
     @Transactional(readOnly = true)
     public AppFeedPage getAppFeed(int requestedPage , String rawQuery , FeedFilter filter){
         // 1. 웹과 같은 규칙으로 검색어를 다듬고 쪽 번호를 맞춘다
@@ -314,10 +315,14 @@ public class PostService {
         else{
             page = loadPage(pageNumber);
         }
-        // 3. 카드로 바꾼다 (이 쪽 글들의 분석 기록은 한 번에 읽는다)
+        // 3. 카드로 바꾼다 (이 쪽 글들의 분석 기록과 댓글 수는 한 번에 읽는다. 댓글이 없는 글은 지도에 없으므로 0으로 본다)
         List<Post> posts = page.getContent();
-        Map<Long,FoodAnalysis> analyses = analysesOf(posts.stream().map(Post::getId).toList());
-        List<AppPostCard> cards = posts.stream().map(post -> AppPostCard.from(post , analyses.get(post.getId()))).toList();
+        List<Long> postIds = posts.stream().map(Post::getId).toList();
+        Map<Long,FoodAnalysis> analyses = analysesOf(postIds);
+        Map<Long,Long> commentCounts = commentService.countByPostIds(postIds);
+        List<AppPostCard> cards = posts.stream()
+                .map(post -> AppPostCard.from(post , analyses.get(post.getId()) , commentCounts.getOrDefault(post.getId() , 0L)))
+                .toList();
         return new AppFeedPage(cards , page.getNumber() + 1 , page.getTotalPages() , page.getTotalElements());
     }
 

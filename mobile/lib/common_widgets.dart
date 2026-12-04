@@ -73,17 +73,25 @@ class HeldPhoto extends StatelessWidget {
     required this.fontSize,
     required this.padding,
     required this.background,
+    this.topPadding,
   });
 
   final double fontSize;
   final double padding;
   final Color background;
+  // 위쪽만 더 띄울 때. 피드 카드는 사진 위의 올린 때 띠가 안내 글을 가리지 않게 띠 아래에서 시작한다 (JM-124). 주지 않으면 padding과 같다
+  final double? topPadding;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       color: background,
-      padding: EdgeInsets.all(padding),
+      padding: EdgeInsets.fromLTRB(
+        padding,
+        topPadding ?? padding,
+        padding,
+        padding,
+      ),
       alignment: Alignment.center,
       child: Text(
         keepWords('관리자가 사진을 검토 중입니다'),
