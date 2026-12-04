@@ -16,6 +16,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -36,8 +39,11 @@ import backend.member.model.repository.MemberLoginRepository;
 import backend.member.model.repository.MemberRepository;
 import backend.member.model.repository.PendingSignupRepository;
 import backend.member.service.LoginService;
+import backend.member.service.MemberCleaner;
 import backend.member.service.MemberMailer;
 import backend.member.service.MemberTokens;
+import backend.userevent.model.repository.UserEventRepository;
+import backend.userevent.model.vo.Requester;
 import jakarta.persistence.EntityManager;
 import jakarta.servlet.http.Cookie;
 
@@ -50,6 +56,8 @@ class MemberPagesTest {
 
     private static final String FORM_TOKEN = "a".repeat(64);
     private static final String PASSWORD = "jjikmuk-1234";
+    // 테스트가 서비스를 바로 부를 때의 요청한 쪽 (198.51.100.0/24는 문서용으로 남겨 둔 IP 대역)
+    private static final Requester REQUESTER = new Requester("198.51.100.99" , "JmTest/1.0");
 
     @Autowired
     private MockMvc mockMvc;
@@ -74,6 +82,9 @@ class MemberPagesTest {
 
     @Autowired
     private EntityManager entityManager;
+
+    @Autowired
+    private UserEventRepository userEventRepository;
 
     @MockitoBean
     private MemberMailer mailer;
@@ -244,7 +255,7 @@ class MemberPagesTest {
     @Test
     void 끝난_로그인은_인정하지_않고_지울_수_있다() throws Exception{
         Member member = save("jmtest12" , "jmtest12@example.com" , "찍먹시험열둘");
-        String token = loginService.start(member.getId() , true);
+        String token = loginService.start(member.getId() , true , REQUESTER);
         memberLoginRepository.flush();
         jdbcTemplate.update("UPDATE member_logins SET expires_at = expires_at - INTERVAL 30 DAY WHERE token_hash = ?" , MemberTokens.sha256(token));
 
@@ -270,7 +281,7 @@ class MemberPagesTest {
         Member member = save("jmtest14" , "jmtest14@example.com" , "찍먹시험열넷");
         String blocked = "비밀번호를 10번 틀려서 로그인을 막았어요. 가입한 이메일로 안내를 보냈어요. 비밀번호 찾기에서 새 비밀번호를 정하면 다시 로그인할 수 있어요.";
         // 이미 로그인해 둔 기기
-        String kept = loginService.start(member.getId() , true);
+        String kept = loginService.start(member.getId() , true , REQUESTER);
 
         for(int i = 1; i <= 6; i++){
             login("jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
@@ -296,6 +307,13 @@ class MemberPagesTest {
         jdbcTemplate.update("UPDATE members SET failed_logins = 0, locked_at = NULL WHERE id = ?" , member.getId());
         entityManager.clear();
         login("jmtest14" , PASSWORD , true).andExpect(redirectedUrl("/"));
+
+        // 기록: 미리 해 둔 로그인, 틀림 9번, 막음 1번, 막힌 뒤의 시도 2번, 푼 뒤의 로그인
+        List<String> expected = new ArrayList<>();
+        expected.add("LOGIN");
+        expected.addAll(Collections.nCopies(9 , "LOGIN_WRONG"));
+        expected.addAll(List.of("LOGIN_BLOCKED" , "LOGIN_REFUSED" , "LOGIN_REFUSED" , "LOGIN"));
+        assertThat(eventsOf(member.getId())).isEqualTo(expected);
     }
 
     @Test
@@ -314,6 +332,46 @@ class MemberPagesTest {
         assertThat(after.getLastLoginAt()).isNotNull();
         login("jmtest16" , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
         verify(mailer , never()).sendLoginBlocked(any());
+    }
+
+    // 기록(user_events)에는 IP, User-Agent, 시/도가 남는다. 없는 아이디는 회원 번호 없이 남고, 넣은 아이디는 어디에도 남지 않는다
+    @Test
+    void 가입과_로그인과_로그아웃을_IP와_함께_기록한다() throws Exception{
+        String ip = "198.51.100.17";
+        Cookie ticket = mockMvc.perform(from(ip , signupForm("jmtest17" , "jmtest17@example.com" , PASSWORD , "찍먹시험열일곱")))
+                .andExpect(redirectedUrl("/signup/code")).andReturn().getResponse().getCookie("jm_signup");
+        Cookie login = mockMvc.perform(from(ip , csrf(post("/signup/code")).cookie(ticket).param("code" , sentCode("jmtest17@example.com"))))
+                .andExpect(redirectedUrl("/")).andReturn().getResponse().getCookie("jm_login");
+        Long memberId = memberRepository.findByLoginId("jmtest17").orElseThrow().getId();
+        mockMvc.perform(from(ip , csrf(post("/logout")).cookie(login))).andExpect(redirectedUrl("/"));
+        // 이미 끝난 로그인으로 다시 로그아웃하면 남기지 않는다
+        mockMvc.perform(from(ip , csrf(post("/logout")).cookie(login))).andExpect(redirectedUrl("/"));
+        mockMvc.perform(from(ip , loginForm("jmtest17" , "wrong-password"))).andExpect(view().name("member/login"));
+        mockMvc.perform(from(ip , loginForm("nobody17" , PASSWORD))).andExpect(view().name("member/login"));
+
+        List<String> rows = jdbcTemplate.query("SELECT type, member_id, user_agent, sido FROM user_events WHERE ip = ? ORDER BY id" ,
+                (rs , i) -> rs.getString("type") + " " + rs.getObject("member_id") + " " + rs.getString("user_agent") + " " + rs.getString("sido") ,
+                ip);
+        // 테스트에는 IP 위치 파일이 없어서 시/도는 모두 알 수 없음
+        assertThat(rows).containsExactly(
+                "SIGNUP " + memberId + " JmTest/17 알 수 없음" ,
+                "LOGIN " + memberId + " JmTest/17 알 수 없음" ,
+                "LOGOUT " + memberId + " JmTest/17 알 수 없음" ,
+                "LOGIN_WRONG " + memberId + " JmTest/17 알 수 없음" ,
+                "LOGIN_WRONG null JmTest/17 알 수 없음");
+    }
+
+    @Test
+    void 일_년이_지난_기록은_지운다(){
+        Member member = save("jmtest18" , "jmtest18@example.com" , "찍먹시험열여덟");
+        loginService.start(member.getId() , true , REQUESTER);
+        jdbcTemplate.update("UPDATE user_events SET created_at = created_at - INTERVAL 366 DAY WHERE member_id = ?" , member.getId());
+        loginService.start(member.getId() , true , REQUESTER);
+
+        // 운영에서 한 시간마다 도는 지우기를 직접 부른다 (테스트에서는 일정이 꺼져 있다)
+        new MemberCleaner(pendingSignupRepository , memberLoginRepository , userEventRepository).clean();
+
+        assertThat(eventsOf(member.getId())).containsExactly("LOGIN");
     }
 
     // 다른 사이트가 보낸 form에는 쿠키와 같은 값을 넣을 수 없다
@@ -362,6 +420,23 @@ class MemberPagesTest {
 
     private ResultActions login(String loginId , String password , boolean keep) throws Exception{
         return mockMvc.perform(csrf(post("/login")).param("loginId" , loginId).param("password" , password).param("keep" , String.valueOf(keep)));
+    }
+
+    private static MockHttpServletRequestBuilder loginForm(String loginId , String password){
+        return csrf(post("/login")).param("loginId" , loginId).param("password" , password).param("keep" , "true");
+    }
+
+    // 이 IP와 User-Agent에서 보낸 요청으로 바꾼다
+    private static MockHttpServletRequestBuilder from(String ip , MockHttpServletRequestBuilder builder){
+        return builder.header("User-Agent" , "JmTest/17").with(request -> {
+            request.setRemoteAddr(ip);
+            return request;
+        });
+    }
+
+    // 이 회원의 기록 종류를 남긴 차례대로
+    private List<String> eventsOf(Long memberId){
+        return jdbcTemplate.queryForList("SELECT type FROM user_events WHERE member_id = ? ORDER BY id" , String.class , memberId);
     }
 
     private static MockHttpServletRequestBuilder csrf(MockHttpServletRequestBuilder builder){

@@ -11,6 +11,7 @@ import backend.member.service.LoginService;
 import backend.member.service.MemberLimiter;
 import backend.member.web.LoginMemberInterceptor;
 import backend.member.web.MemberCookies;
+import backend.userevent.model.vo.Requester;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -38,11 +39,12 @@ public class LoginController {
             model.addAttribute("loginError" , "로그인을 너무 자주 했어요. 잠시 후 다시 해 주세요.");
             return "member/login";
         }
-        LoginService.Result result = loginService.login(form.getLoginId() , form.getPassword() , form.isKeep());
+        Requester requester = Requester.of(request);
+        LoginService.Result result = loginService.login(form.getLoginId() , form.getPassword() , form.isKeep() , requester);
         switch(result.outcome()){
             case OK -> {
                 // 이 브라우저에 남아 있던 로그인이 있으면 끝낸다
-                loginService.logout(MemberCookies.read(request , MemberCookies.LOGIN));
+                loginService.logout(MemberCookies.read(request , MemberCookies.LOGIN) , requester);
                 MemberCookies.write(request , response , MemberCookies.LOGIN , result.token() , form.isKeep() ? LoginService.KEEP : null);
                 return "redirect:/";
             }
@@ -58,7 +60,7 @@ public class LoginController {
 
     @PostMapping("/logout")
     public String logout(HttpServletRequest request , HttpServletResponse response){
-        loginService.logout(MemberCookies.read(request , MemberCookies.LOGIN));
+        loginService.logout(MemberCookies.read(request , MemberCookies.LOGIN) , Requester.of(request));
         MemberCookies.remove(request , response , MemberCookies.LOGIN);
         return "redirect:/";
     }

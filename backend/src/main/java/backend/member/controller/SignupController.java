@@ -18,6 +18,7 @@ import backend.member.service.LoginService;
 import backend.member.service.SignupService;
 import backend.member.web.LoginMemberInterceptor;
 import backend.member.web.MemberCookies;
+import backend.userevent.model.vo.Requester;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -74,11 +75,13 @@ public class SignupController {
     @PostMapping("/signup/code")
     public String confirm(@RequestParam(required = false) String code , HttpServletRequest request , HttpServletResponse response ,
             RedirectAttributes redirectAttributes){
-        SignupService.Confirm confirm = signupService.confirm(ticketOf(request) , code);
+        Requester requester = Requester.of(request);
+        SignupService.Confirm confirm = signupService.confirm(ticketOf(request) , code , requester);
         switch(confirm.outcome()){
             case DONE -> {
                 MemberCookies.remove(request , response , MemberCookies.SIGNUP);
-                MemberCookies.write(request , response , MemberCookies.LOGIN , loginService.start(confirm.memberId() , true) , LoginService.KEEP);
+                MemberCookies.write(request , response , MemberCookies.LOGIN , loginService.start(confirm.memberId() , true , requester) ,
+                        LoginService.KEEP);
                 return "redirect:/";
             }
             case WRONG -> redirectAttributes.addFlashAttribute("codeError" , "코드가 달라요. 앞으로 " + confirm.triesLeft() + "번 더 넣을 수 있어요.");

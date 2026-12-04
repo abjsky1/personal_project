@@ -16,6 +16,9 @@ import backend.member.model.entity.Member;
 import backend.member.model.entity.PendingSignup;
 import backend.member.model.repository.MemberRepository;
 import backend.member.model.repository.PendingSignupRepository;
+import backend.userevent.model.entity.UserEventType;
+import backend.userevent.model.vo.Requester;
+import backend.userevent.service.UserEventRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -37,6 +40,7 @@ public class SignupService {
     private final MemberLimiter memberLimiter;
     private final ObjectProvider<MemberMailer> mailer;
     private final TransactionTemplate transactionTemplate;
+    private final UserEventRecorder userEventRecorder;
 
     // STARTED: 코드를 보냈다 / TAKEN_ID, TAKEN_NICKNAME: 다른 회원이 쓰고 있다 / TOO_MANY: 메일 횟수 제한
     public enum StartOutcome { STARTED, TAKEN_ID, TAKEN_NICKNAME, TOO_MANY }
@@ -86,8 +90,8 @@ public class SignupService {
         return MemberTokens.isToken(ticket) ? pendingSignupRepository.findByTicketHash(MemberTokens.sha256(ticket)) : Optional.empty();
     }
 
-    // 코드를 확인하고 회원을 만든다
-    public Confirm confirm(String ticket , String code){
+    // 코드를 확인하고 회원을 만든다. 회원이 되면 IP와 함께 user_events에 한 줄 남긴다 (requester: 기록에 남길 IP와 User-Agent)
+    public Confirm confirm(String ticket , String code , Requester requester){
         Optional<PendingSignup> found = find(ticket);
         if(found.isEmpty()){
             return new Confirm(ConfirmOutcome.NONE , null , 0);
@@ -116,6 +120,7 @@ public class SignupService {
             return new Confirm(ConfirmOutcome.NONE , null , 0);
         }
         log.info("Member signed up: memberId={}" , memberId);
+        userEventRecorder.record(UserEventType.SIGNUP , memberId , requester);
         return new Confirm(ConfirmOutcome.DONE , memberId , 0);
     }
 
