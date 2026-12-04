@@ -43,12 +43,32 @@ void main() {
     expect(find.text('마지막 글까지 다 봤어요.'), findsOneWidget);
   });
 
-  // 카드 둘째 줄 (JM-124). 가짜 서버의 글은 따로 정하지 않으면 2026-11-28T08:24:58Z에 올린 글이다
-  final cardDateText = formatCardDate(
+  // 카드의 숫자와 올린 때 (JM-124). 가짜 서버의 글은 따로 정하지 않으면 2026-11-28T08:24:58Z에 올린 글이다
+  final cardDateText = formatCardWhen(
     DateTime.utc(2026, 11, 28, 8, 24, 58),
     DateTime.now(),
   );
   final cardDate = find.text(cardDateText);
+  // 화면 읽기 프로그램은 날짜를 "11월 28일"처럼 읽는다
+  final cardDateSpoken = speakCardWhen(
+    DateTime.utc(2026, 11, 28, 8, 24, 58),
+    DateTime.now(),
+  );
+
+  // 올린 때의 띠(글자를 감싼 Container)가 사진의 오른쪽 위 모서리에서 4만큼 안쪽에 있고, 사진 밖으로 나가지 않는지 본다
+  void expectOnPhotoTopRight(WidgetTester tester, Finder date) {
+    final card = find.byType(FeedCard);
+    final photo = tester.getRect(
+      find.descendant(of: card, matching: find.byType(AspectRatio)).first,
+    );
+    final band = tester.getRect(
+      find.ancestor(of: date, matching: find.byType(Container)).first,
+    );
+    expect(band.right, moreOrLessEquals(photo.right - 4));
+    expect(band.top, moreOrLessEquals(photo.top + 4));
+    expect(band.left, greaterThanOrEqualTo(photo.left));
+    expect(band.bottom, lessThanOrEqualTo(photo.bottom));
+  }
 
   // 숫자 칸을 화면 읽기 프로그램이 읽을 글(Semantics의 label)로 찾는다
   Finder statsLabeled(String label) {
@@ -83,7 +103,9 @@ void main() {
     await showFeed(tester, server);
   }
 
-  testWidgets('카드 둘째 줄: 왼쪽에 좋아요, 댓글, 조회수, 오른쪽 끝에 날짜 (JM-124)', (tester) async {
+  testWidgets('카드: 둘째 줄에 좋아요, 댓글, 조회수, 사진 오른쪽 위에 올린 때 (JM-124)', (
+    tester,
+  ) async {
     // 화면 읽기 프로그램이 카드를 어떻게 읽는지도 본다
     final semantics = tester.ensureSemantics();
     await showOnePost(
@@ -100,31 +122,46 @@ void main() {
     final eye = tester.getTopLeft(find.byIcon(Icons.visibility_outlined)).dx;
     expect(heart < bubble && bubble < eye, isTrue);
     expect(visibleNumbers(tester, stats), ['3', '1', '27']);
-    // 숫자는 카드의 왼쪽 끝에서 시작하고, 날짜는 카드의 오른쪽 끝에서 끝난다. 둘은 같은 줄이다
+    // 숫자는 카드의 왼쪽 끝에서 시작한다. 올린 때는 둘째 줄이 아니라 사진의 오른쪽 위에 있다
     expect(tester.getTopLeft(stats).dx, tester.getTopLeft(card).dx);
-    expect(tester.getTopRight(cardDate).dx, tester.getTopRight(card).dx);
+    expectOnPhotoTopRight(tester, cardDate);
+    // 띠는 글자 폭만큼만 차지한다 (사진 폭 전체를 덮는 줄이 아니다)
     expect(
-      tester.getCenter(stats).dy,
-      moreOrLessEquals(tester.getCenter(cardDate).dy, epsilon: 1),
+      tester
+          .getSize(
+            find.ancestor(of: cardDate, matching: find.byType(Container)).first,
+          )
+          .width,
+      lessThan(
+        tester
+                .getSize(
+                  find
+                      .descendant(of: card, matching: find.byType(AspectRatio))
+                      .first,
+                )
+                .width /
+            2,
+      ),
     );
-    // 화면 읽기 프로그램은 카드를 닉네임, 칼로리, 숫자, 날짜 순서로 읽는다 (아이콘 옆의 숫자를 따로 읽지 않는다)
+    // 화면 읽기 프로그램은 카드를 닉네임, 칼로리, 숫자, 올린 때 순서로 읽는다 (아이콘 옆의 숫자를 따로 읽지 않는다)
     expect(
       tester.getSemantics(card).label,
-      '찍먹러5\n650 kcal\n좋아요 3, 댓글 1, 조회 27\n$cardDateText',
+      '찍먹러5\n650 kcal\n좋아요 3, 댓글 1, 조회 27\n$cardDateSpoken',
     );
     semantics.dispose();
   });
 
-  testWidgets('칸이 모자라면 숫자 쪽을 작게 그려 세 숫자를 모두 보이고, 날짜는 그대로 둔다 (JM-124)', (
+  testWidgets('숫자는 100부터 99+, 그래도 칸이 모자라면 숫자 쪽을 작게 그린다 (JM-124)', (
     tester,
   ) async {
-    // 아이폰 18 Pro의 화면(402 x 874)이라 카드 폭은 118이다
-    tester.view.physicalSize = const Size(1206, 2622);
+    // 360 폭 안드로이드(화면 배율 3)라 카드 폭은 104다
+    tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
-    // 지난해 글은 날짜가 25.12.31처럼 길다 (2027년이 되면 2026년의 글이 모두 이렇다). 숫자도 아주 크게
+    // 지난해 글이라 올린 때가 25.06.15처럼 길다 (2027년이 되면 2026년의 글이 모두 이렇다). 숫자는 아주 크게
+    // 6월의 글이라 해가 바뀐 첫날에 돌려도 하루가 넘는다 (지난 시간이 아니라 날짜가 나온다)
     final now = DateTime.now();
-    final lastYear = DateTime.utc(now.year - 1, 12, 31, 3);
+    final lastYear = DateTime.utc(now.year - 1, 6, 15, 3);
     await showOnePost(
       tester,
       feedPostJson(
@@ -138,26 +175,60 @@ void main() {
 
     // 줄이 넘쳤으면 플러터가 오류를 낸다
     expect(tester.takeException(), isNull);
-    // 날짜는 줄이지 않고 카드의 오른쪽 끝까지 다 보인다
-    final card = find.byType(FeedCard);
-    final date = find.text(formatCardDate(lastYear, now));
-    expect(tester.getTopRight(date).dx, tester.getTopRight(card).dx);
-    // 세 숫자가 모두 보이고(…로 줄이지 않는다), 숫자 글의 원래 폭이 칸보다 넓어 칸에 맞게 줄여 그렸다
+    // 보이는 숫자는 셋 다 99+이고, 화면 읽기 프로그램은 정확한 숫자를 읽는다
     final stats = statsLabeled('좋아요 12345, 댓글 6789, 조회 1234567');
-    expect(visibleNumbers(tester, stats), ['12345', '6789', '1234567']);
+    expect(visibleNumbers(tester, stats), ['99+', '99+', '99+']);
+    // "99+ 99+ 99+"의 원래 폭이 칸보다 넓어 칸에 맞게 줄여 그렸고(…로 줄이지 않는다), 카드 안에서 끝난다
     final numbers = find
         .descendant(of: stats, matching: find.byType(RichText))
         .first;
     final paragraph = tester.renderObject<RenderParagraph>(numbers);
     expect(paragraph.size.width, greaterThan(tester.getSize(stats).width));
-    // 줄여 그린 숫자 글은 날짜 앞에서 끝난다 (getRect는 줄인 뒤의 화면 자리)
     expect(
       tester.getRect(numbers).right,
-      lessThanOrEqualTo(tester.getTopLeft(date).dx),
+      lessThanOrEqualTo(tester.getTopRight(find.byType(FeedCard)).dx),
     );
+    // 올린 때는 줄이지 않고 사진의 오른쪽 위에 다 보인다
+    expectOnPhotoTopRight(tester, find.text(formatCardWhen(lastYear, now)));
   });
 
-  testWidgets('서버가 숫자를 보내지 않으면(JM-124 배포 전) 둘째 줄에 날짜만 보인다', (tester) async {
+  testWidgets('글자를 크게 키워도 띠는 사진 안에 있고, 가린 사진의 안내 글을 가리지 않는다 (JM-124)', (
+    tester,
+  ) async {
+    // 360 폭 안드로이드에 글자 크기 3배 (띠의 글자는 1.3배까지만 커진다)
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    tester.platformDispatcher.textScaleFactorTestValue = 3;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    // 음식이 아니라고 본 글: 칼로리 칸이 비어 첫 줄이 넘치지 않는다
+    // 지난해 6월의 글이라 올린 때가 25.06.15처럼 길다 (띠가 사진 폭을 넘으려 하면 …로 줄어야 한다)
+    final now = DateTime.now();
+    final lastYear = DateTime.utc(now.year - 1, 6, 15, 3);
+    await showOnePost(
+      tester,
+      feedPostJson(
+        5,
+        status: 'NOT_FOOD',
+        kcal: null,
+        photoHeld: true,
+        createdAt: lastYear.toIso8601String(),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+    final date = find.text(formatCardWhen(lastYear, now));
+    expectOnPhotoTopRight(tester, date);
+    final band = tester.getRect(
+      find.ancestor(of: date, matching: find.byType(Container)).first,
+    );
+    final notice = tester.getRect(find.text(keepWords('관리자가 사진을 검토 중입니다')));
+    expect(notice.top, greaterThanOrEqualTo(band.bottom));
+  });
+
+  testWidgets('서버가 숫자를 보내지 않으면(JM-124 배포 전) 숫자 없이 사진 위의 올린 때만 보인다', (
+    tester,
+  ) async {
     final old = feedPostJson(5);
     old.remove('likeCount');
     old.remove('commentCount');
@@ -165,10 +236,7 @@ void main() {
     await showOnePost(tester, old);
 
     expect(find.byIcon(Icons.favorite_border), findsNothing);
-    expect(
-      tester.getTopRight(cardDate).dx,
-      tester.getTopRight(find.byType(FeedCard)).dx,
-    );
+    expectOnPhotoTopRight(tester, cardDate);
   });
 
   testWidgets('다음 쪽에 또 온 글은 한 번만 보이고, 빈 쪽을 받으면 그만 받는다', (tester) async {

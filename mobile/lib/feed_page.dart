@@ -643,9 +643,10 @@ class _ResultLink extends StatelessWidget {
   }
 }
 
-// 사진과 그 아래 두 줄 (웹의 휴대폰 카드와 같은 자리)
-// 첫 줄은 닉네임과 칼로리, 둘째 줄은 좋아요, 댓글, 조회수와 날짜다
+// 사진과 그 아래 두 줄. 첫 줄은 닉네임과 칼로리, 둘째 줄은 좋아요, 댓글, 조회수다
+// 올린 때("3시간 전", "12.3")는 사진의 오른쪽 위에 얹는다 (JM-124, 운영자 안)
 // 숫자는 JM-124에서 더했다. 그 전에는 앱 API에 숫자가 없어서 둘째 줄에 날짜만 있었다
+// 웹의 휴대폰 카드는 날짜를 둘째 줄 오른쪽 끝에 둔다 (운영자가 웹은 그대로 두기로 함, 12-04)
 class FeedCard extends StatelessWidget {
   const FeedCard({
     super.key,
@@ -665,57 +666,94 @@ class FeedCard extends StatelessWidget {
       onTap: onTap,
       // 사진과 글 사이의 빈 곳을 눌러도 열리게 한다
       behavior: HitTestBehavior.opaque,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      // Stack: 카드 위에 올린 때의 띠를 겹쳐 놓는다 (아래 _when)
+      child: Stack(
         children: [
-          // 1. 사진: 정사각형, 모서리를 둥글게 (가린 사진은 안내 글)
-          AspectRatio(
-            aspectRatio: 1,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: _photo(),
-            ),
-          ),
-          const SizedBox(height: 6),
-          // 2. 닉네임(왼쪽, 길면 …로 줄임)과 칼로리(오른쪽 끝). 두 글자의 바닥선을 맞춘다
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Text(
-                  post.nickname,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12.8, color: AppColors.text),
+              // 1. 사진: 정사각형, 모서리를 둥글게 (가린 사진은 안내 글)
+              AspectRatio(
+                aspectRatio: 1,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: _photo(),
                 ),
               ),
-              const SizedBox(width: 4),
-              _kcal(),
-            ],
-          ),
-          const SizedBox(height: 2),
-          // 3. 좋아요, 댓글, 조회수(왼쪽)와 날짜(오른쪽 끝). 날짜는 올해 글이면 11.28, 지난해까지의 글이면 25.12.31
-          Row(
-            children: [
-              Expanded(child: _stats()),
-              const SizedBox(width: 4),
-              Text(
-                formatCardDate(post.createdAt, DateTime.now()),
-                style: const TextStyle(fontSize: 11.2, color: AppColors.sub),
+              const SizedBox(height: 6),
+              // 2. 닉네임(왼쪽, 길면 …로 줄임)과 칼로리(오른쪽 끝). 두 글자의 바닥선을 맞춘다
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Expanded(
+                    child: Text(
+                      post.nickname,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.8,
+                        color: AppColors.text,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  _kcal(),
+                ],
               ),
+              const SizedBox(height: 2),
+              // 3. 좋아요, 댓글, 조회수 (왼쪽부터)
+              _stats(),
             ],
           ),
+          _when(context),
         ],
       ),
     );
   }
 
+  // 올린 때: 사진의 오른쪽 위에 얹는 반투명 띠 ("방금 전", "3시간 전", "12.3", "26.12.04", formatCardWhen)
+  // 카드의 맨 위가 사진이라 카드의 오른쪽 위가 곧 사진의 오른쪽 위다. 왼쪽과 오른쪽을 4씩 띄운 폭 안에서 오른쪽에 붙인다(Align)
+  //   → 글자를 아주 크게 키워도 사진 밖으로 나가지 않고 끝을 …로 줄인다
+  // Stack의 마지막에 두어서 화면 읽기 프로그램은 예전처럼 닉네임, 칼로리, 숫자 다음에 읽는다. 날짜는 "12월 3일"처럼 읽는다 (speakCardWhen)
+  // 지난 시간은 카드를 다시 그릴 때(내렸다 올리기, 다음 쪽, 검색 막대 등) 그때의 시각으로 정해지고, 저절로 바뀌지는 않는다
+  // 글자 크기는 휴대폰 설정을 따르되 1.3배까지만 키운다: 더 키우면 "26.12.04"가 …로 줄고 띠가 사진을 많이 가린다
+  Widget _when(BuildContext context) {
+    final now = DateTime.now();
+    return Positioned(
+      top: 4,
+      left: 4,
+      right: 4,
+      child: Align(
+        alignment: Alignment.topRight,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+          decoration: BoxDecoration(
+            color: AppColors.whenBack,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Text(
+            formatCardWhen(post.createdAt, now),
+            semanticsLabel: speakCardWhen(post.createdAt, now),
+            textScaler: MediaQuery.textScalerOf(context)
+                .clamp(maxScaleFactor: 1.3),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 10.4,
+              height: 1.4,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   // 좋아요, 댓글, 조회수를 아이콘과 숫자로 보여 준다 (웹의 휴대폰 카드와 같은 아이콘: 하트, 말풍선, 눈)
-  // 칸이 모자라면 숫자 쪽 전체를 칸에 맞게 작게 그리고 날짜는 그대로 둔다 (FittedBox)
-  //   보통은 그대로 들어간다. 좁은 휴대폰(375 폭 아이폰, 360 폭 안드로이드)에서 조회수가 두 자리 이상일 때와,
-  //   2027년부터 지난해 글의 날짜가 26.12.04처럼 길어질 때 작아진다
-  //   웹은 숫자 쪽을 잘라 낸다. 끝을 …로 줄이면 마지막 숫자가 아이콘째 사라져서, 앱은 숫자를 하나도 가리지 않게 했다
+  // 숫자는 100부터 "99+"라(formatCardCount) 줄의 길이에 끝이 있다. 날짜가 사진 위로 가서 이 줄은 숫자만 쓴다
+  // 그래도 칸이 모자라면(360 폭 안드로이드에서 셋 다 99+일 때, 글자를 크게 키운 휴대폰) 숫자 쪽 전체를 칸에 맞게 작게 그린다 (FittedBox)
+  //   끝을 …로 줄이면 마지막 숫자가 아이콘째 사라져서, 숫자를 하나도 가리지 않게 했다
   // 서버가 숫자를 보내지 않았으면(JM-124 배포 전) 비워 둔다
   Widget _stats() {
     final like = post.likeCount;
@@ -724,7 +762,7 @@ class FeedCard extends StatelessWidget {
     if (like == null || comment == null || view == null) {
       return const SizedBox();
     }
-    // 화면 읽기 프로그램은 아이콘 대신 이 글을 읽는다 (웹의 "좋아요 3" 같은 숨은 글자와 같다)
+    // 화면 읽기 프로그램은 아이콘 대신 이 글을 읽는다 (웹의 "좋아요 3" 같은 숨은 글자와 같다). 99+가 아니라 정확한 숫자
     return Semantics(
       label: '좋아요 $like, 댓글 $comment, 조회 $view',
       excludeSemantics: true,
@@ -759,18 +797,20 @@ class FeedCard extends StatelessWidget {
             child: Icon(icon, size: 11, color: AppColors.hint),
           ),
         ),
-        TextSpan(text: '$count'),
+        TextSpan(text: formatCardCount(count)),
       ],
     );
   }
 
   // 가린 사진이면 안내, 아니면 썸네일
+  // 안내 글은 위를 28 띄워 올린 때의 띠(1.3배 글자에서 높이 21쯤, 위에서 4) 아래에서 시작한다. 띠가 글을 가리지 않는다
   Widget _photo() {
     final path = post.thumbnailPath;
     if (post.photoHeld || path == null) {
       return const HeldPhoto(
         fontSize: 11.2,
         padding: 6,
+        topPadding: 28,
         background: AppColors.photoBack,
       );
     } else {

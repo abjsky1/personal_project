@@ -19,6 +19,8 @@ class AppColors {
   static const Color line = Color(0xFFEEEEEE);
   // 카드 사진이 오기 전이나 가린 사진 자리의 바탕
   static const Color photoBack = Color(0xFFEEEEEE);
+  // 카드 사진 위에 얹는 올린 때의 띠: 검정 60% (흰 사진 위에서도 흰 글자가 읽힌다, 대비 5.7:1)
+  static const Color whenBack = Color(0x99000000);
   // 상세 사진 자리의 바탕
   static const Color detailPhotoBack = Color(0xFFF0F0F0);
   // 꼬리표 AI (회색)

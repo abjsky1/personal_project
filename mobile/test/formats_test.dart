@@ -24,23 +24,83 @@ void main() {
     });
   });
 
-  group('formatCardDate', () {
-    test('올해 글은 월.일', () {
+  group('formatCardWhen', () {
+    final now = DateTime(2026, 12, 4, 17, 16);
+
+    test('하루가 안 된 글은 지난 시간 (남는 분은 버린다)', () {
+      expect(formatCardWhen(now, now), '방금 전');
       expect(
-        formatCardDate(DateTime(2026, 11, 28, 17, 24), DateTime(2026, 12, 3)),
-        '11.28',
+        formatCardWhen(now.subtract(const Duration(seconds: 59)), now),
+        '방금 전',
       );
       expect(
-        formatCardDate(DateTime(2026, 1, 5, 9, 0), DateTime(2026, 12, 3)),
-        '01.05',
+        formatCardWhen(now.subtract(const Duration(seconds: 60)), now),
+        '1분 전',
+      );
+      expect(
+        formatCardWhen(
+          now.subtract(const Duration(minutes: 59, seconds: 59)),
+          now,
+        ),
+        '59분 전',
+      );
+      expect(
+        formatCardWhen(now.subtract(const Duration(hours: 1)), now),
+        '1시간 전',
+      );
+      expect(
+        formatCardWhen(now.subtract(const Duration(minutes: 189)), now),
+        '3시간 전',
+      );
+      expect(
+        formatCardWhen(
+          now.subtract(const Duration(hours: 23, minutes: 59)),
+          now,
+        ),
+        '23시간 전',
       );
     });
 
-    test('지난해까지의 글은 연.월.일 (연도는 두 자리)', () {
+    test('글의 시각이 지금보다 조금 뒤여도(휴대폰 시계가 늦을 때) 방금 전', () {
+      expect(formatCardWhen(now.add(const Duration(seconds: 5)), now), '방금 전');
+    });
+
+    test('만 24시간부터는 날짜: 올해 글은 앞의 0 없이 월.일', () {
       expect(
-        formatCardDate(DateTime(2025, 12, 31, 23, 59), DateTime(2026, 1, 1)),
-        '25.12.31',
+        formatCardWhen(now.subtract(const Duration(hours: 24)), now),
+        '12.3',
       );
+      expect(formatCardWhen(DateTime(2026, 11, 28, 17, 24), now), '11.28');
+      expect(formatCardWhen(DateTime(2026, 1, 5, 9, 0), now), '1.5');
+    });
+
+    test('지난해까지의 글은 연도 두 자리를 붙인 연.월.일 (두 자리씩)', () {
+      final newYear = DateTime(2027, 1, 5, 9, 0);
+      expect(formatCardWhen(DateTime(2026, 12, 4, 14, 7), newYear), '26.12.04');
+      expect(formatCardWhen(DateTime(2027, 1, 3, 10, 0), newYear), '1.3');
+      expect(formatCardWhen(DateTime(2025, 6, 15, 13, 0), newYear), '25.06.15');
+    });
+
+    test('새해 첫날에도 하루가 안 된 지난해 글은 지난 시간', () {
+      final newYearsDay = DateTime(2027, 1, 1, 0, 30);
+      expect(
+        formatCardWhen(DateTime(2026, 12, 31, 23, 0), newYearsDay),
+        '1시간 전',
+      );
+      expect(
+        formatCardWhen(DateTime(2026, 12, 31, 0, 10), newYearsDay),
+        '26.12.31',
+      );
+    });
+
+    test('해가 바뀐 줄도 휴대폰의 시간대로 가른다', () {
+      // UTC로는 2026년 12월 31일 16시, 한국 시간으로는 2027년 1월 1일 1시다 (CI는 한국 시간으로 돌린다)
+      final utc = DateTime.utc(2026, 12, 31, 16);
+      final wall = wallClock(utc);
+      final expected = wall.year == 2027
+          ? '${wall.month}.${wall.day}'
+          : '${two(wall.year % 100)}.${two(wall.month)}.${two(wall.day)}';
+      expect(formatCardWhen(utc, DateTime(2027, 1, 3)), expected);
     });
 
     test('서버의 UTC 시각을 휴대폰의 시간대로 바꿔 보여 준다', () {
@@ -48,9 +108,33 @@ void main() {
       final utc = DateTime.utc(2026, 11, 27, 20, 0);
       final wall = wallClock(utc);
       expect(
-        formatCardDate(utc, DateTime(2026, 12, 3)),
-        '${two(wall.month)}.${two(wall.day)}',
+        formatCardWhen(utc, DateTime(2026, 12, 3)),
+        '${wall.month}.${wall.day}',
       );
+    });
+  });
+
+  group('speakCardWhen', () {
+    test('화면 읽기 프로그램에는 날짜를 "12월 3일"처럼, 지난해까지의 글은 연도까지 준다', () {
+      final now = DateTime(2026, 12, 4, 17, 16);
+      expect(
+        speakCardWhen(now.subtract(const Duration(hours: 3)), now),
+        '3시간 전',
+      );
+      expect(
+        speakCardWhen(now.subtract(const Duration(hours: 24)), now),
+        '12월 3일',
+      );
+      expect(speakCardWhen(DateTime(2025, 6, 15, 13, 0), now), '2025년 6월 15일');
+    });
+  });
+
+  group('formatCardCount', () {
+    test('100부터는 99+', () {
+      expect(formatCardCount(0), '0');
+      expect(formatCardCount(99), '99');
+      expect(formatCardCount(100), '99+');
+      expect(formatCardCount(1234567), '99+');
     });
   });
 
