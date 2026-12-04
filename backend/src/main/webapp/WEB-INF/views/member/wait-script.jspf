@@ -1,0 +1,22 @@
+<%-- 연속으로 누르면 같은 요청이 여러 번 가므로, 첫 번째 누름에서 단추를 막고 기다리는 글자로 바꾼다 (posts/new.jsp와 같은 방식).
+     기다리는 글자는 form의 data-wait에 적는다 --%>
+<%@ page pageEncoding="UTF-8" %>
+<script>
+(function () {
+	document.querySelectorAll('form[data-wait]').forEach(function (form) {
+		const button = form.querySelector('button[type="submit"]');
+		const text = button.textContent;
+
+		form.addEventListener('submit', function () {
+			button.disabled = true;
+			button.textContent = form.dataset.wait;
+		});
+
+		// 뒤로 가기로 되살아난 화면에서는 단추를 원래대로 돌려놓는다
+		window.addEventListener('pageshow', function () {
+			button.disabled = false;
+			button.textContent = text;
+		});
+	});
+})();
+</script>

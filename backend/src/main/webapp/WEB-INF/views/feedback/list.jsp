@@ -14,7 +14,11 @@
 	<%-- 머리 (JM-60): 피드 첫 화면과 같은 틀. 첫 줄은 제목과 피드백 남기기 버튼, 둘째 줄은 메뉴 링크 (app.css의 .top-menu) --%>
 	<header class="top top-menu">
 		<h1>피드백</h1>
-		<a class="button" href="/feedback/new">피드백 남기기</a>
+		<%-- 오른쪽 끝: 로그인(마이) 링크와 버튼 (JM-114) --%>
+		<div class="top-right">
+			<%@ include file="/WEB-INF/views/common/account-link.jspf" %>
+			<a class="button" href="/feedback/new">피드백 남기기</a>
+		</div>
 		<%-- 메뉴 링크: 피드(사진 목록), 공지(JM-65), 피드백 게시판(이 화면)을 오간다. 지금 있는 화면에 active와 aria-current (JM-63) --%>
 		<nav class="site-nav">
 			<a href="/">피드</a>

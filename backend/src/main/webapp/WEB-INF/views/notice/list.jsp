@@ -16,6 +16,10 @@
 	<%-- 머리: 피드, 피드백 목록과 같은 틀 (app.css의 .top-menu). 버튼 없이 제목과 메뉴 링크만 --%>
 	<header class="top top-menu">
 		<h1>공지</h1>
+		<%-- 오른쪽 끝: 로그인(마이) 링크와 버튼 (JM-114) --%>
+		<div class="top-right">
+			<%@ include file="/WEB-INF/views/common/account-link.jspf" %>
+		</div>
 		<nav class="site-nav">
 			<a href="/">피드</a>
 			<a href="/notice" class="active" aria-current="page">공지</a>
