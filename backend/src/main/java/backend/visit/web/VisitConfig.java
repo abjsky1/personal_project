@@ -12,8 +12,8 @@ import lombok.RequiredArgsConstructor;
 public class VisitConfig implements WebMvcConfigurer {
 
     // 사용자 화면 전체에서 뺄 주소: 운영자 화면과 API, 화면이 뒤에서 부르는 API, 사진과 css 같은 파일, 상태 확인, 에러 화면.
-    // 두 기록이 같은 범위를 써야 방문 수와 흐름의 방문이 맞는다
-    static final String[] EXCLUDED = {"/admin", "/admin/**", "/api/**", "/images/**", "/css/**", "/js/**", "/favicon.ico",
+    // 두 기록이 같은 범위를 써야 방문 수와 흐름의 방문이 맞는다. 로그인한 회원 찾기(JM-114, MemberConfig)도 이 범위를 쓴다
+    public static final String[] EXCLUDED = {"/admin", "/admin/**", "/api/**", "/images/**", "/css/**", "/js/**", "/favicon.ico",
             "/actuator/**", "/error"};
 
     private final VisitCountInterceptor visitCountInterceptor;

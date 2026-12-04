@@ -1,0 +1,51 @@
+package backend.member.model.repository;
+
+import java.time.Instant;
+import java.util.Optional;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
+
+import backend.member.model.entity.Member;
+
+public interface MemberRepository extends JpaRepository<Member,Long> {
+
+    Optional<Member> findByLoginId(String loginId);
+
+    boolean existsByLoginId(String loginId);
+
+    boolean existsByEmail(String email);
+
+    // 글자 규칙(utf8mb4_0900_ai_ci)이 영문 대소문자를 가리지 않는다
+    boolean existsByNickname(String nickname);
+
+    // 로그인을 한 번 해 보는 자격을 얻는다: 틀린 횟수를 먼저 하나 올리고 나서 비밀번호를 본다. 돌려주는 값이 0이면 이미 :max번 쓴 계정이다.
+    // 비밀번호를 본 뒤에 올리면, 한꺼번에 보낸 요청 수백 개가 모두 "아직 안 막힘"을 보고 비밀번호를 대 볼 수 있다.
+    // UPDATE 한 문장이라 app 둘이 같이 떠 있어도(무중단 배포) 세는 것이 어긋나지 않는다. 어느 DB에서나 같은 뜻인 JPQL로 쓴다
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update Member m set m.failedLogins = m.failedLogins + 1 where m.id = :id and m.failedLogins < :max")
+    int takeAttempt(@Param("id") Long id , @Param("max") int max);
+
+    // :max번째로 틀린 요청 하나만 1을 받는다 (막은 때가 비어 있을 때만 적으므로): 막았다는 메일을 한 번만 보낸다
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update Member m set m.lockedAt = :now where m.id = :id and m.failedLogins >= :max and m.lockedAt is null")
+    int lockIfUsedUp(@Param("id") Long id , @Param("now") Instant now , @Param("max") int max);
+
+    // 지금까지 이어서 틀린 횟수
+    @Query("select m.failedLogins from Member m where m.id = :id")
+    int failedLoginsOf(@Param("id") Long id);
+
+    // 비밀번호가 맞았다: 센 것과 막은 때를 지우고 들어온 때를 적는다.
+    // 막은 때도 지우는 까닭: 남의 열 번째 틀림과 주인의 맞는 비밀번호가 겹치면(둘 다 자격을 얻은 뒤 해시를 계산하는 0.1초 사이),
+    // 틀린 쪽이 막은 때를 적고 맞는 쪽이 센 것을 0으로 돌린다. 막은 때가 남아 있으면 다음에 정말 막힐 때 lockIfUsedUp이 0을 돌려
+    // 메일도 막음 기록도 없이 막힌다
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update Member m set m.failedLogins = 0, m.lockedAt = null, m.lastLoginAt = :now where m.id = :id")
+    int loginSucceeded(@Param("id") Long id , @Param("now") Instant now);
+}

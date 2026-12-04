@@ -907,6 +907,7 @@ label {
 
 /* 아이폰은 글자가 16px보다 작은 입력칸을 누르면 화면을 확대해 버려서 1rem(16px)로 둔다 */
 input[type="text"],
+input[type="email"],
 input[type="password"],
 textarea {
 	width: 100%;
@@ -954,6 +955,66 @@ label.checkbox input {
 form button {
 	width: 100%;
 	margin-top: 24px;
+}
+
+/* ---- 회원 화면 (JM-114): 가입, 코드 확인, 로그인, 마이페이지 ---- */
+/* 낱말 가운데("보/냈어요")에서 줄을 바꾸지 않는다. 낱말 하나가 줄보다 길면(이메일) 그때만 끊는다 */
+.member-page {
+	word-break: keep-all;
+	overflow-wrap: anywhere;
+}
+
+/* 단추 아래의 "이미 가입했나요? 로그인" */
+.form-links {
+	margin: 16px 0 0;
+	text-align: center;
+	color: #666;
+}
+
+/* 코드 화면: "~로 6자리 코드를 보냈어요." */
+.code-sent {
+	margin: 0;
+}
+
+/* 잘 됐다는 안내 (코드를 다시 보냈어요) */
+.notice {
+	margin: 8px 0 0;
+	color: #2f7d32;
+}
+
+/* 6자리 코드 칸: 숫자를 크게, 사이를 벌려서 */
+input[type="text"].code-input {
+	padding: 12px;
+	font-size: 1.5rem;
+	letter-spacing: 0.4em;
+	text-align: center;
+}
+
+.resend {
+	margin-top: 8px;
+	text-align: center;
+}
+
+/* 링크처럼 보이는 단추 (보내는 일이라 form의 단추지만 작게) */
+form .link-button {
+	width: auto;
+	margin: 0;
+	padding: 8px;
+	background: none;
+	color: #2f7d32;
+	text-decoration: underline;
+}
+
+/* 흰 단추 (로그아웃) */
+form .plain-button {
+	border: 1px solid #ccc;
+	background: #fff;
+	color: #222;
+}
+
+.account-name {
+	margin: 0;
+	font-size: 1.1rem;
 }
 
 .hint {
@@ -1281,10 +1342,26 @@ a.notice-row:hover {
 	grid-column: 2;
 }
 
-.top-menu .button {
+/* 오른쪽 끝: 로그인(마이페이지) 링크와 버튼을 한 줄에 (JM-114) */
+.top-menu .top-right {
 	grid-row: 1;
 	grid-column: 3;
 	justify-self: end;
+	display: flex;
+	align-items: center;
+	gap: 16px;
+}
+
+/* 로그인, 마이페이지 링크: 메뉴 링크(.site-nav a)와 같은 글자 */
+.account-link {
+	color: #444;
+	font-weight: 600;
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+.account-link:hover {
+	color: #2f7d32;
 }
 
 /* 메뉴 링크: 둘째 줄 왼쪽. 오른쪽 끝 칸은 검색 칸(피드)이 쓰므로 앞의 두 칸까지만 */
@@ -1586,7 +1663,7 @@ a.notice-row:hover {
 		grid-template-columns: 1fr auto;
 	}
 
-	.top-menu .button {
+	.top-menu .top-right {
 		grid-column: 2;
 	}
 

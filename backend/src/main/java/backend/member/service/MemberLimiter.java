@@ -1,0 +1,61 @@
+package backend.member.service;
+
+import java.time.Duration;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+
+import io.github.bucket4j.Bucket;
+
+// 로그인과 가입 메일의 횟수 제한 (기획서 20.7, 7절의 bucket4j)
+// - 로그인: IP마다 1분 30번. 계정마다 10번 틀리면 막히는 것(LoginService)과 따로, 여러 계정을 돌아가며 대 보는 것을 막는다
+// - 메일: 같은 이메일로 하루 10통, IP마다 한 시간 30통, 전체 하루 300통. 남의 메일함을 채우거나 메일 요금과 평판을 깎는 것을 막는다
+// IP의 한도는 넉넉하게 둔다: 같은 와이파이(강의실, 카페)를 쓰는 사람들은 IP 하나를 나눠 쓴다 (JM-79)
+// 횟수는 서버 메모리에만 둔다. 배포로 app이 바뀌면 처음부터 센다
+@Component
+public class MemberLimiter {
+
+    private final int loginPerIpPerMinute;
+    private final int mailPerEmailPerDay;
+    private final int mailPerIpPerHour;
+
+    private final Cache<String,Bucket> loginsByIp = buckets(Duration.ofMinutes(10));
+    private final Cache<String,Bucket> mailsByEmail = buckets(Duration.ofDays(1));
+    private final Cache<String,Bucket> mailsByIp = buckets(Duration.ofHours(1));
+    private final Bucket mails;
+
+    public MemberLimiter(
+            @Value("${app.member.login-per-ip-per-minute}") int loginPerIpPerMinute ,
+            @Value("${app.member.mail-per-email-per-day}") int mailPerEmailPerDay ,
+            @Value("${app.member.mail-per-ip-per-hour}") int mailPerIpPerHour ,
+            @Value("${app.member.mail-total-per-day}") int mailTotalPerDay){
+        this.loginPerIpPerMinute = loginPerIpPerMinute;
+        this.mailPerEmailPerDay = mailPerEmailPerDay;
+        this.mailPerIpPerHour = mailPerIpPerHour;
+        this.mails = bucket(mailTotalPerDay , Duration.ofDays(1));
+    }
+
+    public boolean tryLogin(String ip){
+        return loginsByIp.get(ip , key -> bucket(loginPerIpPerMinute , Duration.ofMinutes(1))).tryConsume(1);
+    }
+
+    // 메일 한 통을 보내도 되는지. IP, 이메일, 전체의 차례로 본다: IP 한도에 걸린 사람이 남의 이메일 한도를 쓰지 못하게
+    public boolean tryMail(String ip , String email){
+        return mailsByIp.get(ip , key -> bucket(mailPerIpPerHour , Duration.ofHours(1))).tryConsume(1)
+                && mailsByEmail.get(email , key -> bucket(mailPerEmailPerDay , Duration.ofDays(1))).tryConsume(1)
+                && mails.tryConsume(1);
+    }
+
+    // 기간 동안 capacity번. 조금씩 다시 채워진다
+    private static Bucket bucket(int capacity , Duration period){
+        return Bucket.builder().addLimit(limit -> limit.capacity(capacity).refillGreedy(capacity , period)).build();
+    }
+
+    // 기간 동안 쓰지 않은 양동이는 다 채워져 있을 것이므로 지운다 (메모리가 끝없이 늘지 않게)
+    private static Cache<String,Bucket> buckets(Duration idle){
+        return Caffeine.newBuilder().expireAfterAccess(idle).maximumSize(100_000).build();
+    }
+}
