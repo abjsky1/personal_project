@@ -80,6 +80,8 @@ public class SignupController {
         switch(confirm.outcome()){
             case DONE -> {
                 MemberCookies.remove(request , response , MemberCookies.SIGNUP);
+                // 이 브라우저에 다른 로그인이 남아 있으면 먼저 끝낸다 (로그인한 채 열어 둔 가입 화면에서 가입한 경우)
+                loginService.logout(MemberCookies.read(request , MemberCookies.LOGIN) , requester);
                 MemberCookies.write(request , response , MemberCookies.LOGIN , loginService.start(confirm.memberId() , true , requester) ,
                         LoginService.KEEP);
                 return "redirect:/";

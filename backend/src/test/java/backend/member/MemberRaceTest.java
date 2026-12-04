@@ -69,7 +69,7 @@ class MemberRaceTest {
     void 틀린_로그인_서른_번이_한꺼번에_와도_비밀번호를_대_보는_것은_열_번뿐이고_메일은_한_통이다() throws Exception{
         Member member = memberRepository.save(new Member("jmrace1" , "jmrace1@example.com" , passwordEncoder.encode(PASSWORD) , "경주하나"));
 
-        List<LoginService.Outcome> outcomes = together(30 , () -> loginService.login("jmrace1" , "wrong" , true , REQUESTER).outcome());
+        List<LoginService.Outcome> outcomes = together(30 , () -> loginService.login("jmrace1" , "wrong" , REQUESTER).outcome());
 
         assertThat(outcomes).doesNotContain(LoginService.Outcome.OK);
         // 열 번이 자격을 얻고 나머지 스무 번은 막힌 것으로 답한다
@@ -85,7 +85,7 @@ class MemberRaceTest {
                 .filteredOn("LOGIN_BLOCKED"::equals).hasSize(1);
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM user_events WHERE member_id = ? AND type = 'LOGIN_WRONG'" , Integer.class ,
                 member.getId())).isEqualTo(9);
-        assertThat(loginService.login("jmrace1" , PASSWORD , true , REQUESTER).outcome()).isEqualTo(LoginService.Outcome.LOCKED);
+        assertThat(loginService.login("jmrace1" , PASSWORD , REQUESTER).outcome()).isEqualTo(LoginService.Outcome.LOCKED);
     }
 
     @Test

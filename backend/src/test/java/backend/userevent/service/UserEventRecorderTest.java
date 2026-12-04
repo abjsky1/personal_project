@@ -71,27 +71,33 @@ class UserEventRecorderTest {
 
     // 상한을 2로 두고 본다
     @Test
-    void 틀림은_하루_상한까지만_받고_다른_종류와_다음_날은_받는다(){
+    void 틀림은_하루_상한까지만_받고_없는_아이디와_회원을_따로_세고_다른_종류와_다음_날은_받는다(){
         Clock clock = mock(Clock.class);
         Instant today = Instant.parse("2026-12-05T03:00:00Z");
         when(clock.getZone()).thenReturn(KOREA);
         when(clock.instant()).thenReturn(today);
         UserEventRecorder recorder = new UserEventRecorder(jdbc , resolver , 2 , clock);
 
-        recorder.record(UserEventType.LOGIN_WRONG , 7L , SEOUL);
+        // 없는 아이디의 틀림이 상한을 채운다 (셋째는 버린다)
         recorder.record(UserEventType.LOGIN_WRONG , null , SEOUL);
-        // 여기부터 틀림은 오늘 더 받지 않는다
+        recorder.record(UserEventType.LOGIN_WRONG , null , SEOUL);
+        recorder.record(UserEventType.LOGIN_WRONG , null , SEOUL);
+        verify(jdbc , times(2)).update(anyString() , any(Object[].class) , any(int[].class));
+        // 그래도 회원을 노린 틀림은 따로 2줄까지 받는다 (막힌 뒤의 시도도 같이 센다)
         recorder.record(UserEventType.LOGIN_WRONG , 7L , SEOUL);
         recorder.record(UserEventType.LOGIN_REFUSED , 7L , SEOUL);
+        recorder.record(UserEventType.LOGIN_WRONG , 7L , SEOUL);
+        verify(jdbc , times(4)).update(anyString() , any(Object[].class) , any(int[].class));
         // 로그인과 막음은 상한과 상관없다
         recorder.record(UserEventType.LOGIN , 7L , SEOUL);
         recorder.record(UserEventType.LOGIN_BLOCKED , 7L , SEOUL);
-        verify(jdbc , times(4)).update(anyString() , any(Object[].class) , any(int[].class));
+        verify(jdbc , times(6)).update(anyString() , any(Object[].class) , any(int[].class));
 
         // 한국 날짜가 바뀌면 다시 받는다
         when(clock.instant()).thenReturn(today.plus(Duration.ofDays(1)));
+        recorder.record(UserEventType.LOGIN_WRONG , null , SEOUL);
         recorder.record(UserEventType.LOGIN_WRONG , 7L , SEOUL);
-        verify(jdbc , times(5)).update(anyString() , any(Object[].class) , any(int[].class));
+        verify(jdbc , times(8)).update(anyString() , any(Object[].class) , any(int[].class));
     }
 
     @Test

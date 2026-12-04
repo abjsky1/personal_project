@@ -40,9 +40,12 @@ public interface MemberRepository extends JpaRepository<Member,Long> {
     @Query("select m.failedLogins from Member m where m.id = :id")
     int failedLoginsOf(@Param("id") Long id);
 
-    // 비밀번호가 맞았다: 센 것을 지우고 들어온 때를 적는다
+    // 비밀번호가 맞았다: 센 것과 막은 때를 지우고 들어온 때를 적는다.
+    // 막은 때도 지우는 까닭: 남의 열 번째 틀림과 주인의 맞는 비밀번호가 겹치면(둘 다 자격을 얻은 뒤 해시를 계산하는 0.1초 사이),
+    // 틀린 쪽이 막은 때를 적고 맞는 쪽이 센 것을 0으로 돌린다. 막은 때가 남아 있으면 다음에 정말 막힐 때 lockIfUsedUp이 0을 돌려
+    // 메일도 막음 기록도 없이 막힌다
     @Transactional
     @Modifying(clearAutomatically = true)
-    @Query("update Member m set m.failedLogins = 0, m.lastLoginAt = :now where m.id = :id")
+    @Query("update Member m set m.failedLogins = 0, m.lockedAt = null, m.lastLoginAt = :now where m.id = :id")
     int loginSucceeded(@Param("id") Long id , @Param("now") Instant now);
 }

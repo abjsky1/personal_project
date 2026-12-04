@@ -53,7 +53,7 @@ public class Member {
     @Column(nullable = false)
     private int failedLogins;
 
-    // 10번 틀려 비밀번호 로그인을 막은 때. 새 비밀번호를 정하면 비운다 (비밀번호 찾기, 다음 조각)
+    // 10번 틀려 비밀번호 로그인을 막은 때. 새 비밀번호를 정하면 비운다 (비밀번호 찾기, 다음 조각). 막기 전에 자격을 얻은 맞는 로그인도 비운다
     private Instant lockedAt;
 
     @Column(nullable = false)

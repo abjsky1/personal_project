@@ -24,7 +24,8 @@ import lombok.extern.slf4j.Slf4j;
 //    JPA(save) 대신 JdbcTemplate으로 보내는 까닭은 PageFlowRecorder의 ②와 같다 (트랜잭션 문장 없이 한 문장만)
 // ② 저장하지 못해도 가입과 로그인은 그대로 된다: 예외를 밖으로 던지지 않고 경고만 남긴다 (로그에 IP는 넣지 않는다)
 // ③ 하루 상한: 틀림과 막힌 뒤의 시도는 남이 얼마든지 만들 수 있어서 하루(한국 날짜)에 2만 줄까지만 받는다.
-//    가입, 로그인, 막힘, 로그아웃은 상한 없이 언제나 남긴다 (틀림이 쏟아지는 날에도 진짜 로그인 기록은 남게)
+//    회원 번호가 없는 줄(없는 아이디)과 있는 줄을 따로 센다: 아무 아이디나 넣는 요청이 상한을 채워도 진짜 회원을 노린 틀림은 남게.
+//    가입, 로그인, 막음, 로그아웃은 상한 없이 언제나 남긴다 (틀림이 쏟아지는 날에도 진짜 로그인 기록은 남게)
 @Slf4j
 @Service
 public class UserEventRecorder {
@@ -39,11 +40,12 @@ public class UserEventRecorder {
     private final JdbcTemplate jdbcTemplate;
     private final IpRegionResolver ipRegionResolver;
 
-    // 틀림 줄의 하루 상한과 오늘 받은 수
+    // 틀림 줄의 하루 상한과 오늘 받은 수 (회원 번호가 없는 줄 / 있는 줄)
     private final int failureLimit;
     private final Clock clock;
     private LocalDate countedDay;
-    private int failuresToday;
+    private int unknownToday;
+    private int memberToday;
 
     @Autowired
     public UserEventRecorder(JdbcTemplate jdbcTemplate , IpRegionResolver ipRegionResolver ,
@@ -61,7 +63,7 @@ public class UserEventRecorder {
 
     // memberId: 누구의 일인지. 모르면(없는 아이디) null
     public void record(UserEventType type , Long memberId , Requester requester){
-        if(type.isFailure() && !countFailure()){
+        if(type.isFailure() && !countFailure(memberId == null)){
             return;
         }
         try{
@@ -75,16 +77,19 @@ public class UserEventRecorder {
     }
 
     // 오늘 받은 틀림 줄 수를 하나 올리고, 상한 안이면 true. 상한을 넘은 첫 줄에서만 경고한다. 한국 날짜가 바뀌면 0부터 다시 센다
-    private synchronized boolean countFailure(){
+    // unknown: 회원 번호가 없는 줄인지
+    private synchronized boolean countFailure(boolean unknown){
         LocalDate today = LocalDate.now(clock);
         if(!today.equals(countedDay)){
             countedDay = today;
-            failuresToday = 0;
+            unknownToday = 0;
+            memberToday = 0;
         }
-        failuresToday++;
-        if(failuresToday == failureLimit + 1){
-            log.warn("User event failures over daily limit {}, the rest of today is not recorded" , failureLimit);
+        int count = unknown ? ++unknownToday : ++memberToday;
+        if(count == failureLimit + 1){
+            log.warn("User event failures over daily limit {} ({}), the rest of today is not recorded" , failureLimit ,
+                    unknown ? "unknown member" : "members");
         }
-        return failuresToday <= failureLimit;
+        return count <= failureLimit;
     }
 }

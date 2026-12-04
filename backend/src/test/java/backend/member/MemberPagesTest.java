@@ -284,16 +284,16 @@ class MemberPagesTest {
         String kept = loginService.start(member.getId() , true , REQUESTER);
 
         for(int i = 1; i <= 6; i++){
-            login("jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
+            login("198.51.100.14" , "jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
         }
         for(int left = 3; left >= 1; left--){
-            login("jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요. " + left + "번 더 틀리면 로그인이 막혀요."));
+            login("198.51.100.14" , "jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요. " + left + "번 더 틀리면 로그인이 막혀요."));
         }
         verify(mailer , never()).sendLoginBlocked(any());
-        login("jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , blocked));
+        login("198.51.100.14" , "jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , blocked));
         // 시간이 지나도 풀리지 않고, 맞는 비밀번호도 받지 않는다
-        login("jmtest14" , PASSWORD , true).andExpect(model().attribute("loginError" , blocked));
-        login("jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , blocked));
+        login("198.51.100.14" , "jmtest14" , PASSWORD , true).andExpect(model().attribute("loginError" , blocked));
+        login("198.51.100.14" , "jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , blocked));
         verify(mailer , org.mockito.Mockito.times(1)).sendLoginBlocked("jmtest14@example.com");
 
         entityManager.clear();
@@ -306,7 +306,7 @@ class MemberPagesTest {
         // 새 비밀번호를 정한 것처럼 풀면(비밀번호 찾기, 다음 조각) 다시 된다
         jdbcTemplate.update("UPDATE members SET failed_logins = 0, locked_at = NULL WHERE id = ?" , member.getId());
         entityManager.clear();
-        login("jmtest14" , PASSWORD , true).andExpect(redirectedUrl("/"));
+        login("198.51.100.14" , "jmtest14" , PASSWORD , true).andExpect(redirectedUrl("/"));
 
         // 기록: 미리 해 둔 로그인, 틀림 9번, 막음 1번, 막힌 뒤의 시도 2번, 푼 뒤의 로그인
         List<String> expected = new ArrayList<>();
@@ -321,16 +321,16 @@ class MemberPagesTest {
         save("jmtest16" , "jmtest16@example.com" , "찍먹시험열여섯");
 
         for(int i = 1; i <= 9; i++){
-            login("jmtest16" , "wrong" , true);
+            login("198.51.100.16" , "jmtest16" , "wrong" , true);
         }
         // 열 번째에 맞추면 들어간다
-        login("jmtest16" , PASSWORD , true).andExpect(redirectedUrl("/"));
+        login("198.51.100.16" , "jmtest16" , PASSWORD , true).andExpect(redirectedUrl("/"));
         entityManager.clear();
         Member after = memberRepository.findByLoginId("jmtest16").orElseThrow();
         assertThat(after.getFailedLogins()).isZero();
         assertThat(after.getLockedAt()).isNull();
         assertThat(after.getLastLoginAt()).isNotNull();
-        login("jmtest16" , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
+        login("198.51.100.16" , "jmtest16" , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
         verify(mailer , never()).sendLoginBlocked(any());
     }
 
@@ -348,6 +348,10 @@ class MemberPagesTest {
         mockMvc.perform(from(ip , csrf(post("/logout")).cookie(login))).andExpect(redirectedUrl("/"));
         mockMvc.perform(from(ip , loginForm("jmtest17" , "wrong-password"))).andExpect(view().name("member/login"));
         mockMvc.perform(from(ip , loginForm("nobody17" , PASSWORD))).andExpect(view().name("member/login"));
+        // 로그인한 채 열어 둔 예전 로그인 화면에서 다시 로그인하면 앞 로그인을 먼저 끝낸다
+        Cookie again = mockMvc.perform(from(ip , loginForm("jmtest17" , PASSWORD))).andReturn().getResponse().getCookie("jm_login");
+        mockMvc.perform(from(ip , loginForm("jmtest17" , PASSWORD)).cookie(again)).andExpect(redirectedUrl("/"));
+        assertThat(loginService.find(again.getValue())).isEmpty();
 
         List<String> rows = jdbcTemplate.query("SELECT type, member_id, user_agent, sido FROM user_events WHERE ip = ? ORDER BY id" ,
                 (rs , i) -> rs.getString("type") + " " + rs.getObject("member_id") + " " + rs.getString("user_agent") + " " + rs.getString("sido") ,
@@ -358,13 +362,39 @@ class MemberPagesTest {
                 "LOGIN " + memberId + " JmTest/17 알 수 없음" ,
                 "LOGOUT " + memberId + " JmTest/17 알 수 없음" ,
                 "LOGIN_WRONG " + memberId + " JmTest/17 알 수 없음" ,
-                "LOGIN_WRONG null JmTest/17 알 수 없음");
+                "LOGIN_WRONG null JmTest/17 알 수 없음" ,
+                "LOGIN " + memberId + " JmTest/17 알 수 없음" ,
+                "LOGOUT " + memberId + " JmTest/17 알 수 없음" ,
+                "LOGIN " + memberId + " JmTest/17 알 수 없음");
+    }
+
+    // 남의 열 번째 틀림과 주인의 맞는 비밀번호가 겹치면 틀린 쪽이 막은 때를 적은 뒤 맞는 쪽이 들어간다 (MemberRepository.loginSucceeded).
+    // 그 끝 모습을 줄 하나로 만들어 본다: 들어가면 막은 때도 지워서, 다음에 정말 막힐 때 메일과 막음 기록이 빠지지 않는다
+    @Test
+    void 막은_때가_남은_채_로그인에_성공하면_막은_때도_지운다() throws Exception{
+        String ip = "198.51.100.19";
+        Member member = save("jmtest19" , "jmtest19@example.com" , "찍먹시험열아홉");
+        jdbcTemplate.update("UPDATE members SET failed_logins = 9, locked_at = UTC_TIMESTAMP(6) WHERE id = ?" , member.getId());
+        entityManager.clear();
+
+        mockMvc.perform(from(ip , loginForm("jmtest19" , PASSWORD))).andExpect(redirectedUrl("/"));
+        entityManager.clear();
+        assertThat(memberRepository.findByLoginId("jmtest19").orElseThrow().getLockedAt()).isNull();
+
+        for(int i = 1; i <= 10; i++){
+            mockMvc.perform(from(ip , loginForm("jmtest19" , "wrong")));
+        }
+        verify(mailer , org.mockito.Mockito.times(1)).sendLoginBlocked("jmtest19@example.com");
+        assertThat(eventsOf(member.getId())).endsWith("LOGIN_WRONG" , "LOGIN_BLOCKED");
     }
 
     @Test
     void 일_년이_지난_기록은_지운다(){
         Member member = save("jmtest18" , "jmtest18@example.com" , "찍먹시험열여덟");
         loginService.start(member.getId() , true , REQUESTER);
+        // JDBC로 넣은 때를 JPA가 같은 때로 읽는다: 넣을 때(UTC)와 지울 때의 시간대가 9시간 어긋나면 여기서 걸린다
+        assertThat(userEventRepository.findByMemberIdOrderById(member.getId())).singleElement()
+                .satisfies(event -> assertThat(Duration.between(event.getCreatedAt() , Instant.now()).abs()).isLessThan(Duration.ofMinutes(1)));
         jdbcTemplate.update("UPDATE user_events SET created_at = created_at - INTERVAL 366 DAY WHERE member_id = ?" , member.getId());
         loginService.start(member.getId() , true , REQUESTER);
 
@@ -420,6 +450,12 @@ class MemberPagesTest {
 
     private ResultActions login(String loginId , String password , boolean keep) throws Exception{
         return mockMvc.perform(csrf(post("/login")).param("loginId" , loginId).param("password" , password).param("keep" , String.valueOf(keep)));
+    }
+
+    // 이 IP에서 보낸 로그인. 여러 번 보내는 테스트는 저마다 IP를 달리 써서 IP마다 1분 30번의 제한(MemberLimiter)을 나눠 쓰지 않는다
+    private ResultActions login(String ip , String loginId , String password , boolean keep) throws Exception{
+        return mockMvc.perform(from(ip , csrf(post("/login")).param("loginId" , loginId).param("password" , password)
+                .param("keep" , String.valueOf(keep))));
     }
 
     private static MockHttpServletRequestBuilder loginForm(String loginId , String password){

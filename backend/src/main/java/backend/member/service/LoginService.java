@@ -57,13 +57,13 @@ public class LoginService {
 
     public enum Outcome { OK, WRONG, LOCKED }
 
-    // token: OK일 때만. 쿠키에 넣을 값
+    // memberId: OK일 때만. 로그인을 만드는 것(start)은 부른 쪽이 이 브라우저의 앞 로그인을 끝낸 뒤에 한다 (기록이 로그아웃, 로그인 차례로 남게)
     // left: WRONG일 때 막히기까지 남은 횟수. 없는 아이디면 알 수 없어서 -1
-    public record Result(Outcome outcome , String token , int left) {
+    public record Result(Outcome outcome , Long memberId , int left) {
     }
 
-    // requester: 기록에 남길 IP와 User-Agent
-    public Result login(String loginId , String password , boolean keep , Requester requester){
+    // 아이디와 비밀번호를 확인한다. requester: 기록에 남길 IP와 User-Agent
+    public Result login(String loginId , String password , Requester requester){
         String id = loginId == null ? "" : loginId.strip().toLowerCase(Locale.ROOT);
         String given = password == null ? "" : password;
 
@@ -94,7 +94,7 @@ public class LoginService {
             return left <= 0 ? new Result(Outcome.LOCKED , null , 0) : new Result(Outcome.WRONG , null , left);
         }
         memberRepository.loginSucceeded(member.getId() , Instant.now());
-        return new Result(Outcome.OK , start(member.getId() , keep , requester) , MAX_FAILURES);
+        return new Result(Outcome.OK , member.getId() , MAX_FAILURES);
     }
 
     // 로그인을 하나 만들고 쿠키에 넣을 값을 돌려준다 (가입을 마친 바로 뒤에도 부른다)

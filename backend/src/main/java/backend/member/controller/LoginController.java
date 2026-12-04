@@ -40,12 +40,13 @@ public class LoginController {
             return "member/login";
         }
         Requester requester = Requester.of(request);
-        LoginService.Result result = loginService.login(form.getLoginId() , form.getPassword() , form.isKeep() , requester);
+        LoginService.Result result = loginService.login(form.getLoginId() , form.getPassword() , requester);
         switch(result.outcome()){
             case OK -> {
-                // 이 브라우저에 남아 있던 로그인이 있으면 끝낸다
+                // 이 브라우저에 남아 있던 로그인이 있으면 먼저 끝낸다 (열어 둔 예전 로그인 화면에서 다시 로그인한 경우)
                 loginService.logout(MemberCookies.read(request , MemberCookies.LOGIN) , requester);
-                MemberCookies.write(request , response , MemberCookies.LOGIN , result.token() , form.isKeep() ? LoginService.KEEP : null);
+                String token = loginService.start(result.memberId() , form.isKeep() , requester);
+                MemberCookies.write(request , response , MemberCookies.LOGIN , token , form.isKeep() ? LoginService.KEEP : null);
                 return "redirect:/";
             }
             // 막히기 3번 전부터 남은 횟수를 알린다. 아이디가 있는지 드러나지만, 가입 화면이 이미 "쓰는 아이디"를 알려 준다
