@@ -42,6 +42,24 @@ void main() {
     expect(FeedPage.fromJson(old).total, isNull);
   });
 
+  test('카드의 좋아요, 댓글, 조회수를 읽고, 서버가 보내지 않으면 null (JM-124 배포 전)', () {
+    final post = FeedPost.fromJson(
+      feedPostJson(1, likes: 3, comments: 1, views: 27),
+    );
+    expect(post.likeCount, 3);
+    expect(post.commentCount, 1);
+    expect(post.viewCount, 27);
+
+    final old = feedPostJson(2);
+    old.remove('likeCount');
+    old.remove('commentCount');
+    old.remove('viewCount');
+    final oldPost = FeedPost.fromJson(old);
+    expect(oldPost.likeCount, isNull);
+    expect(oldPost.commentCount, isNull);
+    expect(oldPost.viewCount, isNull);
+  });
+
   test('태그 목록: 묶음과 태그, 보이는 이름 찾기, 서버의 순서로 줄 세우기 (JM-123)', () {
     final catalog = TagCatalog.fromJson(tagsJson());
     expect(catalog.groups.map((group) => group.label), ['종류', '나라', '맵기']);

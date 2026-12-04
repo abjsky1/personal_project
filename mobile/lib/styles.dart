@@ -9,9 +9,9 @@ class AppColors {
   static const Color text = Color(0xFF222222);
   // 보조 글자 (시각, 조회수, 분석 중)
   static const Color gray = Color(0xFF666666);
-  // 카드 아래 줄의 날짜
+  // 카드 아래 줄의 숫자와 날짜
   static const Color sub = Color(0xFF777777);
-  // 안내 글 (AI의 설명, 확신 정도, 끝 표시)
+  // 안내 글 (AI의 설명, 확신 정도, 끝 표시)과 카드 아래 줄의 아이콘
   static const Color hint = Color(0xFF888888);
   // 흐리게 보이는 값 (확정한 글의 AI 줄, 바꾸거나 뺀 음식의 AI 줄)
   static const Color faded = Color(0xFF999999);

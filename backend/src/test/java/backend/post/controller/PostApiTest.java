@@ -37,9 +37,12 @@ import backend.analysis.model.dto.FoodAnalyzerResponse;
 import backend.analysis.model.entity.ConfirmMode;
 import backend.analysis.model.entity.FoodAnalysis;
 import backend.analysis.model.repository.FoodAnalysisRepository;
+import backend.comment.model.entity.Comment;
+import backend.comment.model.repository.CommentRepository;
 import backend.post.model.dto.FeedPage;
 import backend.post.model.dto.PostSummary;
 import backend.post.model.entity.Post;
+import backend.post.model.entity.PostStatus;
 import backend.post.model.repository.PostRepository;
 import backend.post.service.PostService;
 import tools.jackson.databind.json.JsonMapper;
@@ -71,6 +74,9 @@ class PostApiTest {
 
     @Autowired
     private FoodAnalysisRepository foodAnalysisRepository;
+
+    @Autowired
+    private CommentRepository commentRepository;
 
     @Autowired
     private PostService postService;
@@ -145,7 +151,7 @@ class PostApiTest {
         Map<String,Object> doneCard = cardOf(feed , done);
         // 보내는 값은 이것뿐이다 (비밀번호 해시, 위치, 촬영 시각은 없다)
         assertThat(doneCard).containsOnlyKeys("id" , "nickname" , "thumbnailPath" , "photoHeld" , "analysisStatus" , "totalKcal" ,
-                "createdAt");
+                "likeCount" , "commentCount" , "viewCount" , "createdAt");
         assertThat(doneCard).containsEntry("nickname" , "앱시험")
                 .containsEntry("thumbnailPath" , "/images/" + done.getThumbnailKey())
                 .containsEntry("photoHeld" , false)
@@ -157,6 +163,40 @@ class PostApiTest {
         assertThat(decimal(cardOf(feed , confirmed).get("totalKcal"))).isEqualByComparingTo("310");
         assertThat(cardOf(feed , pending)).containsEntry("analysisStatus" , "PENDING").containsEntry("totalKcal" , null);
         assertThat(cardOf(feed , old)).containsEntry("analysisStatus" , null).containsEntry("totalKcal" , null);
+    }
+
+    // 카드 둘째 줄의 숫자 (JM-124): 좋아요, 댓글, 조회수는 같은 글의 웹 카드와 같다.
+    // 댓글 수는 웹처럼 답글도 세고 지운 댓글은 세지 않는다. 숫자가 없는 글은 0이다
+    @Test
+    void 피드_카드의_좋아요_댓글_조회수는_웹_카드와_같다() throws Exception{
+        // 숫자를 먼저 올린다 (올리는 쿼리가 JPA가 기억하던 글을 잊게 해서, 그 뒤에 바꾼 값은 저장되지 않을 수 있다)
+        // 세 숫자를 모두 다르게 해서(좋아요 3, 댓글 2, 조회 1) 칸이 서로 바뀌면 틀린다
+        Post busy = savePost();
+        postRepository.incrementLikeCount(busy.getId() , PostStatus.ACTIVE);
+        postRepository.incrementLikeCount(busy.getId() , PostStatus.ACTIVE);
+        postRepository.incrementLikeCount(busy.getId() , PostStatus.ACTIVE);
+        postRepository.incrementViewCount(busy.getId() , PostStatus.ACTIVE);
+        Comment comment = commentRepository.save(new Comment(busy.getId() , "댓글러" , "hash" , "댓글"));
+        commentRepository.save(new Comment(busy.getId() , comment.getId() , "답글러" , "hash" , "답글"));
+        Comment deleted = commentRepository.save(new Comment(busy.getId() , "댓글러" , "hash" , "지울 댓글"));
+        deleted.deleteByAuthor();
+        commentRepository.saveAndFlush(deleted);
+        Post quiet = savePost();
+
+        DocumentContext app = json(get("/api/posts"));
+
+        assertThat(cardOf(app , busy)).containsEntry("likeCount" , 3).containsEntry("commentCount" , 2).containsEntry("viewCount" , 1);
+        assertThat(cardOf(app , quiet)).containsEntry("likeCount" , 0).containsEntry("commentCount" , 0).containsEntry("viewCount" , 0);
+        // 첫 쪽의 모든 카드(개발 DB에 있던 글도)가 웹 카드와 같은 숫자다
+        List<PostSummary> web = postService.getFeed(1).posts();
+        assertThat(idsOf(app)).isEqualTo(web.stream().map(PostSummary::id).toList());
+        // JSON의 작은 숫자는 Integer로 읽혀서, long인 웹 카드의 댓글 수는 int로 바꿔 견준다
+        for(PostSummary summary : web){
+            assertThat(cardOf(app , summary.id()))
+                    .containsEntry("likeCount" , summary.likeCount())
+                    .containsEntry("commentCount" , (int) summary.commentCount())
+                    .containsEntry("viewCount" , summary.viewCount());
+        }
     }
 
     // 작은 썸네일(400, JM-102)이 있으면 앱은 그것을 받는다. 아직 없는 글(위의 글들)은 600을 받는다
@@ -429,7 +469,11 @@ class PostApiTest {
     }
 
     private Map<String,Object> cardOf(DocumentContext feed , Post post){
-        List<Map<String,Object>> cards = feed.read("$.posts[?(@.id == " + post.getId() + ")]");
+        return cardOf(feed , post.getId());
+    }
+
+    private Map<String,Object> cardOf(DocumentContext feed , Long id){
+        List<Map<String,Object>> cards = feed.read("$.posts[?(@.id == " + id + ")]");
         assertThat(cards).hasSize(1);
         return cards.get(0);
     }

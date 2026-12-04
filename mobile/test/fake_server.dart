@@ -47,11 +47,15 @@ http.Response jsonResponse(Object json, {int status = 200}) {
 }
 
 // 글 하나. 바꾸고 싶은 값만 이름을 붙여 넘긴다
+// 좋아요, 댓글, 조회수(likeCount, commentCount, viewCount)는 JM-124에서 더한 칸이다
 Map<String, dynamic> feedPostJson(
   int id, {
   String status = 'DONE',
   double? kcal = 650.0,
   bool photoHeld = false,
+  int likes = 0,
+  int comments = 0,
+  int views = 0,
   String createdAt = '2026-11-28T08:24:58Z',
 }) {
   return {
@@ -61,6 +65,9 @@ Map<String, dynamic> feedPostJson(
     'photoHeld': photoHeld,
     'analysisStatus': status,
     'totalKcal': kcal,
+    'likeCount': likes,
+    'commentCount': comments,
+    'viewCount': views,
     'createdAt': createdAt,
   };
 }

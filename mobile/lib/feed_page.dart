@@ -643,8 +643,9 @@ class _ResultLink extends StatelessWidget {
   }
 }
 
-// 사진, 닉네임과 칼로리, 날짜 (웹의 휴대폰 카드와 같은 자리)
-// 웹 카드의 좋아요, 댓글, 조회 수는 앱 API에 없어서 뺐다 (기획서 19.1절의 카드: 사진, 닉네임, 칼로리)
+// 사진과 그 아래 두 줄 (웹의 휴대폰 카드와 같은 자리)
+// 첫 줄은 닉네임과 칼로리, 둘째 줄은 좋아요, 댓글, 조회수와 날짜다
+// 숫자는 JM-124에서 더했다. 그 전에는 앱 API에 숫자가 없어서 둘째 줄에 날짜만 있었다
 class FeedCard extends StatelessWidget {
   const FeedCard({
     super.key,
@@ -694,14 +695,72 @@ class FeedCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 2),
-          // 3. 날짜 (오른쪽 끝). 올해 글은 11.28, 지난해까지의 글은 25.12.31
-          Text(
-            formatCardDate(post.createdAt, DateTime.now()),
-            textAlign: TextAlign.right,
-            style: const TextStyle(fontSize: 11.2, color: AppColors.sub),
+          // 3. 좋아요, 댓글, 조회수(왼쪽)와 날짜(오른쪽 끝). 날짜는 올해 글이면 11.28, 지난해까지의 글이면 25.12.31
+          Row(
+            children: [
+              Expanded(child: _stats()),
+              const SizedBox(width: 4),
+              Text(
+                formatCardDate(post.createdAt, DateTime.now()),
+                style: const TextStyle(fontSize: 11.2, color: AppColors.sub),
+              ),
+            ],
           ),
         ],
       ),
+    );
+  }
+
+  // 좋아요, 댓글, 조회수를 아이콘과 숫자로 보여 준다 (웹의 휴대폰 카드와 같은 아이콘: 하트, 말풍선, 눈)
+  // 칸이 모자라면 숫자 쪽 전체를 칸에 맞게 작게 그리고 날짜는 그대로 둔다 (FittedBox)
+  //   보통은 그대로 들어간다. 좁은 휴대폰(375 폭 아이폰, 360 폭 안드로이드)에서 조회수가 두 자리 이상일 때와,
+  //   2027년부터 지난해 글의 날짜가 26.12.04처럼 길어질 때 작아진다
+  //   웹은 숫자 쪽을 잘라 낸다. 끝을 …로 줄이면 마지막 숫자가 아이콘째 사라져서, 앱은 숫자를 하나도 가리지 않게 했다
+  // 서버가 숫자를 보내지 않았으면(JM-124 배포 전) 비워 둔다
+  Widget _stats() {
+    final like = post.likeCount;
+    final comment = post.commentCount;
+    final view = post.viewCount;
+    if (like == null || comment == null || view == null) {
+      return const SizedBox();
+    }
+    // 화면 읽기 프로그램은 아이콘 대신 이 글을 읽는다 (웹의 "좋아요 3" 같은 숨은 글자와 같다)
+    return Semantics(
+      label: '좋아요 $like, 댓글 $comment, 조회 $view',
+      excludeSemantics: true,
+      // scaleDown: 칸보다 크면 칸에 맞게 줄이고, 작으면 그대로 둔다. 남는 자리는 오른쪽에 둔다(왼쪽 맞춤)
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Text.rich(
+          TextSpan(
+            children: [
+              _stat(Icons.favorite_border, like),
+              const WidgetSpan(child: SizedBox(width: 5)),
+              _stat(Icons.chat_bubble_outline, comment),
+              const WidgetSpan(child: SizedBox(width: 5)),
+              _stat(Icons.visibility_outlined, view),
+            ],
+          ),
+          style: const TextStyle(fontSize: 11.2, color: AppColors.sub),
+        ),
+      ),
+    );
+  }
+
+  // 아이콘 하나와 숫자 하나. 아이콘은 글자 줄의 가운데에 맞추고 숫자와 2만큼 띄운다 (웹과 같은 크기)
+  InlineSpan _stat(IconData icon, int count) {
+    return TextSpan(
+      children: [
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 2),
+            child: Icon(icon, size: 11, color: AppColors.hint),
+          ),
+        ),
+        TextSpan(text: '$count'),
+      ],
     );
   }
 

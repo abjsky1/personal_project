@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:jjikmuk/api_client.dart';
 import 'package:jjikmuk/common_widgets.dart';
 import 'package:jjikmuk/feed_page.dart';
+import 'package:jjikmuk/formats.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'fake_server.dart';
@@ -39,6 +41,134 @@ void main() {
     // 글이 적어 화면이 차지 않으므로 2쪽까지 받고, 빈 목록이라 끝 표시
     expect(server.received, ['GET /api/posts?page=1', 'GET /api/posts?page=2']);
     expect(find.text('마지막 글까지 다 봤어요.'), findsOneWidget);
+  });
+
+  // 카드 둘째 줄 (JM-124). 가짜 서버의 글은 따로 정하지 않으면 2026-11-28T08:24:58Z에 올린 글이다
+  final cardDateText = formatCardDate(
+    DateTime.utc(2026, 11, 28, 8, 24, 58),
+    DateTime.now(),
+  );
+  final cardDate = find.text(cardDateText);
+
+  // 숫자 칸을 화면 읽기 프로그램이 읽을 글(Semantics의 label)로 찾는다
+  Finder statsLabeled(String label) {
+    return find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.label == label,
+    );
+  }
+
+  // 숫자 칸에 보이는 숫자들 (왼쪽부터). 아이콘과 띄우는 칸은 글 안에서 자리 표시 글자(U+FFFC)가 되므로 그 글자로 나눈다
+  // 아이콘도 안에서 RichText로 그려져서, 맨 바깥의 RichText가 숫자 글이다
+  List<String> visibleNumbers(WidgetTester tester, Finder stats) {
+    final text = tester
+        .widget<RichText>(
+          find.descendant(of: stats, matching: find.byType(RichText)).first,
+        )
+        .text
+        .toPlainText();
+    return text
+        .split(String.fromCharCode(PlaceholderSpan.placeholderCodeUnit))
+        .where((part) => part.isNotEmpty)
+        .toList();
+  }
+
+  // 글 하나만 있는 피드를 보여 준다 (2쪽은 빈 목록)
+  Future<void> showOnePost(
+    WidgetTester tester,
+    Map<String, dynamic> post,
+  ) async {
+    final server = FakeServer();
+    server.answerJson('GET /api/posts?page=1', feedPageJson([post]));
+    server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
+    await showFeed(tester, server);
+  }
+
+  testWidgets('카드 둘째 줄: 왼쪽에 좋아요, 댓글, 조회수, 오른쪽 끝에 날짜 (JM-124)', (tester) async {
+    // 화면 읽기 프로그램이 카드를 어떻게 읽는지도 본다
+    final semantics = tester.ensureSemantics();
+    await showOnePost(
+      tester,
+      feedPostJson(5, likes: 3, comments: 1, views: 27),
+    );
+
+    final card = find.byType(FeedCard);
+    final stats = statsLabeled('좋아요 3, 댓글 1, 조회 27');
+    expect(stats, findsOneWidget);
+    // 보이는 것: 하트, 말풍선, 눈 아이콘이 이 순서로 놓이고, 숫자도 같은 순서(좋아요, 댓글, 조회수)로 아이콘 뒤에 붙는다
+    final heart = tester.getTopLeft(find.byIcon(Icons.favorite_border)).dx;
+    final bubble = tester.getTopLeft(find.byIcon(Icons.chat_bubble_outline)).dx;
+    final eye = tester.getTopLeft(find.byIcon(Icons.visibility_outlined)).dx;
+    expect(heart < bubble && bubble < eye, isTrue);
+    expect(visibleNumbers(tester, stats), ['3', '1', '27']);
+    // 숫자는 카드의 왼쪽 끝에서 시작하고, 날짜는 카드의 오른쪽 끝에서 끝난다. 둘은 같은 줄이다
+    expect(tester.getTopLeft(stats).dx, tester.getTopLeft(card).dx);
+    expect(tester.getTopRight(cardDate).dx, tester.getTopRight(card).dx);
+    expect(
+      tester.getCenter(stats).dy,
+      moreOrLessEquals(tester.getCenter(cardDate).dy, epsilon: 1),
+    );
+    // 화면 읽기 프로그램은 카드를 닉네임, 칼로리, 숫자, 날짜 순서로 읽는다 (아이콘 옆의 숫자를 따로 읽지 않는다)
+    expect(
+      tester.getSemantics(card).label,
+      '찍먹러5\n650 kcal\n좋아요 3, 댓글 1, 조회 27\n$cardDateText',
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('칸이 모자라면 숫자 쪽을 작게 그려 세 숫자를 모두 보이고, 날짜는 그대로 둔다 (JM-124)', (
+    tester,
+  ) async {
+    // 아이폰 18 Pro의 화면(402 x 874)이라 카드 폭은 118이다
+    tester.view.physicalSize = const Size(1206, 2622);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    // 지난해 글은 날짜가 25.12.31처럼 길다 (2027년이 되면 2026년의 글이 모두 이렇다). 숫자도 아주 크게
+    final now = DateTime.now();
+    final lastYear = DateTime.utc(now.year - 1, 12, 31, 3);
+    await showOnePost(
+      tester,
+      feedPostJson(
+        5,
+        likes: 12345,
+        comments: 6789,
+        views: 1234567,
+        createdAt: lastYear.toIso8601String(),
+      ),
+    );
+
+    // 줄이 넘쳤으면 플러터가 오류를 낸다
+    expect(tester.takeException(), isNull);
+    // 날짜는 줄이지 않고 카드의 오른쪽 끝까지 다 보인다
+    final card = find.byType(FeedCard);
+    final date = find.text(formatCardDate(lastYear, now));
+    expect(tester.getTopRight(date).dx, tester.getTopRight(card).dx);
+    // 세 숫자가 모두 보이고(…로 줄이지 않는다), 숫자 글의 원래 폭이 칸보다 넓어 칸에 맞게 줄여 그렸다
+    final stats = statsLabeled('좋아요 12345, 댓글 6789, 조회 1234567');
+    expect(visibleNumbers(tester, stats), ['12345', '6789', '1234567']);
+    final numbers = find
+        .descendant(of: stats, matching: find.byType(RichText))
+        .first;
+    final paragraph = tester.renderObject<RenderParagraph>(numbers);
+    expect(paragraph.size.width, greaterThan(tester.getSize(stats).width));
+    // 줄여 그린 숫자 글은 날짜 앞에서 끝난다 (getRect는 줄인 뒤의 화면 자리)
+    expect(
+      tester.getRect(numbers).right,
+      lessThanOrEqualTo(tester.getTopLeft(date).dx),
+    );
+  });
+
+  testWidgets('서버가 숫자를 보내지 않으면(JM-124 배포 전) 둘째 줄에 날짜만 보인다', (tester) async {
+    final old = feedPostJson(5);
+    old.remove('likeCount');
+    old.remove('commentCount');
+    old.remove('viewCount');
+    await showOnePost(tester, old);
+
+    expect(find.byIcon(Icons.favorite_border), findsNothing);
+    expect(
+      tester.getTopRight(cardDate).dx,
+      tester.getTopRight(find.byType(FeedCard)).dx,
+    );
   });
 
   testWidgets('다음 쪽에 또 온 글은 한 번만 보이고, 빈 쪽을 받으면 그만 받는다', (tester) async {

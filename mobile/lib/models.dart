@@ -48,6 +48,9 @@ class FeedPost {
     required this.photoHeld,
     required this.analysisStatus,
     required this.totalKcal,
+    required this.likeCount,
+    required this.commentCount,
+    required this.viewCount,
     required this.createdAt,
   });
 
@@ -60,6 +63,11 @@ class FeedPost {
   final String? analysisStatus;
   // 보여 줄 칼로리 (확정했으면 확정한 값, 아니면 AI의 첫 답). 분석 기록이 없는 글은 null
   final double? totalKcal;
+  // 카드 둘째 줄의 좋아요 수, 댓글 수, 조회수 (JM-124, 웹 카드와 같은 값. 조회수는 웹 조회수다)
+  // 서버가 이 칸을 보내기 전(JM-124 배포 전)에는 null이다. 그때 카드는 날짜만 보여 준다
+  final int? likeCount;
+  final int? commentCount;
+  final int? viewCount;
   // 올린 시각 (서버는 UTC로 보낸다. 화면에서 휴대폰의 시간대로 바꾼다)
   final DateTime createdAt;
 
@@ -71,6 +79,9 @@ class FeedPost {
       photoHeld: json['photoHeld'] as bool,
       analysisStatus: json['analysisStatus'] as String?,
       totalKcal: _toDouble(json['totalKcal']),
+      likeCount: (json['likeCount'] as num?)?.toInt(),
+      commentCount: (json['commentCount'] as num?)?.toInt(),
+      viewCount: (json['viewCount'] as num?)?.toInt(),
       createdAt: DateTime.parse(json['createdAt'] as String),
     );
   }

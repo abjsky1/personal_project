@@ -13,6 +13,8 @@ import backend.post.model.entity.Post;
 //   앱은 휴대폰 화면(한 줄에 세 장)이라 작은 썸네일(400, JM-102)을 보낸다. 아직 만들지 않은 예전 글은 600을 보낸다
 //   사진을 가린 글(JM-80)은 null이고 photoHeld가 true다 → 앱은 사진 대신 "관리자가 사진을 검토 중입니다"를 보여 준다
 // analysisStatus, totalKcal: 분석 상태와 보여 줄 칼로리 (확정했으면 확정한 값, 아니면 AI의 첫 답). 분석 기록이 없는 옛날 글은 둘 다 null
+// likeCount, commentCount, viewCount: 카드 둘째 줄의 좋아요 수, 댓글 수, 조회수 (JM-124). 웹 카드와 같은 값이다.
+//   조회수는 웹 조회수다 (앱 상세의 viewCount와 같은 값. 앱에서 연 횟수는 app_post_views에 따로 센다, 기획서 19.3)
 // createdAt: 올린 시각. JSON에는 UTC의 ISO-8601 글자로 나간다 (예: 2026-11-28T08:24:58Z). 앱이 휴대폰의 시간대로 바꿔 보여 준다.
 //   화면에는 분까지만 보이므로 초 아래는 버린다
 public record AppPostCard(
@@ -22,10 +24,13 @@ public record AppPostCard(
         boolean photoHeld ,
         AnalysisStatus analysisStatus ,
         BigDecimal totalKcal ,
+        int likeCount ,
+        long commentCount ,
+        int viewCount ,
         Instant createdAt) {
 
-    // analysis: 그 글의 분석 기록 (없으면 null)
-    public static AppPostCard from(Post post , FoodAnalysis analysis){
+    // analysis: 그 글의 분석 기록 (없으면 null), commentCount: 그 글의 댓글 수 (웹 피드처럼 한 쪽의 글을 한 번에 센 값)
+    public static AppPostCard from(Post post , FoodAnalysis analysis , long commentCount){
         AnalysisStatus status = analysis == null ? null : analysis.getStatus();
         boolean photoHeld = post.isPhotoHeld(status);
         return new AppPostCard(
@@ -35,6 +40,9 @@ public record AppPostCard(
                 photoHeld ,
                 status ,
                 analysis == null ? null : analysis.getShownTotalKcal() ,
+                post.getLikeCount() ,
+                commentCount ,
+                post.getViewCount() ,
                 post.getCreatedAt().truncatedTo(ChronoUnit.SECONDS));
     }
 }
