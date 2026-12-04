@@ -751,8 +751,9 @@ class FeedCard extends StatelessWidget {
   }
 
   // 좋아요, 댓글, 조회수를 아이콘과 숫자로 보여 준다 (웹의 휴대폰 카드와 같은 아이콘: 하트, 말풍선, 눈)
-  // 숫자는 100부터 "99+"라(formatCardCount) 줄의 길이에 끝이 있다. 날짜가 사진 위로 가서 이 줄은 숫자만 쓴다
-  // 그래도 칸이 모자라면(360 폭 안드로이드에서 셋 다 99+일 때, 글자를 크게 키운 휴대폰) 숫자 쪽 전체를 칸에 맞게 작게 그린다 (FittedBox)
+  // 아이콘은 숫자와 상관없이 늘 같은 자리다 (운영자 12-05): 세 묶음 모두 "99+"가 들어갈 폭을 잡아 두고(_stat),
+  //   하트는 왼쪽 끝, 말풍선은 가운데, 눈은 오른쪽 끝에 놓는다. 세 숫자가 모두 99+이면 눈의 "99+"가 카드의 오른쪽 끝에서 끝난다
+  // 세 묶음이 칸보다 넓으면(360 폭 안드로이드, 글자를 키운 휴대폰) 줄 전체를 칸에 맞게 작게 그린다 (FittedBox). 모든 카드가 같은 비율이다
   //   끝을 …로 줄이면 마지막 숫자가 아이콘째 사라져서, 숫자를 하나도 가리지 않게 했다
   // 서버가 숫자를 보내지 않았으면(JM-124 배포 전) 비워 둔다
   Widget _stats() {
@@ -766,38 +767,60 @@ class FeedCard extends StatelessWidget {
     return Semantics(
       label: '좋아요 $like, 댓글 $comment, 조회 $view',
       excludeSemantics: true,
-      // scaleDown: 칸보다 크면 칸에 맞게 줄이고, 작으면 그대로 둔다. 남는 자리는 오른쪽에 둔다(왼쪽 맞춤)
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: Alignment.centerLeft,
-        child: Text.rich(
-          TextSpan(
-            children: [
-              _stat(Icons.favorite_border, like),
-              const WidgetSpan(child: SizedBox(width: 5)),
-              _stat(Icons.chat_bubble_outline, comment),
-              const WidgetSpan(child: SizedBox(width: 5)),
-              _stat(Icons.visibility_outlined, view),
-            ],
-          ),
-          style: const TextStyle(fontSize: 11.2, color: AppColors.sub),
-        ),
+      // LayoutBuilder: 이 줄이 쓸 수 있는 폭(카드 폭)을 알아낸다
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // scaleDown: 줄이 칸보다 넓으면 칸에 맞게 줄이고, 아니면 그대로 둔다. 줄일 때는 왼쪽에 붙인다
+          // minWidth: 줄을 적어도 카드 폭만큼 펴서, 남는 자리를 세 묶음 사이에 똑같이 나눈다 (spaceBetween)
+          return FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: constraints.maxWidth),
+              child: DefaultTextStyle.merge(
+                style: const TextStyle(fontSize: 11.2, color: AppColors.sub),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _stat(Icons.favorite_border, like),
+                    // 묶음 사이는 적어도 2만큼 띄운다
+                    const SizedBox(width: 2),
+                    _stat(Icons.chat_bubble_outline, comment),
+                    const SizedBox(width: 2),
+                    _stat(Icons.visibility_outlined, view),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
 
-  // 아이콘 하나와 숫자 하나. 아이콘은 글자 줄의 가운데에 맞추고 숫자와 2만큼 띄운다 (웹과 같은 크기)
-  InlineSpan _stat(IconData icon, int count) {
-    return TextSpan(
+  // 아이콘 하나와 숫자 하나. 아이콘은 숫자와 2만큼 띄운다 (웹과 같은 크기)
+  // 숫자 자리는 늘 "99+"만큼의 폭을 잡아 두고(보이지 않는 "99+"), 그 위에 실제 숫자를 왼쪽에 맞춰 놓는다
+  //   → 숫자가 0이든 99+이든 묶음의 폭이 같아서 아이콘이 움직이지 않는다
+  Widget _stat(IconData icon, int count) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        WidgetSpan(
-          alignment: PlaceholderAlignment.middle,
-          child: Padding(
-            padding: const EdgeInsets.only(right: 2),
-            child: Icon(icon, size: 11, color: AppColors.hint),
-          ),
+        Icon(icon, size: 11, color: AppColors.hint),
+        const SizedBox(width: 2),
+        Stack(
+          alignment: AlignmentDirectional.centerStart,
+          children: [
+            // maintainSize: 보이지는 않지만 자리는 차지한다
+            const Visibility(
+              visible: false,
+              maintainSize: true,
+              maintainAnimation: true,
+              maintainState: true,
+              child: Text('99+'),
+            ),
+            Text(formatCardCount(count)),
+          ],
         ),
-        TextSpan(text: formatCardCount(count)),
       ],
     );
   }

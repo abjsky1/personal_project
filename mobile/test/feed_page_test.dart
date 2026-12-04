@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -77,19 +76,25 @@ void main() {
     );
   }
 
-  // 숫자 칸에 보이는 숫자들 (왼쪽부터). 아이콘과 띄우는 칸은 글 안에서 자리 표시 글자(U+FFFC)가 되므로 그 글자로 나눈다
-  // 아이콘도 안에서 RichText로 그려져서, 맨 바깥의 RichText가 숫자 글이다
-  List<String> visibleNumbers(WidgetTester tester, Finder stats) {
-    final text = tester
-        .widget<RichText>(
-          find.descendant(of: stats, matching: find.byType(RichText)).first,
+  // 숫자 줄에 보이는 숫자 글들 (왼쪽부터). 묶음마다 자리를 잡으려고 숨겨 둔 "99+"(Visibility)는 뺀다
+  List<Text> visibleNumberTexts(WidgetTester tester, Finder stats) {
+    final hidden = find
+        .descendant(
+          of: find.descendant(of: stats, matching: find.byType(Visibility)),
+          matching: find.byType(Text),
         )
-        .text
-        .toPlainText();
-    return text
-        .split(String.fromCharCode(PlaceholderSpan.placeholderCodeUnit))
-        .where((part) => part.isNotEmpty)
+        .evaluate()
+        .toSet();
+    return find
+        .descendant(of: stats, matching: find.byType(Text))
+        .evaluate()
+        .where((element) => !hidden.contains(element))
+        .map((element) => element.widget as Text)
         .toList();
+  }
+
+  List<String> visibleNumbers(WidgetTester tester, Finder stats) {
+    return visibleNumberTexts(tester, stats).map((text) => text.data!).toList();
   }
 
   // 글 하나만 있는 피드를 보여 준다 (2쪽은 빈 목록)
@@ -151,6 +156,61 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('아이콘은 숫자와 상관없이 같은 자리: 모두 99+일 때 양쪽 끝과 가운데 (JM-124, 운영자 12-05)', (
+    tester,
+  ) async {
+    final server = FakeServer();
+    server.answerJson(
+      'GET /api/posts?page=1',
+      feedPageJson([
+        feedPostJson(2, likes: 0, comments: 7, views: 4),
+        feedPostJson(1, likes: 120, comments: 100, views: 154),
+      ]),
+    );
+    server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
+    await showFeed(tester, server);
+
+    final cards = find.byType(FeedCard);
+    // 카드 왼쪽에서 잰 세 아이콘의 자리
+    List<double> iconPlaces(int index) {
+      final card = cards.at(index);
+      final left = tester.getTopLeft(card).dx;
+      return [
+        Icons.favorite_border,
+        Icons.chat_bubble_outline,
+        Icons.visibility_outlined,
+      ].map((icon) {
+        final found = find.descendant(of: card, matching: find.byIcon(icon));
+        return tester.getTopLeft(found).dx - left;
+      }).toList();
+    }
+
+    // 숫자가 달라도(0, 7, 4와 99+, 99+, 99+) 아이콘 셋의 자리가 같다
+    expect(iconPlaces(0), iconPlaces(1));
+    // 모두 99+인 카드: 하트는 카드 왼쪽 끝, 눈의 "99+"는 카드 오른쪽 끝, 말풍선 묶음은 카드 가운데
+    final full = cards.at(1);
+    final card = tester.getRect(full);
+    final stats = statsLabeled('좋아요 120, 댓글 100, 조회 154');
+    final numbers = visibleNumberTexts(tester, stats);
+    expect(numbers.map((text) => text.data), ['99+', '99+', '99+']);
+    expect(iconPlaces(1).first, moreOrLessEquals(0, epsilon: 0.01));
+    expect(
+      tester.getRect(find.byWidget(numbers.last)).right,
+      moreOrLessEquals(card.right, epsilon: 0.01),
+    );
+    final bubble = tester.getRect(
+      find.descendant(
+        of: full,
+        matching: find.byIcon(Icons.chat_bubble_outline),
+      ),
+    );
+    final middle = tester.getRect(find.byWidget(numbers[1]));
+    expect(
+      (bubble.left + middle.right) / 2,
+      moreOrLessEquals(card.center.dx, epsilon: 0.01),
+    );
+  });
+
   testWidgets('숫자는 100부터 99+, 그래도 칸이 모자라면 숫자 쪽을 작게 그린다 (JM-124)', (
     tester,
   ) async {
@@ -178,15 +238,16 @@ void main() {
     // 보이는 숫자는 셋 다 99+이고, 화면 읽기 프로그램은 정확한 숫자를 읽는다
     final stats = statsLabeled('좋아요 12345, 댓글 6789, 조회 1234567');
     expect(visibleNumbers(tester, stats), ['99+', '99+', '99+']);
-    // "99+ 99+ 99+"의 원래 폭이 칸보다 넓어 칸에 맞게 줄여 그렸고(…로 줄이지 않는다), 카드 안에서 끝난다
-    final numbers = find
-        .descendant(of: stats, matching: find.byType(RichText))
-        .first;
-    final paragraph = tester.renderObject<RenderParagraph>(numbers);
-    expect(paragraph.size.width, greaterThan(tester.getSize(stats).width));
+    // 세 묶음의 원래 폭이 칸보다 넓어 줄 전체를 칸에 맞게 줄여 그렸고(…로 줄이지 않는다), 마지막 숫자가 카드 안에서 끝난다
+    final row = find.descendant(of: stats, matching: find.byType(Row)).first;
     expect(
-      tester.getRect(numbers).right,
-      lessThanOrEqualTo(tester.getTopRight(find.byType(FeedCard)).dx),
+      tester.renderObject<RenderBox>(row).size.width,
+      greaterThan(tester.getSize(stats).width),
+    );
+    final lastNumber = find.byWidget(visibleNumberTexts(tester, stats).last);
+    expect(
+      tester.getRect(lastNumber).right,
+      lessThanOrEqualTo(tester.getTopRight(find.byType(FeedCard)).dx + 0.01),
     );
     // 올린 때는 줄이지 않고 사진의 오른쪽 위에 다 보인다
     expectOnPhotoTopRight(tester, find.text(formatCardWhen(lastYear, now)));
