@@ -19,6 +19,11 @@ public enum Screen {
     FEEDBACK_LIST("/feedback"),
     FEEDBACK("/feedback/(\\d{1,18})"),
     FEEDBACK_NEW("/feedback/new"),
+    // 회원 (JM-114). 누가 로그인했는지는 남기지 않는다: 화면 이름만
+    SIGNUP("/signup"),
+    SIGNUP_CODE("/signup/code"),
+    LOGIN("/login"),
+    ACCOUNT("/me/account"),
     PRIVACY("/privacy"),
     TERMS("/terms");
 

@@ -76,6 +76,10 @@ public enum ErrorCode {
     // 404: notices.json에 없는 공지 번호
     NOTICE_NOT_FOUND(HttpStatus.NOT_FOUND , "공지를 찾을 수 없습니다."),
 
+    // ---- 회원 (JM-114) ----
+    // 403: 회원 화면의 form에 숨긴 값이 쿠키와 다름 (오래 열어 둔 화면이거나, 쿠키를 막은 브라우저이거나, 다른 사이트가 보낸 요청)
+    FORM_EXPIRED(HttpStatus.FORBIDDEN , "화면이 오래되어 보낼 수 없습니다. 앞 화면을 새로 연 뒤 다시 해 주세요. 쿠키를 막아 두었다면 허용해 주세요."),
+
     // ---- 앱 (JM-90) ----
     // 400: 앱 조회 기록(POST /api/posts/{id}/app-view)에 앱 이름표(User-Agent)가 없거나 모양이 다름 (AppAgent, 기획서 19.3)
     INVALID_APP_AGENT(HttpStatus.BAD_REQUEST , "앱 정보(User-Agent)가 올바르지 않습니다."),

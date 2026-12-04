@@ -22,6 +22,10 @@ class PageFlowValuesTest {
         assertThat(Screen.match("/feedback")).isEqualTo(new Screen.Match(Screen.FEEDBACK_LIST , null));
         assertThat(Screen.match("/feedback/new")).isEqualTo(new Screen.Match(Screen.FEEDBACK_NEW , null));
         assertThat(Screen.match("/feedback/12")).isEqualTo(new Screen.Match(Screen.FEEDBACK , 12L));
+        assertThat(Screen.match("/signup")).isEqualTo(new Screen.Match(Screen.SIGNUP , null));
+        assertThat(Screen.match("/signup/code")).isEqualTo(new Screen.Match(Screen.SIGNUP_CODE , null));
+        assertThat(Screen.match("/login")).isEqualTo(new Screen.Match(Screen.LOGIN , null));
+        assertThat(Screen.match("/me/account")).isEqualTo(new Screen.Match(Screen.ACCOUNT , null));
         assertThat(Screen.match("/privacy")).isEqualTo(new Screen.Match(Screen.PRIVACY , null));
         assertThat(Screen.match("/terms")).isEqualTo(new Screen.Match(Screen.TERMS , null));
     }
