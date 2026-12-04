@@ -49,11 +49,12 @@ public class Member {
     // 마지막으로 닉네임을 바꾼 때 (24시간에 한 번). 가입 때 정한 것은 바꾼 것으로 치지 않아서 비어 있다
     private Instant nicknameChangedAt;
 
-    // 로그인을 이어서 틀린 횟수와, 잠겼으면 언제까지인지 (MemberRepository.takeAttempt가 DB에서 바로 올린다)
+    // 로그인을 이어서 틀린 횟수 (MemberRepository.takeAttempt가 DB에서 바로 올린다). 로그인하면 0으로
     @Column(nullable = false)
     private int failedLogins;
 
-    private Instant lockedUntil;
+    // 10번 틀려 비밀번호 로그인을 막은 때. 새 비밀번호를 정하면 비운다 (비밀번호 찾기, 다음 조각)
+    private Instant lockedAt;
 
     @Column(nullable = false)
     private Instant createdAt;

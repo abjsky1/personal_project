@@ -46,8 +46,12 @@ public class LoginController {
                 MemberCookies.write(request , response , MemberCookies.LOGIN , result.token() , form.isKeep() ? LoginService.KEEP : null);
                 return "redirect:/";
             }
-            case WRONG -> model.addAttribute("loginError" , "아이디나 비밀번호가 맞지 않아요.");
-            case LOCKED -> model.addAttribute("loginError" , "비밀번호를 5번 틀려서 잠겼어요. 15분 뒤에 다시 해 주세요.");
+            // 막히기 3번 전부터 남은 횟수를 알린다. 아이디가 있는지 드러나지만, 가입 화면이 이미 "쓰는 아이디"를 알려 준다
+            case WRONG -> model.addAttribute("loginError" , result.left() > 0 && result.left() <= LoginService.WARN_LEFT
+                    ? "아이디나 비밀번호가 맞지 않아요. " + result.left() + "번 더 틀리면 로그인이 막혀요."
+                    : "아이디나 비밀번호가 맞지 않아요.");
+            case LOCKED -> model.addAttribute("loginError" , "비밀번호를 " + LoginService.MAX_FAILURES
+                    + "번 틀려서 로그인을 막았어요. 가입한 이메일로 안내를 보냈어요. 비밀번호 찾기에서 새 비밀번호를 정하면 다시 로그인할 수 있어요.");
         }
         return "member/login";
     }

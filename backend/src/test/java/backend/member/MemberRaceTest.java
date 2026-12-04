@@ -3,6 +3,7 @@ package backend.member;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import java.util.ArrayList;
@@ -60,17 +61,20 @@ class MemberRaceTest {
         jdbcTemplate.update("DELETE FROM pending_signups WHERE login_id LIKE 'jmrace%'");
     }
 
-    // 비밀번호를 본 뒤에 세면 스무 번이 모두 비밀번호를 대 볼 수 있다
+    // 비밀번호를 본 뒤에 세면 서른 번이 모두 비밀번호를 대 볼 수 있다
     @Test
-    void 틀린_로그인_스무_번이_한꺼번에_와도_비밀번호를_대_보는_것은_다섯_번뿐이다() throws Exception{
+    void 틀린_로그인_서른_번이_한꺼번에_와도_비밀번호를_대_보는_것은_열_번뿐이고_메일은_한_통이다() throws Exception{
         Member member = memberRepository.save(new Member("jmrace1" , "jmrace1@example.com" , passwordEncoder.encode(PASSWORD) , "경주하나"));
 
-        List<LoginService.Outcome> outcomes = together(20 , () -> loginService.login("jmrace1" , "wrong" , true).outcome());
+        List<LoginService.Outcome> outcomes = together(30 , () -> loginService.login("jmrace1" , "wrong" , true).outcome());
 
         assertThat(outcomes).doesNotContain(LoginService.Outcome.OK);
-        // 다섯 번이 자격을 얻고 나머지 열다섯 번은 잠긴 것으로 답한다. 다섯 번 가운데서도 잠근 뒤에 확인한 것은 잠긴 것으로 답한다
-        assertThat(outcomes.stream().filter(o -> o == LoginService.Outcome.LOCKED).count()).isGreaterThanOrEqualTo(15);
-        assertThat(memberRepository.findById(member.getId()).orElseThrow().getFailedLogins()).isEqualTo(5);
+        // 열 번이 자격을 얻고 나머지 스무 번은 막힌 것으로 답한다
+        assertThat(outcomes.stream().filter(o -> o == LoginService.Outcome.LOCKED).count()).isGreaterThanOrEqualTo(20);
+        Member after = memberRepository.findById(member.getId()).orElseThrow();
+        assertThat(after.getFailedLogins()).isEqualTo(10);
+        assertThat(after.getLockedAt()).isNotNull();
+        verify(mailer , times(1)).sendLoginBlocked("jmrace1@example.com");
         assertThat(loginService.login("jmrace1" , PASSWORD , true).outcome()).isEqualTo(LoginService.Outcome.LOCKED);
     }
 

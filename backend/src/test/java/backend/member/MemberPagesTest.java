@@ -266,26 +266,54 @@ class MemberPagesTest {
     }
 
     @Test
-    void 다섯_번_틀리면_맞는_비밀번호도_15분_동안_막고_지나면_다시_된다() throws Exception{
+    void 열_번_틀리면_맞는_비밀번호도_막고_메일을_한_번_보낸다() throws Exception{
         Member member = save("jmtest14" , "jmtest14@example.com" , "찍먹시험열넷");
-        String locked = "비밀번호를 5번 틀려서 잠겼어요. 15분 뒤에 다시 해 주세요.";
+        String blocked = "비밀번호를 10번 틀려서 로그인을 막았어요. 가입한 이메일로 안내를 보냈어요. 비밀번호 찾기에서 새 비밀번호를 정하면 다시 로그인할 수 있어요.";
+        // 이미 로그인해 둔 기기
+        String kept = loginService.start(member.getId() , true);
 
-        for(int i = 0; i < 4; i++){
+        for(int i = 1; i <= 6; i++){
             login("jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
         }
-        login("jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , locked));
-        login("jmtest14" , PASSWORD , true).andExpect(model().attribute("loginError" , locked));
+        for(int left = 3; left >= 1; left--){
+            login("jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요. " + left + "번 더 틀리면 로그인이 막혀요."));
+        }
+        verify(mailer , never()).sendLoginBlocked(any());
+        login("jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , blocked));
+        // 시간이 지나도 풀리지 않고, 맞는 비밀번호도 받지 않는다
+        login("jmtest14" , PASSWORD , true).andExpect(model().attribute("loginError" , blocked));
+        login("jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , blocked));
+        verify(mailer , org.mockito.Mockito.times(1)).sendLoginBlocked("jmtest14@example.com");
 
-        jdbcTemplate.update("UPDATE members SET locked_until = locked_until - INTERVAL 15 MINUTE WHERE id = ?" , member.getId());
-        entityManager.clear();
-        // 잠금이 풀린 뒤 한 번 틀린 것은 1부터 다시 센다
-        login("jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
-        login("jmtest14" , PASSWORD , true).andExpect(redirectedUrl("/"));
         entityManager.clear();
         Member after = memberRepository.findByLoginId("jmtest14").orElseThrow();
+        assertThat(after.getFailedLogins()).isEqualTo(10);
+        assertThat(after.getLockedAt()).isNotNull();
+        // 이미 로그인한 기기는 그대로 쓴다
+        assertThat(loginService.find(kept)).isPresent();
+
+        // 새 비밀번호를 정한 것처럼 풀면(비밀번호 찾기, 다음 조각) 다시 된다
+        jdbcTemplate.update("UPDATE members SET failed_logins = 0, locked_at = NULL WHERE id = ?" , member.getId());
+        entityManager.clear();
+        login("jmtest14" , PASSWORD , true).andExpect(redirectedUrl("/"));
+    }
+
+    @Test
+    void 열_번_안에_맞추면_센_것을_지운다() throws Exception{
+        save("jmtest16" , "jmtest16@example.com" , "찍먹시험열여섯");
+
+        for(int i = 1; i <= 9; i++){
+            login("jmtest16" , "wrong" , true);
+        }
+        // 열 번째에 맞추면 들어간다
+        login("jmtest16" , PASSWORD , true).andExpect(redirectedUrl("/"));
+        entityManager.clear();
+        Member after = memberRepository.findByLoginId("jmtest16").orElseThrow();
         assertThat(after.getFailedLogins()).isZero();
-        assertThat(after.getLockedUntil()).isNull();
+        assertThat(after.getLockedAt()).isNull();
         assertThat(after.getLastLoginAt()).isNotNull();
+        login("jmtest16" , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
+        verify(mailer , never()).sendLoginBlocked(any());
     }
 
     // 다른 사이트가 보낸 form에는 쿠키와 같은 값을 넣을 수 없다
