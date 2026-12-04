@@ -1,4 +1,4 @@
-<%-- 마이의 계정 (JM-114): 지금은 닉네임과 로그아웃만. 닉네임 바꾸기와 탈퇴는 다음 조각, 내 글 같은 다른 탭은 JM-115부터 --%>
+<%-- 마이페이지의 계정 (JM-114): 지금은 닉네임과 로그아웃만. 닉네임 바꾸기와 탈퇴는 다음 조각, 내 글 같은 다른 탭은 JM-115부터 --%>
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
 <!DOCTYPE html>
@@ -6,7 +6,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>마이 - 찍먹</title>
+<title>마이페이지 - 찍먹</title>
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="<c:url value='/css/app.css' />">
 </head>
@@ -14,7 +14,7 @@
 <main>
 	<header class="top">
 		<a href="/" data-back>← 목록</a>
-		<h1>마이</h1>
+		<h1>마이페이지</h1>
 	</header>
 
 	<div class="narrow member-page">

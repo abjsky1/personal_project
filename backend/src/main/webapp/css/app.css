@@ -957,7 +957,7 @@ form button {
 	margin-top: 24px;
 }
 
-/* ---- 회원 화면 (JM-114): 가입, 코드 확인, 로그인, 마이 ---- */
+/* ---- 회원 화면 (JM-114): 가입, 코드 확인, 로그인, 마이페이지 ---- */
 /* 낱말 가운데("보/냈어요")에서 줄을 바꾸지 않는다. 낱말 하나가 줄보다 길면(이메일) 그때만 끊는다 */
 .member-page {
 	word-break: keep-all;
@@ -1342,7 +1342,7 @@ a.notice-row:hover {
 	grid-column: 2;
 }
 
-/* 오른쪽 끝: 로그인(마이) 링크와 버튼을 한 줄에 (JM-114) */
+/* 오른쪽 끝: 로그인(마이페이지) 링크와 버튼을 한 줄에 (JM-114) */
 .top-menu .top-right {
 	grid-row: 1;
 	grid-column: 3;
@@ -1352,7 +1352,7 @@ a.notice-row:hover {
 	gap: 16px;
 }
 
-/* 로그인, 마이 링크: 메뉴 링크(.site-nav a)와 같은 글자 */
+/* 로그인, 마이페이지 링크: 메뉴 링크(.site-nav a)와 같은 글자 */
 .account-link {
 	color: #444;
 	font-weight: 600;

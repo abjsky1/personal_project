@@ -14,7 +14,7 @@
 	<%-- 머리 (JM-60): 피드 첫 화면과 같은 틀. 첫 줄은 제목과 피드백 남기기 버튼, 둘째 줄은 메뉴 링크 (app.css의 .top-menu) --%>
 	<header class="top top-menu">
 		<h1>피드백</h1>
-		<%-- 오른쪽 끝: 로그인(마이) 링크와 버튼 (JM-114) --%>
+		<%-- 오른쪽 끝: 로그인(마이페이지) 링크와 버튼 (JM-114) --%>
 		<div class="top-right">
 			<%@ include file="/WEB-INF/views/common/account-link.jspf" %>
 			<a class="button" href="/feedback/new">피드백 남기기</a>

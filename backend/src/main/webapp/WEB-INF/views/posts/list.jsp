@@ -26,7 +26,7 @@
 		<h1>찍먹</h1>
 		<%-- 한 줄 소개: 처음 온 사람이 뭘 하는 곳인지 바로 알게 (11-05). "알려줘요"는 운영자 요청으로 붙여 쓴다 (11-10) --%>
 		<p class="slogan">찍고 먹자 !<small>먹은 사진을 올리면 AI가 칼로리를 알려줘요</small></p>
-		<%-- 오른쪽 끝: 로그인(마이) 링크와 버튼 (JM-114) --%>
+		<%-- 오른쪽 끝: 로그인(마이페이지) 링크와 버튼 (JM-114) --%>
 		<div class="top-right">
 			<%@ include file="/WEB-INF/views/common/account-link.jspf" %>
 			<a class="button" href="/posts/new">사진 올리기</a>

@@ -218,7 +218,7 @@ class MemberPagesTest {
         Cookie login = login("Jmtest10 " , PASSWORD , true).andExpect(redirectedUrl("/")).andReturn().getResponse().getCookie("jm_login");
         assertThat(loginService.find(login.getValue())).isPresent();
 
-        // 마이 화면은 저장해 두지 않는다
+        // 마이페이지는 저장해 두지 않는다
         String cache = mockMvc.perform(get("/me/account").cookie(login)).andReturn().getResponse().getHeader("Cache-Control");
         assertThat(cache).contains("no-store");
 
