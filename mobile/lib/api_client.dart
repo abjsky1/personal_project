@@ -64,18 +64,35 @@ class ApiClient {
     }
   }
 
+  // POST /api/posts/{id}/like (JM-59, 웹과 같은 API). 좋아요를 1 올리고, 서버가 센 수를 돌려준다 (JM-127)
+  // 200이 아니면 ApiException을 던진다: 한 글에 짧은 시간 동안 너무 많이 눌렸으면 429, 없는 글이나 지운 글이면 404
+  Future<int> like(int id) async {
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/posts/$id/like'),
+          headers: {'Accept': 'application/json'},
+        )
+        .timeout(_timeout);
+    final json = _readJson(response);
+    return (json['likeCount'] as num).toInt();
+  }
+
   // GET으로 받아 JSON을 읽는다. 200이 아니면 ApiException을 던진다
   Future<Map<String, dynamic>> _getJson(Uri uri) async {
-    // 1. 서버에 묻는다
     final response = await _client
         .get(uri, headers: {'Accept': 'application/json'})
         .timeout(_timeout);
-    // 2. 응답 바이트를 UTF-8로 읽는다 (기획서 19.2절)
+    return _readJson(response);
+  }
+
+  // 서버의 답을 JSON으로 읽는다. 200이 아니면 ApiException을 던진다
+  Map<String, dynamic> _readJson(http.Response response) {
+    // 1. 응답 바이트를 UTF-8로 읽는다 (기획서 19.2절)
     //    서버는 Content-Type에 charset을 붙이지 않는다. http 패키지(1.6)는 그런 application/json을 UTF-8로 읽지만,
     //    Content-Type이 다르거나 없으면 latin1로 읽어 한글이 깨진다. 머리글에 기대지 않게 바이트를 직접 읽는다
     //    allowMalformed: UTF-8이 아닌 바이트(예: 다른 서버의 오류 화면)가 와도 멈추지 않고 읽는다
     final text = utf8.decode(response.bodyBytes, allowMalformed: true);
-    // 3. 200이 아니면 서버가 보낸 오류 이름(예: POST_NOT_FOUND)을 담아 던진다
+    // 2. 200이 아니면 서버가 보낸 오류 이름(예: POST_NOT_FOUND)을 담아 던진다
     if (response.statusCode != 200) {
       throw ApiException(response.statusCode, _errorCode(text));
     }
@@ -108,6 +125,9 @@ class ApiException implements Exception {
 
   // 없는 글이나 지운 글인지
   bool get notFound => statusCode == 404;
+
+  // 짧은 시간에 너무 많이 불렀는지 (좋아요가 한 글에 몰렸을 때 TOO_MANY_LIKES, JM-127)
+  bool get tooMany => statusCode == 429;
 
   @override
   String toString() {

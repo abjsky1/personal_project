@@ -3,16 +3,24 @@ import 'package:material_ui/material_ui.dart';
 import 'api_client.dart';
 import 'common_widgets.dart';
 import 'formats.dart';
+import 'liked_posts.dart';
 import 'models.dart';
 import 'styles.dart';
 
-// 글 하나의 사진, 닉네임, 올린 시각, 조회수, 메모, AI 분석 결과 (JM-90, 기획서 19.1절)
+// 글 하나의 사진, 닉네임, 올린 시각, 조회수, 메모, AI 분석 결과, 좋아요 단추 (JM-90, JM-127, 기획서 19.1절)
 // 웹 글 상세(posts/detail.jsp)의 휴대폰 모양을 따른다. 처음 열 때 한 번 앱 조회 기록을 보낸다 (기획서 19.3절)
 class PostDetailPage extends StatefulWidget {
-  const PostDetailPage({super.key, required this.api, required this.postId});
+  const PostDetailPage({
+    super.key,
+    required this.api,
+    required this.postId,
+    this.onLiked,
+  });
 
   final ApiClient api;
   final int postId;
+  // 좋아요를 누르면 서버가 센 수를 알린다. 피드가 그 글 카드의 숫자를 맞춘다 (JM-127)
+  final ValueChanged<int>? onLiked;
 
   @override
   State<PostDetailPage> createState() => _PostDetailPageState();
@@ -25,11 +33,19 @@ class _PostDetailPageState extends State<PostDetailPage> {
   Object? _error;
   // 앱 조회 기록을 보냈는지. 이 화면을 처음 열었을 때 한 번만 보낸다 (당겨서 새로 고친 것은 세지 않는다)
   bool _viewSent = false;
+  // 좋아요 수 (받은 글의 값, 누른 뒤에는 서버가 답한 값). 서버가 보내지 않았으면 null (JM-127)
+  // 좋아요는 줄지 않으므로, 늦게 도착한 답이 더 작은 수를 가져오면 큰 쪽을 둔다
+  int? _likeCount;
+  // 이 휴대폰에서 이 글에 좋아요를 눌렀는지 (휴대폰에 남긴 기록). 기록을 읽기 전에는 null이고 그동안은 누를 수 없다
+  bool? _liked;
+  // 좋아요를 보내고 답을 기다리는 중인지 (그동안 또 누르지 못하게)
+  bool _liking = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _loadLiked();
   }
 
   // 글을 받아 그린다. 처음 받았을 때만 앱 조회 기록을 보낸다
@@ -43,6 +59,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
       setState(() {
         _post = post;
         _error = null;
+        _likeCount = LikedPosts.largerCount(_likeCount, post.likeCount);
       });
       // 2. 처음 받았으면 앱 조회 기록을 보낸다. 기다리지 않는다 (실패해도 화면과 상관없다)
       if (!_viewSent) {
@@ -73,6 +90,82 @@ class _PostDetailPageState extends State<PostDetailPage> {
       _error = null;
     });
     _load();
+  }
+
+  // 이 휴대폰에서 이 글에 좋아요를 눌렀는지 정한다 (JM-127). 정하기 전에는 단추를 누를 수 없다
+  Future<void> _loadLiked() async {
+    final sending = LikedPosts.sending(widget.postId);
+    if (sending != null) {
+      // 1. 답을 기다리는 사이에 화면을 나갔다가 다시 열었다: 그 답을 기다린다 (두 번 보내지 않게)
+      //    오르면 채운 하트와 서버가 센 수, 오르지 않았으면 다시 누를 수 있다
+      final count = await sending;
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _liked = count != null;
+        _likeCount = LikedPosts.largerCount(_likeCount, count);
+      });
+      return;
+    }
+    // 2. 아니면 휴대폰에 남긴 기록을 읽는다
+    final liked = await LikedPosts.contains(widget.postId);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _liked = liked;
+    });
+  }
+
+  // 좋아요를 보낸다 (웹과 같은 API, 취소는 없다). 서버가 센 수와 채운 하트로 바꾼다 (JM-127)
+  Future<void> _like() async {
+    // 화면을 다시 그리기 전에 두 번 눌려도 한 번만 보낸다
+    if (_liking) {
+      return;
+    }
+    setState(() {
+      _liking = true;
+    });
+    final int count;
+    try {
+      // 1. 서버에 알리고 올린 뒤의 수를 받는다 (그사이 다른 사람이 누른 것도 들어 있다). 오르면 휴대폰에 남는다
+      count = await LikedPosts.send(widget.api, widget.postId);
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      // 2. 오르지 않았으면 단추를 풀어 다시 누를 수 있게 하고 까닭을 알린다
+      setState(() {
+        _liking = false;
+      });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(_likeFailText(error))));
+      return;
+    }
+    // 3. 피드 카드의 숫자도 맞춘다 (답을 기다리는 사이에 이 화면을 나갔어도)
+    //    좋아요가 오른 뒤의 일이라 위의 실패 안내와 섞이지 않게 try 밖에 둔다
+    widget.onLiked?.call(count);
+    if (!mounted) {
+      return;
+    }
+    // 4. 채운 하트와 서버가 센 수. 그사이 새로 고쳐 받은 수가 더 크면 그 수를 둔다
+    setState(() {
+      _likeCount = LikedPosts.largerCount(_likeCount, count);
+      _liked = true;
+      _liking = false;
+    });
+  }
+
+  // 좋아요가 오르지 않았을 때의 안내. 한 글에 몰렸을 때(429)는 웹과 같은 글이다
+  String _likeFailText(Object error) {
+    if (error is ApiException && error.tooMany) {
+      return '지금은 이 글에 좋아요가 몰려 있어요. 잠시 후 다시 눌러 주세요.';
+    } else if (error is ApiException && error.notFound) {
+      return '없는 글이거나 지운 글이에요.';
+    } else {
+      return '좋아요를 보내지 못했어요. 잠시 뒤에 다시 눌러 주세요.';
+    }
   }
 
   @override
@@ -143,6 +236,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
           // 4. AI 분석 결과 (분석 기록이 없는 옛날 글은 없다)
           if (analysis != null)
             AnalysisSection(analysis: analysis, photoHeld: post.photoHeld),
+          // 5. 좋아요 단추 (웹처럼 분석 칸 아래). 이미 눌렀거나 보내는 중이면 누를 수 없다
+          LikeButton(
+            count: _likeCount,
+            liked: _liked == true,
+            onPressed: _liked == false && !_liking ? _like : null,
+          ),
         ],
       ),
     );
@@ -166,6 +265,99 @@ class _PostDetailPageState extends State<PostDetailPage> {
     } else {
       return DetailPhoto(url: widget.api.imageUrl(path));
     }
+  }
+}
+
+// 좋아요 단추 (웹의 .like-button): 빈 하트와 "좋아요 N"을 테두리 안에 (JM-127)
+// 누른 뒤에는 테두리와 글자가 빨갛고 하트가 채워진다 (웹의 .liked). 서버가 숫자를 보내지 않았으면 "좋아요"만 쓴다
+class LikeButton extends StatelessWidget {
+  const LikeButton({
+    super.key,
+    required this.count,
+    required this.liked,
+    required this.onPressed,
+  });
+
+  final int? count;
+  final bool liked;
+  // 누를 수 없으면 null (이미 눌렀거나, 보내는 중이거나, 누른 기록을 읽는 중)
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = liked ? AppColors.liked : AppColors.likeText;
+    final value = count;
+    final label = value == null ? '좋아요' : '좋아요 $value';
+    // 단추는 글자만큼의 폭으로 왼쪽에 둔다 (웹과 같다)
+    // 보이는 단추는 높이 약 38이라, 누르는 자리만 위아래로 5씩 넓혀 48로 한다 (플러터의 기본 단추와 같은 크기)
+    // 위 띄움 15에 넓힌 5를 더하면 보이는 단추는 전처럼 분석 칸 아래 20에 있다
+    return Padding(
+      padding: const EdgeInsets.only(top: 15),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        // MergeSemantics: 하트, 글자, 누르기를 화면 읽기 프로그램에 한 덩어리로 알린다 ("좋아요 3, 단추")
+        // selected: 누른 뒤에는 "선택됨"을 더 읽는다 (웹의 aria-pressed). enabled: 누를 수 없으면 흐린 단추로 읽는다 (웹의 disabled)
+        child: MergeSemantics(
+          child: Semantics(
+            button: true,
+            selected: liked,
+            enabled: onPressed != null,
+            // GestureDetector: 보이는 단추 밖의 넓힌 자리를 누른 것도 받는다 (opaque: 아무것도 그리지 않은 자리도 받는다)
+            // 보이는 단추 안을 누르면 안쪽의 InkWell이 먼저 받아 물결을 그린다
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onPressed,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                // 48 높이의 가운데에 보이는 단추를 둔다. widthFactor 1: 폭은 단추만큼 (줄 끝까지 넓히지 않는다)
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: 1,
+                  child: Material(
+                    color: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      side: BorderSide(
+                        color: liked ? AppColors.liked : AppColors.likeBorder,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    // InkWell: 누르면 물결이 퍼지는 단추 바탕. onTap이 null이면 누를 수 없다
+                    child: InkWell(
+                      onTap: onPressed,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              liked ? Icons.favorite : Icons.favorite_border,
+                              size: 18,
+                              color: liked ? AppColors.liked : AppColors.hint,
+                            ),
+                            const SizedBox(width: 6),
+                            // Flexible: 글자를 아주 크게 키워 줄에 다 들어가지 않으면 넘치지 않고 줄을 바꾼다
+                            Flexible(
+                              child: Text(
+                                label,
+                                style: TextStyle(fontSize: 15.2, color: color),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

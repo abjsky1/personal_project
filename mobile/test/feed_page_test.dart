@@ -7,12 +7,21 @@ import 'package:jjikmuk/api_client.dart';
 import 'package:jjikmuk/common_widgets.dart';
 import 'package:jjikmuk/feed_page.dart';
 import 'package:jjikmuk/formats.dart';
+import 'package:jjikmuk/liked_posts.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_server.dart';
+import 'like_finders.dart';
 
 // 가짜 서버로 카드, 다음 쪽 받기, 거르기, 새로 고침, 글 열기를 본다 (JM-90, 기획서 19.1절, 19.2절)
 void main() {
+  // 글 상세가 읽는 휴대폰의 좋아요 기록과, 보내는 중인 좋아요를 테스트마다 비운다 (JM-127)
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    LikedPosts.forgetSending();
+  });
+
   // 가짜 서버를 부르는 피드 화면을 그리고 첫 답을 기다린다
   Future<void> showFeed(WidgetTester tester, FakeServer server) async {
     final api = ApiClient(baseUrl: 'https://test', client: server.client());
@@ -451,4 +460,140 @@ void main() {
     expect(find.text('굴 좋아'), findsOneWidget);
     expect(server.received, contains('POST /api/posts/203/app-view'));
   });
+
+  // 좋아요 4인 글 203과 204가 있는 피드를 그린다 (좋아요 테스트)
+  // 상세의 좋아요 단추가 첫 화면에 보이게 테스트 화면을 세로로 길게 한다
+  Future<FakeServer> showFeedForLike(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(800, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final server = FakeServer();
+    server.answerJson(
+      'GET /api/posts?page=1',
+      feedPageJson([
+        feedPostJson(203, likes: 4, comments: 1, views: 11),
+        feedPostJson(204, likes: 4, comments: 1, views: 11),
+      ]),
+    );
+    server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
+    server.answerJson('GET /api/posts/203', confirmedPostJson());
+    server.answers['POST /api/posts/203/app-view'] = http.Response('', 204);
+    await showFeed(tester, server);
+    return server;
+  }
+
+  // 글 203을 열어 좋아요를 누르고, 답이 오기 전에 피드로 돌아온다. 붙잡아 둔 좋아요의 답을 돌려준다
+  Future<Completer<http.Response>> likeAndGoBack(
+    WidgetTester tester,
+    FakeServer server,
+  ) async {
+    final answer = Completer<http.Response>();
+    server.held['POST /api/posts/203/like'] = answer.future;
+    await tester.tap(find.text('찍먹러203'));
+    await tester.pumpAndSettle();
+    await tester.tap(likeTap());
+    await tester.pump();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    return answer;
+  }
+
+  testWidgets('상세에서 좋아요를 누르고 돌아오면 그 글 카드의 숫자만 바뀐다 (피드를 다시 받지 않는다, JM-127)', (
+    tester,
+  ) async {
+    final server = await showFeedForLike(tester);
+    server.answerJson('POST /api/posts/203/like', {'likeCount': 6});
+
+    await tester.tap(find.text('찍먹러203'));
+    await tester.pumpAndSettle();
+    await tester.tap(likeTap());
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    expect(statsLabeled('좋아요 6, 댓글 1, 조회 11'), findsOneWidget);
+    expect(statsLabeled('좋아요 4, 댓글 1, 조회 11'), findsOneWidget);
+    expect(
+      server.received.where((key) => key == 'GET /api/posts?page=1'),
+      hasLength(1),
+    );
+  });
+
+  testWidgets(
+    '좋아요의 답을 기다리는 사이에 돌아와도, 답이 오면 그 글 카드의 숫자가 바뀌고 휴대폰에 남는다 (JM-127)',
+    (tester) async {
+      final server = await showFeedForLike(tester);
+      final answer = await likeAndGoBack(tester, server);
+      expect(statsLabeled('좋아요 4, 댓글 1, 조회 11'), findsNWidgets(2));
+
+      answer.complete(jsonResponse({'likeCount': 6}));
+      await tester.pumpAndSettle();
+      expect(statsLabeled('좋아요 6, 댓글 1, 조회 11'), findsOneWidget);
+      final store = await SharedPreferences.getInstance();
+      expect(store.getBool('liked:203'), isTrue);
+    },
+  );
+
+  testWidgets(
+    '좋아요의 답을 기다리는 사이에 같은 글을 다시 열면, 그 답을 기다려 채운 하트와 오른 수가 되고 두 번 보내지 않는다 (JM-127)',
+    (tester) async {
+      final server = await showFeedForLike(tester);
+      final answer = await likeAndGoBack(tester, server);
+      await tester.tap(find.text('찍먹러203'));
+      await tester.pumpAndSettle();
+
+      // 기다리는 동안은 빈 하트이고 누를 수 없다
+      expect(heart(Icons.favorite_border), findsOneWidget);
+      await tester.tap(likeTap());
+      await tester.pump();
+      expect(likesSent(server), 1);
+
+      answer.complete(jsonResponse({'likeCount': 6}));
+      await tester.pumpAndSettle();
+      expect(find.text('좋아요 6'), findsOneWidget);
+      expect(heart(Icons.favorite), findsOneWidget);
+      expect(likesSent(server), 1);
+    },
+  );
+
+  testWidgets('기다리던 좋아요가 실패하면, 다시 연 화면에서 다시 누를 수 있다 (JM-127)', (tester) async {
+    final server = await showFeedForLike(tester);
+    final answer = await likeAndGoBack(tester, server);
+    await tester.tap(find.text('찍먹러203'));
+    await tester.pumpAndSettle();
+
+    answer.completeError(http.ClientException('끊김'));
+    await tester.pumpAndSettle();
+    expect(heart(Icons.favorite_border), findsOneWidget);
+    server.answerJson('POST /api/posts/203/like', {'likeCount': 5});
+    await tester.tap(likeTap());
+    await tester.pumpAndSettle();
+    expect(likesSent(server), 2);
+    expect(find.text('좋아요 5'), findsOneWidget);
+    expect(heart(Icons.favorite), findsOneWidget);
+  });
+
+  testWidgets(
+    '좋아요의 답보다 먼저 새로 고친 피드에 더 큰 수가 왔으면, 늦게 온 답으로 카드의 수를 줄이지 않는다 (JM-127)',
+    (tester) async {
+      final server = await showFeedForLike(tester);
+      final answer = await likeAndGoBack(tester, server);
+
+      // 그사이 다른 사람들의 좋아요까지 7
+      server.answerJson(
+        'GET /api/posts?page=1',
+        feedPageJson([
+          feedPostJson(203, likes: 7, comments: 1, views: 11),
+          feedPostJson(204, likes: 4, comments: 1, views: 11),
+        ]),
+      );
+      await tester.fling(find.byType(ListView), const Offset(0, 1500), 1000);
+      await tester.pumpAndSettle();
+      expect(statsLabeled('좋아요 7, 댓글 1, 조회 11'), findsOneWidget);
+
+      answer.complete(jsonResponse({'likeCount': 6}));
+      await tester.pumpAndSettle();
+      expect(statsLabeled('좋아요 7, 댓글 1, 조회 11'), findsOneWidget);
+    },
+  );
 }

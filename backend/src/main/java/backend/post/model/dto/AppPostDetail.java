@@ -15,6 +15,7 @@ import backend.post.model.entity.Post;
 // imagePath: 큰 사진의 경로 (/images/파일이름). 사진을 가린 글(JM-80)은 null이고 photoHeld가 true다
 // createdAt: 올린 시각 (AppPostCard와 같다: UTC의 ISO-8601, 초까지)
 // viewCount: 웹 조회수 (JM-72). 앱에서 연 것은 여기에 더하지 않고 따로 센다 (app_post_views, 기획서 19.3)
+// likeCount: 좋아요 수 (JM-59, 웹 상세의 "좋아요 N"과 같은 값). 앱 상세의 좋아요 단추에 보인다 (JM-127). 누르는 것은 웹과 같은 POST /api/posts/{id}/like
 // analysis: 분석 결과. 분석 기록이 없는 옛날 글은 null
 // 보내지 않는 값 (기획서 19.2): 비밀번호 해시, 위치(글과 다른 표에 있다), 사진의 촬영 시각, 분석의 내부 값(모델, 토큰, 걸린 시간, 오류 내용)
 public record AppPostDetail(
@@ -25,6 +26,7 @@ public record AppPostDetail(
         boolean photoHeld ,
         Instant createdAt ,
         int viewCount ,
+        int likeCount ,
         Analysis analysis) {
 
     // 분석 결과: 웹 상세 화면과 같은 값이다 (FoodAnalysisService.getView). 확정 칸의 재료(후보, 직접 적기를 쓸 수 있는지)는
@@ -68,6 +70,7 @@ public record AppPostDetail(
                 photoHeld ,
                 post.getCreatedAt().truncatedTo(ChronoUnit.SECONDS) ,
                 post.getViewCount() ,
+                post.getLikeCount() ,
                 analysis == null ? null : Analysis.of(analysis));
     }
 }

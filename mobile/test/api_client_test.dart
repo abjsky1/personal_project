@@ -93,6 +93,48 @@ void main() {
     );
   });
 
+  test('좋아요: POST로 보내고 서버가 센 수를 돌려준다 (JM-127)', () async {
+    final server = FakeServer();
+    server.answerJson('POST /api/posts/203/like', {'likeCount': 6});
+    final api = ApiClient(baseUrl: 'https://test', client: server.client());
+
+    expect(await api.like(203), 6);
+    expect(server.received, ['POST /api/posts/203/like']);
+  });
+
+  test('좋아요가 한 글에 몰리면 429 ApiException, 없는 글이면 404 (JM-127)', () async {
+    final server = FakeServer();
+    server.answerJson('POST /api/posts/1/like', {
+      'code': 'TOO_MANY_LIKES',
+      'message': '이 글에 좋아요가 한꺼번에 너무 많이 눌렸습니다. 잠시 후 다시 눌러 주세요.',
+      'traceId': 'abc',
+    }, status: 429);
+    server.answerJson('POST /api/posts/2/like', {
+      'code': 'POST_NOT_FOUND',
+      'message': '게시글을 찾을 수 없습니다.',
+      'traceId': 'abc',
+    }, status: 404);
+    final api = ApiClient(baseUrl: 'https://test', client: server.client());
+
+    await expectLater(
+      api.like(1),
+      throwsA(
+        isA<ApiException>()
+            .having((error) => error.tooMany, 'tooMany', isTrue)
+            .having((error) => error.notFound, 'notFound', isFalse)
+            .having((error) => error.code, 'code', 'TOO_MANY_LIKES'),
+      ),
+    );
+    await expectLater(
+      api.like(2),
+      throwsA(
+        isA<ApiException>()
+            .having((error) => error.notFound, 'notFound', isTrue)
+            .having((error) => error.tooMany, 'tooMany', isFalse),
+      ),
+    );
+  });
+
   test('앱 조회 기록은 실패해도 던지지 않는다 (화면과 상관없는 기록)', () async {
     final api = ApiClient(
       baseUrl: 'https://test',

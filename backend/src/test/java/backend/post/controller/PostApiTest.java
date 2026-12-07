@@ -245,12 +245,14 @@ class PostApiTest {
 
         Map<String,Object> root = detail.read("$");
         // 보내는 값은 이것뿐이다 (비밀번호 해시, 위치, 촬영 시각은 없다)
-        assertThat(root).containsOnlyKeys("id" , "nickname" , "memo" , "imagePath" , "photoHeld" , "createdAt" , "viewCount" , "analysis");
+        assertThat(root).containsOnlyKeys("id" , "nickname" , "memo" , "imagePath" , "photoHeld" , "createdAt" , "viewCount" , "likeCount" ,
+                "analysis");
         assertThat(root).containsEntry("nickname" , "앱시험")
                 .containsEntry("memo" , "앱으로 보는 글")
                 .containsEntry("imagePath" , "/images/" + post.getImageKey())
                 .containsEntry("photoHeld" , false)
-                .containsEntry("viewCount" , 0);
+                .containsEntry("viewCount" , 0)
+                .containsEntry("likeCount" , 0);
         assertThat(decimal(root.get("id")).longValue()).isEqualTo(post.getId());
         assertUtcSeconds((String) root.get("createdAt") , post.getCreatedAt());
 
@@ -286,6 +288,28 @@ class PostApiTest {
         assertThat(detail.read("$.analysis.foods[1].ai.name" , String.class)).isEqualTo("김치");
         Map<String,Object> removed = detail.read("$.analysis.foods[1]");
         assertThat(removed).containsEntry("confirmed" , null);
+    }
+
+    // 상세의 좋아요 수 (JM-127): 웹 상세의 "좋아요 N"과 같은 값을 주고, 좋아요를 누른 뒤에는 오른 수를 준다.
+    // 좋아요와 조회수를 다르게 해서(좋아요 2, 조회 1) 두 칸이 서로 바뀌면 틀린다
+    @Test
+    void 글_하나는_웹_상세와_같은_좋아요_수를_주고_누른_뒤에는_오른_수를_준다() throws Exception{
+        Post post = savePost();
+        postRepository.incrementLikeCount(post.getId() , PostStatus.ACTIVE);
+        postRepository.incrementLikeCount(post.getId() , PostStatus.ACTIVE);
+        postRepository.incrementViewCount(post.getId() , PostStatus.ACTIVE);
+
+        Map<String,Object> detail = json(get("/api/posts/" + post.getId())).read("$");
+
+        assertThat(detail).containsEntry("likeCount" , 2).containsEntry("viewCount" , 1);
+        // 웹 상세 화면이 쓰는 값과 같다 (조회수는 올리지 않고 읽기만)
+        assertThat(detail).containsEntry("likeCount" , postService.getDetail(post.getId() , false).likeCount());
+
+        // 앱도 웹과 같은 API로 누른다 (JM-59): 누른 뒤의 수를 답하고, 다시 받은 상세도 그 수다
+        mockMvc.perform(post("/api/posts/" + post.getId() + "/like"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.likeCount").value(3));
+        assertThat(json(get("/api/posts/" + post.getId())).read("$.likeCount" , Integer.class)).isEqualTo(3);
     }
 
     @Test
