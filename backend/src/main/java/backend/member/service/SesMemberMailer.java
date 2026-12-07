@@ -110,10 +110,50 @@ public class SesMemberMailer implements MemberMailer {
     public void sendLoginBlocked(String email){
         send(MailKind.LOGIN_BLOCKED , email , "[찍먹] 비밀번호를 10번 틀려 로그인을 막았어요" ,
                 "찍먹 계정의 비밀번호가 10번 틀려서, 비밀번호로 로그인하는 것을 막았어요.\n\n"
-                        + "새 비밀번호를 정하면 다시 로그인할 수 있어요. 로그인 화면에서 비밀번호 찾기를 눌러 주세요.\n"
-                        + SITE + "/login\n\n"
-                        + "이미 로그인해 둔 기기는 그대로 쓸 수 있어요.\n"
+                        + "새 비밀번호를 정하면 다시 로그인할 수 있어요. 아래 비밀번호 찾기에서 아이디와 이메일을 넣어 주세요.\n"
+                        + SITE + "/find/password\n\n"
+                        + "이미 로그인해 둔 기기는 그대로 쓸 수 있어요. 새 비밀번호를 정하면 그 기기들도 로그아웃돼요.\n"
                         + "본인이 틀린 것이 아니라면 다른 사람이 비밀번호를 맞혀 보려 한 것일 수 있어요. 새 비밀번호는 다른 곳에서 쓰지 않는 것으로 정해 주세요.");
+    }
+
+    @Override
+    public void sendLoginId(String email , String loginId){
+        // 아이디는 제목에 넣지 않는다 (휴대폰 잠금 화면의 알림에 보이지 않게)
+        send(MailKind.FIND_ID , email , "[찍먹] 아이디 찾기" ,
+                "이 이메일로 가입한 찍먹 아이디: " + loginId + "\n\n"
+                        + "이 아이디로 로그인해 주세요.\n"
+                        + SITE + "/login\n\n"
+                        + "비밀번호가 기억나지 않으면 비밀번호 찾기에서 새로 정할 수 있어요.\n"
+                        + SITE + "/find/password\n\n"
+                        + "아이디 찾기를 한 적이 없다면 이 메일은 지워 주세요. 계정은 그대로예요.");
+    }
+
+    @Override
+    public void sendNoAccountForId(String email){
+        send(MailKind.FIND_ID_NONE , email , "[찍먹] 이 이메일로 가입한 계정이 없어요" ,
+                "이 이메일로 찍먹 아이디 찾기 요청이 있었는데, 이 이메일로 가입한 계정이 없어요.\n\n"
+                        + "다른 이메일로 가입했을 수 있어요. 아이디 찾기에서 다른 이메일을 넣어 보세요.\n"
+                        + SITE + "/find/id\n\n"
+                        + "아이디 찾기를 한 적이 없다면 이 메일은 지워 주세요. 다른 사람이 이메일을 잘못 적었을 수 있어요.");
+    }
+
+    @Override
+    public void sendPasswordCode(String email , String code){
+        // 가입 코드와 달리 코드를 제목에 넣지 않고, 본문도 안내를 먼저 쓰고 코드는 아래에 둔다:
+        // 휴대폰 잠금 화면의 알림(제목과 본문 첫머리)만 보고 남이 비밀번호를 바꿀 수 없게
+        send(MailKind.PASSWORD_CODE , email , "[찍먹] 비밀번호 찾기 코드" ,
+                "찍먹 비밀번호 찾기 요청이 있었어요. 비밀번호 찾기 화면에 아래 코드를 넣으면 새 비밀번호를 정할 수 있어요. 코드는 10분 동안 쓸 수 있어요.\n\n"
+                        + "코드: " + code + "\n\n"
+                        + "비밀번호 찾기를 한 적이 없다면 이 메일은 지워 주세요. 코드를 넣지 않으면 비밀번호는 그대로예요. 코드는 누구에게도 알려 주지 마세요.");
+    }
+
+    @Override
+    public void sendNoAccountForPassword(String email){
+        send(MailKind.PASSWORD_NONE , email , "[찍먹] 비밀번호 찾기: 맞는 계정이 없어요" ,
+                "이 이메일로 찍먹 비밀번호 찾기 요청이 있었는데, 넣은 아이디와 이 이메일이 함께 맞는 계정이 없어요.\n\n"
+                        + "아이디가 기억나지 않으면 아이디 찾기에서 이메일로 받을 수 있어요.\n"
+                        + SITE + "/find/id\n\n"
+                        + "비밀번호 찾기를 한 적이 없다면 이 메일은 지워 주세요. 다른 사람이 이메일을 잘못 적었을 수 있어요.");
     }
 
     // 관리자 화면의 메일 시험. 받는 곳은 시뮬레이터뿐이다. SES가 받았으면 true

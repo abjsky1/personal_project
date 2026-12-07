@@ -17,6 +17,8 @@ public final class MemberCookies {
     public static final String LOGIN = "jm_login";
     // 가입표: 코드를 기다리는 가입 (SignupService)
     public static final String SIGNUP = "jm_signup";
+    // 찾기표: 진행 중인 비밀번호 찾기 (FindAccountService)
+    public static final String RESET = "jm_reset";
     // form을 우리 화면에서 보냈는지 확인하는 값 (MemberPageInterceptor)
     public static final String FORM = "jm_form";
 

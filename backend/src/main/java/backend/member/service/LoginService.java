@@ -58,8 +58,9 @@ public class LoginService {
     public enum Outcome { OK, WRONG, LOCKED }
 
     // memberId: OK일 때만. 로그인을 만드는 것(start)은 부른 쪽이 이 브라우저의 앞 로그인을 끝낸 뒤에 한다 (기록이 로그아웃, 로그인 차례로 남게)
+    // passwordHash: OK일 때만. 넣은 비밀번호와 맞춰 본 해시. 로그인을 만들 때 그사이 비밀번호가 바뀌지 않았는지 이것으로 본다
     // left: WRONG일 때 막히기까지 남은 횟수. 없는 아이디면 알 수 없어서 -1
-    public record Result(Outcome outcome , Long memberId , int left) {
+    public record Result(Outcome outcome , Long memberId , String passwordHash , int left) {
     }
 
     // 아이디와 비밀번호를 확인한다. requester: 기록에 남길 IP와 User-Agent
@@ -72,13 +73,13 @@ public class LoginService {
             passwordEncoder.matches(given , nobodyHash);
             // 넣은 아이디는 남기지 않는다 (남의 아이디나 비밀번호를 아이디 칸에 잘못 넣는 일이 있다)
             userEventRecorder.record(UserEventType.LOGIN_WRONG , null , requester);
-            return new Result(Outcome.WRONG , null , -1);
+            return new Result(Outcome.WRONG , null , null , -1);
         }
         Member member = found.get();
         if(memberRepository.takeAttempt(member.getId() , MAX_FAILURES) == 0){
             log.warn("Member login refused, blocked: memberId={}" , member.getId());
             userEventRecorder.record(UserEventType.LOGIN_REFUSED , member.getId() , requester);
-            return new Result(Outcome.LOCKED , null , 0);
+            return new Result(Outcome.LOCKED , null , null , 0);
         }
         if(!passwordEncoder.matches(given , member.getPasswordHash())){
             // 열 번째로 틀린 요청 하나만 막은 때를 적고 메일을 보낸다. 같이 온 다른 요청은 막혔다는 답만 받는다
@@ -86,18 +87,18 @@ public class LoginService {
                 log.warn("Member login blocked after {} failures: memberId={}" , MAX_FAILURES , member.getId());
                 userEventRecorder.record(UserEventType.LOGIN_BLOCKED , member.getId() , requester);
                 mailer.sendLoginBlocked(member.getEmail());
-                return new Result(Outcome.LOCKED , null , 0);
+                return new Result(Outcome.LOCKED , null , null , 0);
             }
             int left = MAX_FAILURES - memberRepository.failedLoginsOf(member.getId());
             log.warn("Member login failed: memberId={}, left={}" , member.getId() , left);
             userEventRecorder.record(UserEventType.LOGIN_WRONG , member.getId() , requester);
-            return left <= 0 ? new Result(Outcome.LOCKED , null , 0) : new Result(Outcome.WRONG , null , left);
+            return left <= 0 ? new Result(Outcome.LOCKED , null , null , 0) : new Result(Outcome.WRONG , null , null , left);
         }
         memberRepository.loginSucceeded(member.getId() , Instant.now());
-        return new Result(Outcome.OK , member.getId() , MAX_FAILURES);
+        return new Result(Outcome.OK , member.getId() , member.getPasswordHash() , MAX_FAILURES);
     }
 
-    // 로그인을 하나 만들고 쿠키에 넣을 값을 돌려준다 (가입을 마친 바로 뒤에도 부른다)
+    // 로그인을 하나 만들고 쿠키에 넣을 값을 돌려준다 (가입을 마친 바로 뒤와 비밀번호 찾기로 새 비밀번호를 정한 바로 뒤에 부른다)
     public String start(Long memberId , boolean keep , Requester requester){
         String token = MemberTokens.newToken();
         Instant now = Instant.now();
@@ -105,6 +106,23 @@ public class LoginService {
         log.info("Member logged in: memberId={}" , memberId);
         userEventRecorder.record(UserEventType.LOGIN , memberId , requester);
         return token;
+    }
+
+    // 비밀번호로 로그인한 뒤에 부른다: 비밀번호가 맞춰 본 해시 그대로일 때만 로그인을 만든다. 그사이 바뀌었으면 비어 있다
+    // 비밀번호를 맞춰 보는 0.1초쯤 사이에 비밀번호 찾기가 새 비밀번호를 정하고 로그인을 모두 지우면,
+    // 옛 비밀번호로 만든 로그인이 그 뒤에 들어가 살아남을 수 있다. 그래서 "해시가 같으면 넣기"를 SQL 한 문장으로 한다
+    public Optional<String> start(Long memberId , String passwordHash , boolean keep , Requester requester){
+        String token = MemberTokens.newToken();
+        Instant now = Instant.now();
+        if(memberLoginRepository.insertIfPasswordIs(memberId , passwordHash , MemberTokens.sha256(token) , now ,
+                now.plus(keep ? KEEP : SHORT)) == 0){
+            log.warn("Member login dropped, password changed meanwhile: memberId={}" , memberId);
+            userEventRecorder.record(UserEventType.LOGIN_WRONG , memberId , requester);
+            return Optional.empty();
+        }
+        log.info("Member logged in: memberId={}" , memberId);
+        userEventRecorder.record(UserEventType.LOGIN , memberId , requester);
+        return Optional.of(token);
     }
 
     // 쿠키 값으로 로그인한 회원을 찾는다

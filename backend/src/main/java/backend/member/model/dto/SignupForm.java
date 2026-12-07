@@ -11,15 +11,18 @@ import jakarta.validation.constraints.Size;
 // 가입 화면의 form에서 보낸 값 (기획서 20.7)
 public class SignupForm {
 
+    // 이메일 모양 (아이디 찾기와 비밀번호 찾기의 form도 쓴다)
+    // 영문, 숫자와 몇 가지 기호만 받는다. 모양이 비슷한 다른 나라 글자로 남의 이메일처럼 보이게 만드는 것을 막는다
+    // [^...]{1,64}@: 앞부분 / (이름.)+이름: 도메인은 점이 하나 이상
+    public static final String EMAIL = "[A-Za-z0-9._%+\\-]{1,64}@([A-Za-z0-9]([A-Za-z0-9\\-]*[A-Za-z0-9])?\\.)+[A-Za-z]{2,}";
+
     @NotNull(message = "아이디를 입력해 주세요.")
     @Pattern(regexp = "[a-z0-9]{4,20}" , message = "아이디는 영문 소문자와 숫자 4~20자로 정해 주세요.")
     private String loginId;
 
-    // 영문, 숫자와 몇 가지 기호만 받는다. 모양이 비슷한 다른 나라 글자로 남의 이메일처럼 보이게 만드는 것을 막는다
-    // [^...]{1,64}@: 앞부분 / (이름.)+이름: 도메인은 점이 하나 이상
     @NotNull(message = "이메일을 입력해 주세요.")
     @Size(max = 254 , message = "이메일이 너무 길어요.")
-    @Pattern(regexp = "[A-Za-z0-9._%+\\-]{1,64}@([A-Za-z0-9]([A-Za-z0-9\\-]*[A-Za-z0-9])?\\.)+[A-Za-z]{2,}" , message = "이메일 주소를 확인해 주세요.")
+    @Pattern(regexp = EMAIL , message = "이메일 주소를 확인해 주세요.")
     private String email;
 
     @NotNull(message = "비밀번호는 8자 이상으로 정해 주세요.")

@@ -23,6 +23,10 @@ public enum Screen {
     SIGNUP("/signup"),
     SIGNUP_CODE("/signup/code"),
     LOGIN("/login"),
+    FIND_ID("/find/id"),
+    FIND_PASSWORD("/find/password"),
+    FIND_PASSWORD_CODE("/find/password/code"),
+    FIND_PASSWORD_NEW("/find/password/new"),
     ACCOUNT("/me/account"),
     PRIVACY("/privacy"),
     TERMS("/terms");

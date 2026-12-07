@@ -18,6 +18,8 @@
 	</header>
 
 	<div class="narrow member-page">
+		<%-- 비밀번호 찾기에서 새 비밀번호를 정하고 온 때 --%>
+		<c:if test="${not empty accountNotice}"><p class="notice" role="status"><c:out value="${accountNotice}" /></p></c:if>
 		<p class="account-name"><strong><c:out value="${loginMember.nickname}" /></strong> 님</p>
 		<form action="/logout" method="post">
 			<input type="hidden" name="_csrf" value="${csrf}">

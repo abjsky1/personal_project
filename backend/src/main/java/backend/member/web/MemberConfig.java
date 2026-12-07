@@ -18,6 +18,7 @@ public class MemberConfig implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry){
         registry.addInterceptor(loginMemberInterceptor).addPathPatterns("/**").excludePathPatterns(VisitConfig.EXCLUDED);
-        registry.addInterceptor(memberPageInterceptor).addPathPatterns("/signup" , "/signup/**" , "/login" , "/logout" , "/me" , "/me/**");
+        registry.addInterceptor(memberPageInterceptor).addPathPatterns("/signup" , "/signup/**" , "/login" , "/logout" , "/find/**" , "/me" ,
+                "/me/**");
     }
 }

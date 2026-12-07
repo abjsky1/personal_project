@@ -18,6 +18,7 @@ import backend.mail.model.entity.MailKind;
 import backend.mail.model.repository.MailEventRepository;
 import backend.mail.service.MailEventRecorder;
 import backend.member.model.repository.MemberLoginRepository;
+import backend.member.model.repository.PasswordResetRepository;
 import backend.member.model.repository.PendingSignupRepository;
 import backend.member.service.MemberCleaner;
 import backend.userevent.model.repository.UserEventRepository;
@@ -38,6 +39,9 @@ class MailEventsDbTest {
 
     @Autowired
     private PendingSignupRepository pendingSignupRepository;
+
+    @Autowired
+    private PasswordResetRepository passwordResetRepository;
 
     @Autowired
     private MemberLoginRepository memberLoginRepository;
@@ -86,7 +90,8 @@ class MailEventsDbTest {
         jdbcTemplate.update("UPDATE mail_events SET created_at = created_at - INTERVAL 364 DAY WHERE ses_message_id = 'jmtest-almost'");
 
         // 운영에서 한 시간마다 도는 지우기를 직접 부른다 (테스트에서는 일정이 꺼져 있다)
-        new MemberCleaner(pendingSignupRepository , memberLoginRepository , userEventRepository , mailEventRepository).clean();
+        new MemberCleaner(pendingSignupRepository , passwordResetRepository , memberLoginRepository , userEventRepository , mailEventRepository)
+                .clean();
 
         assertThat(mailEventRepository.findTop50ByOrderByIdDesc()).extracting(MailEvent::getSesMessageId)
                 .contains("jmtest-new" , "jmtest-almost").doesNotContain("jmtest-old");
