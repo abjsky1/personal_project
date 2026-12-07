@@ -1,5 +1,5 @@
 // 서버가 JSON으로 준 값을 담는 클래스들 (JM-90, 기획서 13절 JSON API 표)
-// 칸 이름은 서버의 record(AppFeedPage, AppPostCard, AppPostDetail)와 같다
+// 칸 이름은 서버의 record(AppFeedPage, AppPostCard, AppPostDetail, AppCommentPage, AppComment)와 같다
 // 분석 상태(status)와 확정 방식(confirmMode), 음식을 어떻게 했는지(change)는 서버가 보낸 글자 그대로 둔다 (웹 화면의 JSP와 같은 글자로 견준다)
 
 // JSON의 숫자는 225처럼 정수로도, 212.4처럼 소수로도 오므로 double로 맞춘다. 값이 없으면 null
@@ -351,6 +351,73 @@ class TagItem {
     return TagItem(
       value: json['value'] as String,
       label: json['label'] as String,
+    );
+  }
+}
+
+// GET /api/posts/{id}/comments?cursor=N의 답 (JM-128, 웹 글 상세의 댓글 칸과 같은 값)
+class CommentPage {
+  CommentPage({
+    required this.comments,
+    required this.nextCursor,
+    required this.totalCount,
+  });
+
+  // 이 쪽의 댓글 (오래된 순, 20개까지). 답글은 댓글마다 replies 안에 있다
+  final List<PostComment> comments;
+  // 다음 쪽을 받을 때 보낼 위치 (이 쪽 마지막 댓글의 번호). 더 없으면 null이고, 그때는 "댓글 더 보기"를 감춘다
+  final int? nextCursor;
+  // 이 글의 살아 있는 댓글 수 (답글 포함, 웹의 "댓글 N개")
+  final int totalCount;
+
+  factory CommentPage.fromJson(Map<String, dynamic> json) {
+    final comments = json['comments'] as List<dynamic>;
+    return CommentPage(
+      comments: comments
+          .map(
+            (comment) => PostComment.fromJson(comment as Map<String, dynamic>),
+          )
+          .toList(),
+      nextCursor: (json['nextCursor'] as num?)?.toInt(),
+      totalCount: (json['totalCount'] as num).toInt(),
+    );
+  }
+}
+
+// 댓글이나 답글 하나 (웹의 댓글 하나와 같은 값)
+class PostComment {
+  PostComment({
+    required this.id,
+    required this.nickname,
+    required this.content,
+    required this.createdAt,
+    required this.deletedMessage,
+    required this.replies,
+  });
+
+  final int id;
+  // 닉네임, 내용, 단 시각 (서버는 UTC로 보낸다. 화면에서 휴대폰의 시간대로 바꾼다). 지운 댓글은 셋 다 null이다
+  final String? nickname;
+  final String? content;
+  final DateTime? createdAt;
+  // 지운 댓글이면 내용 대신 보여 줄 안내 글 (웹과 같은 글, 예: "작성자에 의해 삭제된 댓글입니다."), 살아 있는 댓글이면 null
+  // 지운 댓글은 답글이 남아 있을 때만 이 글로 자리를 지킨다
+  final String? deletedMessage;
+  // 이 댓글에 달린 답글 (오래된 순). 답글은 한 단계만이라 답글의 replies는 비어 있다
+  final List<PostComment> replies;
+
+  factory PostComment.fromJson(Map<String, dynamic> json) {
+    final createdAt = json['createdAt'] as String?;
+    final replies = json['replies'] as List<dynamic>? ?? [];
+    return PostComment(
+      id: (json['id'] as num).toInt(),
+      nickname: json['nickname'] as String?,
+      content: json['content'] as String?,
+      createdAt: createdAt == null ? null : DateTime.parse(createdAt),
+      deletedMessage: json['deletedMessage'] as String?,
+      replies: replies
+          .map((reply) => PostComment.fromJson(reply as Map<String, dynamic>))
+          .toList(),
     );
   }
 }

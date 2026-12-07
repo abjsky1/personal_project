@@ -15,12 +15,16 @@ public record CommentView(Long id , Long parentId , String nickname , String con
     private static final DateTimeFormatter TIME_FORMAT =
             DateTimeFormatter.ofPattern("M월 d일 HH:mm").withZone(ZoneId.of("Asia/Seoul"));
 
+    // 지운 댓글 자리에 보여 줄 안내 글. 앱의 댓글(AppComment, JM-128)도 같은 글을 보낸다
+    static final String DELETED_BY_AUTHOR_MESSAGE = "작성자에 의해 삭제된 댓글입니다.";
+    static final String DELETED_BY_ADMIN_MESSAGE = "관리자에 의해 삭제된 댓글입니다.";
+
     public static CommentView from(Comment comment , List<CommentView> replies){
         return switch(comment.getStatus()){
             case ACTIVE -> new CommentView(comment.getId() , comment.getParentId() , comment.getNickname() , comment.getContent() ,
                     TIME_FORMAT.format(comment.getCreatedAt()) , null , replies);
-            case DELETED_BY_AUTHOR -> deleted(comment , "작성자에 의해 삭제된 댓글입니다." , replies);
-            case DELETED_BY_ADMIN -> deleted(comment , "관리자에 의해 삭제된 댓글입니다." , replies);
+            case DELETED_BY_AUTHOR -> deleted(comment , DELETED_BY_AUTHOR_MESSAGE , replies);
+            case DELETED_BY_ADMIN -> deleted(comment , DELETED_BY_ADMIN_MESSAGE , replies);
         };
     }
 

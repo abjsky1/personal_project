@@ -10,6 +10,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import backend.comment.model.dto.AppComment;
+import backend.comment.model.dto.AppCommentPage;
 import backend.comment.model.dto.CommentCount;
 import backend.comment.model.dto.CommentCreateForm;
 import backend.comment.model.dto.CommentPage;
@@ -62,24 +64,23 @@ public class CommentService {
     // 한 글의 댓글 목록. cursor가 없으면 처음부터, 있으면 그 번호 다음 댓글부터 (오래된 순)
     @Transactional(readOnly = true)
     public CommentPage getComments(Long postId , Long cursor){
-        // 처음이면 "0보다 큰 번호" = 첫 댓글부터
-        long after = (cursor == null) ? 0 : cursor;
-
-        // 21개를 가져와 21번째가 있으면 "더 보기"를 보여 준다 (PostService.getFeed와 같은 방식)
-        List<Comment> comments = commentRepository.findTopLevelForPage(
-                postId , PostStatus.ACTIVE , after , Limit.of(PAGE_SIZE + 1));
-
-        boolean hasNext = comments.size() > PAGE_SIZE;
-        List<Comment> pageComments = hasNext ? comments.subList(0 , PAGE_SIZE) : comments;
-        Long nextCursor = hasNext ? pageComments.get(pageComments.size() - 1).getId() : null;
-
-        Map<Long,List<CommentView>> replies = repliesOf(pageComments);
-        List<CommentView> views = pageComments.stream()
-                .map(comment -> CommentView.from(comment , replies.getOrDefault(comment.getId() , List.of())))
+        LoadedPage loaded = loadPage(postId , cursor);
+        List<CommentView> views = loaded.comments().stream()
+                .map(comment -> CommentView.from(comment , replyViews(loaded.repliesOf(comment))))
                 .toList();
+        return new CommentPage(views , loaded.nextCursor() , loaded.totalCount());
+    }
 
-        long totalCount = commentRepository.countByPostIdAndStatus(postId , PostStatus.ACTIVE);
-        return new CommentPage(views , nextCursor , totalCount);
+    // 앱의 댓글 목록 (GET /api/posts/{id}/comments, JM-128). 웹과 같은 댓글을 같은 순서, 같은 쪽 크기로 준다.
+    // 웹 상세는 글을 먼저 읽고 없는 글이면 404 화면을 보여 주지만, 앱은 댓글만 따로 부르므로 여기서 글을 확인한다 (POST_NOT_FOUND → 404)
+    @Transactional(readOnly = true)
+    public AppCommentPage getAppComments(Long postId , Long cursor){
+        requireActivePost(postId);
+        LoadedPage loaded = loadPage(postId , cursor);
+        List<AppComment> comments = loaded.comments().stream()
+                .map(comment -> AppComment.from(comment , loaded.repliesOf(comment)))
+                .toList();
+        return new AppCommentPage(comments , loaded.nextCursor() , loaded.totalCount());
     }
 
     // 글 여러 개의 댓글 수를 "글 번호 → 개수" 지도로 돌려준다 (목록 카드용). 댓글이 없는 글은 지도에 없다.
@@ -127,15 +128,47 @@ public class CommentService {
                 form.getContent().strip()));
     }
 
-    // 이번 화면 댓글들의 살아 있는 답글을 "댓글 번호 → 답글들"로 묶는다. 답글이 없는 댓글은 지도에 없다.
-    private Map<Long,List<CommentView>> repliesOf(List<Comment> comments){
+    // 한 쪽에 보여 줄 댓글, 그 답글들("댓글 번호 → 답글들"), 다음 위치, 전체 수.
+    // 웹(CommentView)과 앱(AppComment)이 같은 것을 읽고 모양만 다르게 만든다 (JM-128)
+    private record LoadedPage(List<Comment> comments , Map<Long,List<Comment>> replies , Long nextCursor , long totalCount) {
+
+        // 이 댓글에 달린 살아 있는 답글 (오래된 순). 없으면 빈 목록
+        List<Comment> repliesOf(Comment comment){
+            return replies.getOrDefault(comment.getId() , List.of());
+        }
+    }
+
+    private LoadedPage loadPage(Long postId , Long cursor){
+        // 처음이면 "0보다 큰 번호" = 첫 댓글부터
+        long after = (cursor == null) ? 0 : cursor;
+
+        // 21개를 가져와 21번째가 있으면 "더 보기"를 보여 준다 (PostService.getFeed와 같은 방식)
+        List<Comment> comments = commentRepository.findTopLevelForPage(
+                postId , PostStatus.ACTIVE , after , Limit.of(PAGE_SIZE + 1));
+
+        boolean hasNext = comments.size() > PAGE_SIZE;
+        List<Comment> pageComments = hasNext ? comments.subList(0 , PAGE_SIZE) : comments;
+        Long nextCursor = hasNext ? pageComments.get(pageComments.size() - 1).getId() : null;
+
+        long totalCount = commentRepository.countByPostIdAndStatus(postId , PostStatus.ACTIVE);
+        return new LoadedPage(pageComments , repliesOf(pageComments) , nextCursor , totalCount);
+    }
+
+    // 웹 화면에 보여 줄 답글들 (답글에는 답글이 없다)
+    private List<CommentView> replyViews(List<Comment> replies){
+        return replies.stream()
+                .map(reply -> CommentView.from(reply , List.of()))
+                .toList();
+    }
+
+    // 이번 쪽 댓글들의 살아 있는 답글을 "댓글 번호 → 답글들"(오래된 순)로 묶는다. 답글이 없는 댓글은 지도에 없다.
+    private Map<Long,List<Comment>> repliesOf(List<Comment> comments){
         if(comments.isEmpty()){
             return Map.of();
         }
         List<Long> parentIds = comments.stream().map(Comment::getId).toList();
         return commentRepository.findByParentIdInAndStatusOrderByIdAsc(parentIds , PostStatus.ACTIVE).stream()
-                .collect(Collectors.groupingBy(Comment::getParentId ,
-                        Collectors.mapping(reply -> CommentView.from(reply , List.of()) , Collectors.toList())));
+                .collect(Collectors.groupingBy(Comment::getParentId));
     }
 
     // ACTIVE인 글이 아니면 POST_NOT_FOUND
