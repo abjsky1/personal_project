@@ -4,9 +4,10 @@
 # → 나중에 Jenkins 같은 다른 CI로 옮겨도 같은 명령을 그대로 쓸 수 있다.
 #
 # 흐름 (S4-5 자동 배포)
-#   PR:        backend(빌드, 테스트)만 실행 → 결과가 PR 화면에 표시된다
+#   PR:        backend(빌드, 테스트)와 mobile(앱의 형식, 분석, 테스트)을 함께 실행 → 결과가 PR 화면에 표시된다
 #   main push: backend → image(Docker 이미지를 만들어 GHCR에 올림) → deploy(서버가 그 이미지를 받아 교체)
 #              앱(mobile/)과 문서(docs/)만 바뀌었으면 deploy는 건너뛴다. 서버 코드가 그대로라서 (기획서 19.5절, 2026-12-03)
+#              mobile도 한 번 더 돈다. 서버 이미지에는 앱이 들어가지 않아서 image와 deploy는 mobile을 기다리지 않는다
 #   되돌리기: 서버에서  bash deploy/deploy.sh <예전 커밋 SHA>
 
 # Actions 탭과 PR 화면에 보이는 이름
@@ -26,7 +27,7 @@ permissions:
   contents: read
 
 # job = 따로 실행되는 작업 묶음
-# job마다 따로 가상 머신에서 실행되고, PR 화면에 job별로 검사 결과가 표시된다. (지금은 backend 하나)
+# job마다 따로 가상 머신에서 실행되고, PR 화면에 job별로 검사 결과가 표시된다. (PR에서는 backend와 mobile 둘)
 jobs:
   backend:
     # GitHub이 빌려주는 Ubuntu(리눅스) 가상 머신에서 실행한다.
@@ -71,6 +72,74 @@ jobs:
       - name: 빌드, 테스트
         working-directory: backend
         run: ./gradlew build
+
+  # 앱(mobile/, 플러터)의 검사: 형식, 정적 분석, 테스트 (JM-126, 기획서 19.5절)
+  # backend와 다른 가상 머신에서 같은 때에 돈다. needs가 없어서 서로 기다리지 않는다
+  # 앱을 바꾸지 않은 PR에서도 돈다: 경로로 거르면 그런 PR에는 이 검사가 아예 생기지 않아, 필수 검사로 넣었을 때 머지가 막힌다
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # 맥북과 같은 플러터 (3.50.1, Dart 3.14.0). 플러터를 올릴 때는 아래 SHA-256도 함께 바꾼다
+      FLUTTER_VERSION: 3.50.1
+      # 구글의 릴리스 목록(releases_linux.json)에 적힌 이 판 압축 파일의 SHA-256. 받은 파일이 이와 다르면 멈춘다
+      FLUTTER_SHA256: 4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678
+    # 아래 run 단계는 따로 적지 않으면 mobile/ 폴더에서 실행한다
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+
+      # 플러터 설치: 남이 만든 Action 대신 구글의 공식 압축 파일(1.5GB)을 받아 SHA-256을 확인하고 푼다
+      # GITHUB_PATH에 적은 폴더는 다음 단계부터 명령을 찾는 곳에 더해진다 (flutter, dart를 이름만으로 부를 수 있다)
+      # 받다가 네트워크나 구글 서버가 잠깐 실패하면 세 번까지 다시 받는다 (필수 검사가 되면 한 번의 끊김이 머지를 막아서)
+      - name: 플러터 설치
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 --retry-all-errors -o flutter.tar.xz "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
+          echo "$FLUTTER_SHA256  flutter.tar.xz" | sha256sum -c -
+          tar -xJf flutter.tar.xz
+          rm flutter.tar.xz
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+
+      # 사용 통계를 보내지 않게 끄고, 받은 판을 기록에 남긴다
+      - name: 플러터 확인
+        run: |
+          flutter --disable-analytics
+          flutter --version
+
+      # pubspec.lock에 적힌 판 그대로 받는다 (pubspec.yaml과 잠금 파일이 맞지 않으면 멈춘다)
+      - name: 패키지 받기
+        run: flutter pub get --enforce-lockfile
+
+      # dart format 기본값과 모양이 다른 파일이 있으면 실패한다 (고치지는 않는다. 로컬에서 dart format lib test로 고친다)
+      - name: 형식 검사
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      # analysis_options.yaml의 규칙(flutter_lints)으로 코드를 본다. 오류뿐 아니라 경고와 안내(info)가 하나라도 있으면 실패한다
+      - name: 정적 분석
+        run: flutter analyze
+
+      # 시각을 휴대폰의 시간대로 바꾸는 테스트가 있어서 두 시간대로 돈다: 한국(+9)과 LA(겨울 -8, 여름 -7)
+      # 가상 머신의 기본인 UTC에서는 바꾸기 전과 후가 같아 가려내지 못한다
+      # 시간대 이름이 틀리면 오류 없이 UTC로 돌아 모두 통과하므로, 먼저 시간대가 바뀌었는지 본다
+      # (date와 다트 모두 운영체제의 C 라이브러리로 TZ를 읽는다)
+      - name: 테스트 (한국 시간)
+        env:
+          TZ: Asia/Seoul
+        run: |
+          date +'시간대 %Z %z'
+          test "$(date +%z)" != "+0000"
+          flutter test
+
+      - name: 테스트 (LA 시간)
+        env:
+          TZ: America/Los_Angeles
+        run: |
+          date +'시간대 %Z %z'
+          test "$(date +%z)" != "+0000"
+          flutter test
 
   # ---- 아래 두 job은 main에 push됐을 때만 실행된다 (PR에서는 검사만) ----
 

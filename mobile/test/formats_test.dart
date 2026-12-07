@@ -3,7 +3,7 @@ import 'package:jjikmuk/formats.dart';
 
 // 웹 화면과 같은 글자가 나오는지 본다 (JM-90)
 // 시간대 테스트는 기대하는 글자를 검사할 함수(toLocal)가 아니라 시간대의 차이(timeZoneOffset)로 따로 만든다.
-// UTC 시간대에서 돌리면 바꾸기 전과 후가 같아 가려내지 못하므로, CI에서는 TZ=Asia/Seoul로 돌린다
+// UTC 시간대에서 돌리면 바꾸기 전과 후가 같아 가려내지 못하므로, CI에서는 한국(TZ=Asia/Seoul)과 LA(TZ=America/Los_Angeles) 두 시간대로 돌린다
 void main() {
   group('formatNumber', () {
     test('소수점 아래를 반올림하고 세 자리마다 쉼표를 찍는다', () {
@@ -94,7 +94,7 @@ void main() {
     });
 
     test('해가 바뀐 줄도 휴대폰의 시간대로 가른다', () {
-      // UTC로는 2026년 12월 31일 16시, 한국 시간으로는 2027년 1월 1일 1시다 (CI는 한국 시간으로 돌린다)
+      // UTC로는 2026년 12월 31일 16시, 한국 시간으로는 2027년 1월 1일 1시, LA 시간으로는 12월 31일 8시다 (CI는 두 시간대로 돌린다)
       final utc = DateTime.utc(2026, 12, 31, 16);
       final wall = wallClock(utc);
       final expected = wall.year == 2027
