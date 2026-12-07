@@ -93,10 +93,11 @@ jobs:
 
       # 플러터 설치: 남이 만든 Action 대신 구글의 공식 압축 파일(1.5GB)을 받아 SHA-256을 확인하고 푼다
       # GITHUB_PATH에 적은 폴더는 다음 단계부터 명령을 찾는 곳에 더해진다 (flutter, dart를 이름만으로 부를 수 있다)
+      # 받다가 네트워크나 구글 서버가 잠깐 실패하면 세 번까지 다시 받는다 (필수 검사가 되면 한 번의 끊김이 머지를 막아서)
       - name: 플러터 설치
         working-directory: ${{ runner.temp }}
         run: |
-          curl -fsSL -o flutter.tar.xz "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
+          curl -fsSL --retry 3 --retry-all-errors -o flutter.tar.xz "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
           echo "$FLUTTER_SHA256  flutter.tar.xz" | sha256sum -c -
           tar -xJf flutter.tar.xz
           rm flutter.tar.xz
@@ -122,15 +123,23 @@ jobs:
 
       # 시각을 휴대폰의 시간대로 바꾸는 테스트가 있어서 두 시간대로 돈다: 한국(+9)과 LA(겨울 -8, 여름 -7)
       # 가상 머신의 기본인 UTC에서는 바꾸기 전과 후가 같아 가려내지 못한다
+      # 시간대 이름이 틀리면 오류 없이 UTC로 돌아 모두 통과하므로, 먼저 시간대가 바뀌었는지 본다
+      # (date와 다트 모두 운영체제의 C 라이브러리로 TZ를 읽는다)
       - name: 테스트 (한국 시간)
         env:
           TZ: Asia/Seoul
-        run: flutter test
+        run: |
+          date +'시간대 %Z %z'
+          test "$(date +%z)" != "+0000"
+          flutter test
 
       - name: 테스트 (LA 시간)
         env:
           TZ: America/Los_Angeles
-        run: flutter test
+        run: |
+          date +'시간대 %Z %z'
+          test "$(date +%z)" != "+0000"
+          flutter test
 
   # ---- 아래 두 job은 main에 push됐을 때만 실행된다 (PR에서는 검사만) ----
 
