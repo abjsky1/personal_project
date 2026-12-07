@@ -19,6 +19,9 @@ public interface MemberRepository extends JpaRepository<Member,Long> {
 
     boolean existsByEmail(String email);
 
+    // 아이디 찾기 (이메일은 소문자로 둔다)
+    Optional<Member> findByEmail(String email);
+
     // 글자 규칙(utf8mb4_0900_ai_ci)이 영문 대소문자를 가리지 않는다
     boolean existsByNickname(String nickname);
 
@@ -48,4 +51,10 @@ public interface MemberRepository extends JpaRepository<Member,Long> {
     @Modifying(clearAutomatically = true)
     @Query("update Member m set m.failedLogins = 0, m.lockedAt = null, m.lastLoginAt = :now where m.id = :id")
     int loginSucceeded(@Param("id") Long id , @Param("now") Instant now);
+
+    // 비밀번호 찾기로 새 비밀번호를 정했다: 틀린 횟수와 막은 때도 지운다 (막힌 계정은 이것으로 다시 로그인할 수 있다)
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update Member m set m.passwordHash = :passwordHash, m.failedLogins = 0, m.lockedAt = null where m.id = :id")
+    int resetPassword(@Param("id") Long id , @Param("passwordHash") String passwordHash);
 }

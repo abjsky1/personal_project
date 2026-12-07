@@ -2,16 +2,19 @@ package backend.member;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +28,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import backend.member.model.dto.SignupForm;
 import backend.member.model.entity.Member;
 import backend.member.model.repository.MemberRepository;
+import backend.member.service.FindAccountService;
 import backend.member.service.LoginService;
 import backend.member.service.MemberMailer;
 import backend.member.service.SignupService;
@@ -45,6 +49,9 @@ class MemberRaceTest {
     private SignupService signupService;
 
     @Autowired
+    private FindAccountService findAccountService;
+
+    @Autowired
     private MemberRepository memberRepository;
 
     @Autowired
@@ -62,6 +69,7 @@ class MemberRaceTest {
         jdbcTemplate.update("DELETE l FROM member_logins l JOIN members m ON m.id = l.member_id WHERE m.login_id LIKE 'jmrace%'");
         jdbcTemplate.update("DELETE FROM members WHERE login_id LIKE 'jmrace%'");
         jdbcTemplate.update("DELETE FROM pending_signups WHERE login_id LIKE 'jmrace%'");
+        jdbcTemplate.update("DELETE FROM password_resets WHERE email LIKE 'jmrace%'");
     }
 
     // 비밀번호를 본 뒤에 세면 서른 번이 모두 비밀번호를 대 볼 수 있다
@@ -112,6 +120,50 @@ class MemberRaceTest {
         assertThat(memberRepository.findByLoginId("jmrace3").orElseThrow().getEmail()).isEqualTo("jmrace3b@example.com");
         // 진 쪽의 대기 줄은 지워져서 처음부터 다시 한다
         assertThat(signupService.find(first)).isEmpty();
+    }
+
+    // 새 비밀번호 화면의 단추를 두 번 눌러도 먼저 끝난 쪽만 바꾼다 (FindAccountService.changePassword)
+    @Test
+    void 새_비밀번호를_두_번_눌러도_한_번만_바꾼다() throws Exception{
+        memberRepository.save(new Member("jmrace4" , "jmrace4@example.com" , passwordEncoder.encode(PASSWORD) , "경주다섯"));
+        String ticket = findAccountService.startPasswordFind("jmrace4" , "jmrace4@example.com" , REQUESTER).ticket();
+        ArgumentCaptor<String> code = ArgumentCaptor.forClass(String.class);
+        verify(mailer).sendPasswordCode(eq("jmrace4@example.com") , code.capture());
+        String verified = findAccountService.confirm(ticket , code.getValue()).ticket();
+
+        List<Boolean> done = together(2 , () -> findAccountService.reset(verified , "jjikmuk-5678" , REQUESTER).isPresent());
+
+        assertThat(done).containsExactlyInAnyOrder(true , false);
+        assertThat(passwordEncoder.matches("jjikmuk-5678" , memberRepository.findByLoginId("jmrace4").orElseThrow().getPasswordHash())).isTrue();
+        assertThat(jdbcTemplate.queryForList("SELECT e.type FROM user_events e JOIN members m ON m.id = e.member_id WHERE m.login_id = 'jmrace4'"
+                + " ORDER BY e.id" , String.class)).containsExactly("PASSWORD_FIND" , "PASSWORD_RESET");
+    }
+
+    // 같은 계정의 찾기 둘(다른 브라우저)이 같이 끝나도 서로 기다리다 멈추지 않고 하나만 바꾼다.
+    // 찾기 줄을 먼저 지우면 둘이 서로의 줄을 기다리는 교착이 생겨 한쪽이 500으로 끝났다 (회원 줄을 먼저 바꿔서 고침)
+    @Test
+    void 같은_계정의_찾기_둘이_같이_끝나도_멈추지_않고_하나만_바꾼다() throws Exception{
+        memberRepository.save(new Member("jmrace5" , "jmrace5@example.com" , passwordEncoder.encode(PASSWORD) , "경주여섯"));
+        String first = findAccountService.startPasswordFind("jmrace5" , "jmrace5@example.com" , REQUESTER).ticket();
+        String second = findAccountService.startPasswordFind("jmrace5" , "jmrace5@example.com" , REQUESTER).ticket();
+        ArgumentCaptor<String> codes = ArgumentCaptor.forClass(String.class);
+        verify(mailer , times(2)).sendPasswordCode(eq("jmrace5@example.com") , codes.capture());
+        List<String> verified = List.of(findAccountService.confirm(first , codes.getAllValues().get(0)).ticket() ,
+                findAccountService.confirm(second , codes.getAllValues().get(1)).ticket());
+        AtomicInteger next = new AtomicInteger();
+
+        // 찾기마다 다른 비밀번호를 정한다 (0번 찾기는 jjikmuk-pass0)
+        List<String> won = together(2 , () -> {
+            int i = next.getAndIncrement();
+            return findAccountService.reset(verified.get(i) , "jjikmuk-pass" + i , REQUESTER).isPresent() ? "jjikmuk-pass" + i : null;
+        });
+
+        assertThat(won).filteredOn(Objects::nonNull).hasSize(1);
+        String password = won.stream().filter(Objects::nonNull).findFirst().orElseThrow();
+        assertThat(passwordEncoder.matches(password , memberRepository.findByLoginId("jmrace5").orElseThrow().getPasswordHash())).isTrue();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM password_resets WHERE email = 'jmrace5@example.com'" , Integer.class)).isZero();
+        assertThat(jdbcTemplate.queryForList("SELECT e.type FROM user_events e JOIN members m ON m.id = e.member_id WHERE m.login_id = 'jmrace5'"
+                + " ORDER BY e.id" , String.class)).containsExactly("PASSWORD_FIND" , "PASSWORD_FIND" , "PASSWORD_RESET");
     }
 
     private String lastCode(){

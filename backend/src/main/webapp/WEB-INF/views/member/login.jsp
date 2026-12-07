@@ -20,6 +20,8 @@
 
 	<form:form modelAttribute="form" action="/login" method="post" cssClass="narrow member-page" data-wait="확인하는 중…">
 		<input type="hidden" name="_csrf" value="${csrf}">
+		<%-- 비밀번호 찾기를 이미 마친 찾기표로 다시 왔을 때의 안내 (FindAccountController) --%>
+		<c:if test="${not empty loginNotice}"><p class="notice" role="status"><c:out value="${loginNotice}" /></p></c:if>
 
 		<label for="loginId">아이디</label>
 		<form:input path="loginId" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" />
@@ -35,6 +37,7 @@
 		<c:if test="${not empty loginError}"><p class="error" role="alert"><c:out value="${loginError}" /></p></c:if>
 		<button type="submit">로그인</button>
 		<p class="form-links">처음이세요? <a href="/signup">회원가입</a></p>
+		<p class="form-links"><a href="/find/id">아이디 찾기</a><a href="/find/password">비밀번호 찾기</a></p>
 	</form:form>
 
 	<%@ include file="/WEB-INF/views/common/footer.jspf" %>

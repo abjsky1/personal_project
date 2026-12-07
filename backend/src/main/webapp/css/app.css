@@ -971,6 +971,11 @@ form button {
 	color: #666;
 }
 
+/* 나란히 둔 링크 사이 ("아이디 찾기" "비밀번호 찾기") */
+.form-links a + a {
+	margin-left: 20px;
+}
+
 /* 코드 화면: "~로 6자리 코드를 보냈어요." */
 .code-sent {
 	margin: 0;

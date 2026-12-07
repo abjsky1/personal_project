@@ -48,7 +48,7 @@ class SesMemberMailerTest {
     }
 
     @Test
-    void 이미_가입한_이메일과_로그인_막힘은_코드_없이_로그인_화면_주소를_넣는다(){
+    void 이미_가입한_이메일은_로그인_화면_주소를_로그인_막힘은_비밀번호_찾기_주소를_넣는다(){
         mailer.sendAlreadyMember("member@example.com");
         SendEmailRequest already = sent();
         assertThat(already.emailTags()).containsExactly(MessageTag.builder().name("kind").value("ALREADY_MEMBER").build());
@@ -59,7 +59,42 @@ class SesMemberMailerTest {
         SendEmailRequest blocked = sent();
         assertThat(blocked.emailTags()).containsExactly(MessageTag.builder().name("kind").value("LOGIN_BLOCKED").build());
         assertThat(blocked.content().simple().subject().data()).isEqualTo("[찍먹] 비밀번호를 10번 틀려 로그인을 막았어요");
-        assertThat(blocked.content().simple().body().text().data()).contains("비밀번호 찾기" , "https://jjikmuk.com/login");
+        assertThat(blocked.content().simple().body().text().data()).contains("비밀번호 찾기" , "https://jjikmuk.com/find/password" ,
+                "새 비밀번호를 정하면 그 기기들도 로그아웃돼요");
+    }
+
+    // 아이디와 비밀번호 찾기는 맞는 계정이 있든 없든 한 통씩 간다. 아이디와 비밀번호 찾기 코드는 제목에 넣지 않는다 (잠금 화면 알림)
+    @Test
+    void 아이디와_비밀번호_찾기_메일은_종류마다_꼬리표가_다르다(){
+        mailer.sendLoginId("member@example.com" , "jjikmuk01");
+        SendEmailRequest loginId = sent();
+        assertThat(loginId.emailTags()).containsExactly(MessageTag.builder().name("kind").value("FIND_ID").build());
+        assertThat(loginId.content().simple().subject().data()).isEqualTo("[찍먹] 아이디 찾기");
+        assertThat(loginId.content().simple().body().text().data()).contains("jjikmuk01" , "https://jjikmuk.com/login" ,
+                "https://jjikmuk.com/find/password");
+
+        clearInvocations(ses);
+        mailer.sendNoAccountForId("nobody@example.com");
+        SendEmailRequest noId = sent();
+        assertThat(noId.emailTags()).containsExactly(MessageTag.builder().name("kind").value("FIND_ID_NONE").build());
+        assertThat(noId.content().simple().body().text().data()).contains("가입한 계정이 없어요" , "https://jjikmuk.com/find/id");
+
+        clearInvocations(ses);
+        mailer.sendPasswordCode("member@example.com" , "654321");
+        SendEmailRequest code = sent();
+        assertThat(code.emailTags()).containsExactly(MessageTag.builder().name("kind").value("PASSWORD_CODE").build());
+        assertThat(code.content().simple().subject().data()).isEqualTo("[찍먹] 비밀번호 찾기 코드").doesNotContain("654321");
+        String codeBody = code.content().simple().body().text().data();
+        assertThat(codeBody).contains("코드: 654321" , "10분");
+        // 잠금 화면 알림에 보이는 본문 첫 줄에는 코드가 없다
+        assertThat(codeBody.lines().findFirst().orElseThrow()).doesNotContain("654321");
+
+        clearInvocations(ses);
+        mailer.sendNoAccountForPassword("member@example.com");
+        SendEmailRequest noPassword = sent();
+        assertThat(noPassword.emailTags()).containsExactly(MessageTag.builder().name("kind").value("PASSWORD_NONE").build());
+        assertThat(noPassword.content().simple().body().text().data()).contains("넣은 아이디와 이 이메일이 함께 맞는 계정이 없어요" , "https://jjikmuk.com/find/id")
+                .doesNotContain("코드:");
     }
 
     @Test

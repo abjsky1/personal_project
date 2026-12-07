@@ -1,5 +1,7 @@
 package backend.member.controller;
 
+import java.util.Optional;
+
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -45,8 +47,13 @@ public class LoginController {
             case OK -> {
                 // 이 브라우저에 남아 있던 로그인이 있으면 먼저 끝낸다 (열어 둔 예전 로그인 화면에서 다시 로그인한 경우)
                 loginService.logout(MemberCookies.read(request , MemberCookies.LOGIN) , requester);
-                String token = loginService.start(result.memberId() , form.isKeep() , requester);
-                MemberCookies.write(request , response , MemberCookies.LOGIN , token , form.isKeep() ? LoginService.KEEP : null);
+                Optional<String> token = loginService.start(result.memberId() , result.passwordHash() , form.isKeep() , requester);
+                // 비어 있으면 맞춰 보는 사이 비밀번호 찾기로 비밀번호가 바뀌었다: 옛 비밀번호는 이제 틀린 비밀번호다
+                if(token.isEmpty()){
+                    model.addAttribute("loginError" , "아이디나 비밀번호가 맞지 않아요.");
+                    return "member/login";
+                }
+                MemberCookies.write(request , response , MemberCookies.LOGIN , token.get() , form.isKeep() ? LoginService.KEEP : null);
                 return "redirect:/";
             }
             // 막히기 3번 전부터 남은 횟수를 알린다. 아이디가 있는지 드러나지만, 가입 화면이 이미 "쓰는 아이디"를 알려 준다

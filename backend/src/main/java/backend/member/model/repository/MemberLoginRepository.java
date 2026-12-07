@@ -19,10 +19,26 @@ public interface MemberLoginRepository extends JpaRepository<MemberLogin,Long> {
             + " where m.id = l.memberId and l.tokenHash = :tokenHash and l.expiresAt > :now")
     Optional<LoginMember> findLoginMember(@Param("tokenHash") String tokenHash , @Param("now") Instant now);
 
+    // 회원의 비밀번호 해시가 passwordHash 그대로일 때만 로그인 한 줄을 넣는다. 넣었으면 1, 그사이 비밀번호가 바뀌었으면 0 (LoginService.start)
+    // INSERT ... SELECT는 members 줄을 읽으며 잠근다: 비밀번호를 바꾸는 트랜잭션이 끝나기를 기다렸다가 바뀐 해시를 본다
+    @Transactional
+    @Modifying
+    @Query(value = "INSERT INTO member_logins (member_id, token_hash, created_at, expires_at)"
+            + " SELECT m.id, :tokenHash, :now, :expiresAt FROM members m WHERE m.id = :memberId AND m.password_hash = :passwordHash" ,
+            nativeQuery = true)
+    int insertIfPasswordIs(@Param("memberId") Long memberId , @Param("passwordHash") String passwordHash ,
+            @Param("tokenHash") String tokenHash , @Param("now") Instant now , @Param("expiresAt") Instant expiresAt);
+
     @Transactional
     @Modifying(clearAutomatically = true)
     @Query("delete from MemberLogin l where l.tokenHash = :tokenHash")
     int deleteByTokenHash(@Param("tokenHash") String tokenHash);
+
+    // 한 회원의 로그인을 모두 끝낸다 (비밀번호 찾기로 새 비밀번호를 정했을 때. 남이 로그인해 둔 기기도 끊긴다)
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("delete from MemberLogin l where l.memberId = :memberId")
+    int deleteByMemberId(@Param("memberId") Long memberId);
 
     @Transactional
     @Modifying(clearAutomatically = true)

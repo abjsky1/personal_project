@@ -26,4 +26,24 @@ public class LogMemberMailer implements MemberMailer {
     public void sendLoginBlocked(String email){
         log.info("[개발용 메일] 받는 사람: {}, 비밀번호를 10번 틀려 로그인을 막았습니다. 비밀번호 찾기에서 새 비밀번호를 정해 주세요" , email);
     }
+
+    @Override
+    public void sendLoginId(String email , String loginId){
+        log.info("[개발용 메일] 받는 사람: {}, 아이디: {}" , email , loginId);
+    }
+
+    @Override
+    public void sendNoAccountForId(String email){
+        log.info("[개발용 메일] 받는 사람: {}, 이 이메일로 가입한 계정이 없습니다 (아이디 찾기)" , email);
+    }
+
+    @Override
+    public void sendPasswordCode(String email , String code){
+        log.info("[개발용 메일] 받는 사람: {}, 비밀번호 찾기 코드: {}" , email , code);
+    }
+
+    @Override
+    public void sendNoAccountForPassword(String email){
+        log.info("[개발용 메일] 받는 사람: {}, 넣은 아이디와 이 이메일이 함께 맞는 계정이 없습니다 (비밀번호 찾기)" , email);
+    }
 }

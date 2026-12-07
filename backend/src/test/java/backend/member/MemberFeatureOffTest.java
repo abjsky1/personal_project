@@ -21,10 +21,12 @@ class MemberFeatureOffTest {
 
     @Test
     void 꺼져_있으면_회원_화면은_없는_주소이고_피드는_그대로다() throws Exception{
-        for(String path : new String[] {"/signup", "/signup/code", "/login", "/me/account"}){
+        for(String path : new String[] {"/signup", "/signup/code", "/login", "/me/account", "/find/id", "/find/password",
+                "/find/password/code", "/find/password/new"}){
             mockMvc.perform(get(path)).andExpect(status().isNotFound());
         }
-        for(String path : new String[] {"/signup", "/signup/code", "/signup/code/resend", "/login", "/logout"}){
+        for(String path : new String[] {"/signup", "/signup/code", "/signup/code/resend", "/login", "/logout", "/find/id", "/find/password",
+                "/find/password/code", "/find/password/code/resend", "/find/password/new"}){
             mockMvc.perform(post(path)).andExpect(status().isNotFound());
         }
         mockMvc.perform(get("/")).andExpect(status().isOk()).andExpect(request().attribute("memberOn" , (Object) null));
