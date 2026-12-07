@@ -31,7 +31,7 @@
 				<form:input path="nickname" maxlength="20" autocomplete="nickname" />
 				<c:choose>
 					<c:when test="${not empty nextNickname}"><p class="hint">${nextNickname}부터 다시 바꿀 수 있어요.</p></c:when>
-					<c:otherwise><p class="hint">하루에 한 번 바꿀 수 있어요. 글과 댓글에 보이는 이름이에요.</p></c:otherwise>
+					<c:otherwise><p class="hint">하루에 한 번 바꿀 수 있어요.</p></c:otherwise>
 				</c:choose>
 				<form:errors path="nickname" cssClass="error" element="p" />
 				<button type="submit">닉네임 바꾸기</button>
@@ -43,7 +43,7 @@
 			<form:form modelAttribute="phoneForm" action="/me/account/phone" method="post" data-wait="저장하는 중…">
 				<input type="hidden" name="_csrf" value="${csrf}">
 				<label for="phone" class="sr-only">휴대폰 번호</label>
-				<form:input path="phone" type="tel" maxlength="20" autocomplete="tel" placeholder="010-1234-5678" />
+				<form:input path="phone" type="tel" maxlength="20" autocomplete="tel-national" placeholder="010-1234-5678" />
 				<p class="hint">남에게 보이지 않아요. 비워서 저장하면 지워요.</p>
 				<form:errors path="phone" cssClass="error" element="p" />
 				<form:errors path="phoneValid" cssClass="error" element="p" />

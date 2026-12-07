@@ -13,10 +13,14 @@ public final class DeviceNames {
         }
         String device = deviceOf(userAgent);
         String browser = browserOf(userAgent);
+        if(device.equals("맥") && browser.equals("사파리")){
+            device = "맥 또는 아이패드";
+        }
         return browser.isEmpty() ? device : device + ", " + browser;
     }
 
-    // 아이패드의 사파리는 "Macintosh"라고 보내기도 해서 맥과 가리지 못한다 (iPadOS 13부터)
+    // 아이패드의 사파리는 "Macintosh"라고 보내서 맥과 가리지 못한다 (iPadOS 13부터). 그래서 맥의 사파리는 "맥 또는 아이패드"로 보인다
+    // 모르는 기기가 보이면 비밀번호를 바꾸라고 안내하는 화면이라, 아이패드만 쓰는 사람이 "맥"을 보고 놀라지 않게 (PR 전 검토 12-07)
     private static String deviceOf(String ua){
         if(ua.contains("iPhone")){
             return "아이폰";

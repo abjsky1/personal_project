@@ -5,12 +5,14 @@ import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.flash;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.model;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
@@ -32,11 +34,14 @@ import org.springframework.validation.FieldError;
 
 import backend.member.model.dto.LoginRecord;
 import backend.member.model.entity.Member;
+import backend.member.model.entity.MemberLogin;
 import backend.member.model.repository.MemberLoginRepository;
 import backend.member.model.repository.MemberRepository;
 import backend.member.service.FindAccountService;
 import backend.member.service.LoginService;
+import backend.member.service.MemberLimiter;
 import backend.member.service.MemberMailer;
+import backend.member.service.MemberTokens;
 import backend.member.web.MemberNicknames;
 import backend.post.model.entity.Post;
 import backend.post.model.repository.PostRepository;
@@ -156,12 +161,14 @@ class AccountPagesTest {
         Member member = save("jmacct04" , "jmacct04@example.com" , "계정시험넷");
         Cookie login = login(member);
 
+        // 저장된 번호가 없는데 빈 칸으로 저장하면 지웠다고 하지 않는다
+        phone(login , "").andExpect(flash().attribute("accountNotice" , "저장된 휴대폰 번호가 없어요."));
         phone(login , " 010 1234-5678 ").andExpect(redirectedUrl("/me/account"));
         assertThat(reload(member).getPhone()).isEqualTo("01012345678");
         // 같은 번호를 다시 저장하면 기록을 남기지 않는다
         phone(login , "01012345678").andExpect(redirectedUrl("/me/account"));
 
-        for(String wrong : new String[] {"02-123-4567", "010-12-34", "010-abcd-5678", "+82 10 1234 5678"}){
+        for(String wrong : new String[] {"02-123-4567", "010-12-34", "010-abcd-5678", "+82 10 1234 5678", "010-123-4567"}){
             phone(login , wrong).andExpect(view().name("member/account")).andExpect(model().attributeHasErrors("phoneForm"));
         }
         assertThat(reload(member).getPhone()).isEqualTo("01012345678");
@@ -183,13 +190,19 @@ class AccountPagesTest {
         // 새 비밀번호가 규칙에 맞지 않으면 지금 비밀번호를 보지도 않는다
         password(here , PASSWORD , "short" , "short").andExpect(model().attributeHasFieldErrors("form" , "password"));
         password(here , PASSWORD , "jjikmuk-new-1" , "jjikmuk-new-2").andExpect(model().attributeHasFieldErrors("form" , "passwordSame"));
-        password(here , PASSWORD , "jjikmuk-new-1" , "jjikmuk-new-1").andExpect(redirectedUrl("/me/account"))
-                .andExpect(flash().attribute("accountNotice" , "비밀번호를 바꿨어요. 다른 기기의 로그인은 모두 끊었어요."));
+        // 이 브라우저는 새 쿠키 값을 받는다 (30일 유지로 로그인했으므로 새 쿠키도 30일)
+        String renewed = password(here , PASSWORD , "jjikmuk-new-1" , "jjikmuk-new-1").andExpect(redirectedUrl("/me/account"))
+                .andExpect(flash().attribute("accountNotice" , "비밀번호를 바꿨어요. 다른 기기의 로그인은 모두 끊었어요."))
+                .andExpect(cookie().maxAge("jm_login" , (int) LoginService.KEEP.toSeconds())).andReturn().getResponse().getCookie("jm_login")
+                .getValue();
 
         Member changed = reload(member);
         assertThat(passwordEncoder.matches("jjikmuk-new-1" , changed.getPasswordHash())).isTrue();
         assertThat(changed.getFailedLogins()).isZero();
-        assertThat(loginService.find(here.getValue())).isPresent();
+        // 옛 쿠키 값은 이 브라우저 것이어도 끊긴다: 값이 새어 나가 남이 같은 값으로 로그인해 있어도 비밀번호를 바꾸면 끝난다
+        assertThat(loginService.find(here.getValue())).isEmpty();
+        assertThat(loginService.find(renewed)).isPresent();
+        assertThat(memberLoginRepository.countAlive(member.getId() , Instant.now())).isEqualTo(1);
         assertThat(loginService.find(other.getValue())).isEmpty();
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM password_resets WHERE member_id = ?" , Integer.class , member.getId())).isZero();
         assertThat(loginService.login("jmacct05" , PASSWORD , REQUESTER).outcome()).isEqualTo(LoginService.Outcome.WRONG);
@@ -226,6 +239,9 @@ class AccountPagesTest {
         Cookie phone = cookieOf(loginService.start(member.getId() , true , new Requester("198.51.100.61" , IPHONE)));
         login(member);
         login(someone);
+        // 이미 끝났지만 아직 지워지지 않은 로그인 (MemberCleaner가 한 시간마다 지운다). 화면의 수에도, 끊은 수에도 들지 않는다
+        Instant past = Instant.now().minus(Duration.ofDays(2));
+        memberLoginRepository.save(new MemberLogin(member.getId() , MemberTokens.sha256(MemberTokens.newToken()) , past , past.plus(Duration.ofHours(12))));
         loginService.login("jmacct07" , "wrong-pass" , REQUESTER);
 
         MvcResult page = mockMvc.perform(get("/me/account/logins").cookie(here)).andExpect(status().isOk())
@@ -300,8 +316,8 @@ class AccountPagesTest {
         Post post = postRepository.save(new Post("테스터" , passwordEncoder.encode("1234") , null , "test.jpg" , "test-thumb.jpg" , null));
         int comments = countComments(post);
 
-        // 앞뒤 공백과 영문 대소문자가 달라도 같은 닉네임이다
-        for(String nickname : new String[] {"Jmacct-ten", "  JMACCT-TEN "}){
+        // 앞뒤 공백과 영문 대소문자가 달라도 같은 닉네임이다. 줄바꿈 없는 공백(U+00A0)을 끝에 붙여도 같다
+        for(String nickname : new String[] {"Jmacct-ten", "  JMACCT-TEN ", "Jmacct-ten\u00A0"}){
             mockMvc.perform(post("/posts/" + post.getId() + "/comments").param("nickname" , nickname).param("password" , "1234")
                     .param("content" , "회원 닉네임 시험")).andExpect(flash().attributeExists(BINDING + "commentForm"));
         }
@@ -321,6 +337,23 @@ class AccountPagesTest {
         mockMvc.perform(post("/posts/" + post.getId() + "/comments").param("nickname" , "Jmacct-eleven").param("password" , "1234")
                 .param("content" , "비회원 시험")).andExpect(flash().attributeCount(0));
         assertThat(countComments(post)).isEqualTo(comments + 2);
+    }
+
+    // 바꿀 때마다 남는 기록은 지우지 않으므로, 번호를 넣었다 지웠다 하며 기록을 끝없이 늘리지 못한다
+    @Test
+    void 휴대폰_번호와_비밀번호는_회원마다_하루_20번까지_바꾼다() throws Exception{
+        Member member = save("jmacct12" , "jmacct12@example.com" , "계정시험열둘");
+        Cookie login = login(member);
+        for(int i = 0; i < MemberLimiter.ACCOUNT_CHANGES_PER_DAY; i++){
+            phone(login , i % 2 == 0 ? "010-1111-2222" : "").andExpect(redirectedUrl("/me/account"));
+        }
+        phone(login , "010-3333-4444").andExpect(view().name("member/account"))
+                .andExpect(model().attributeHasFieldErrorCode("phoneForm" , "phone" , "limited"));
+        password(login , PASSWORD , "jjikmuk-new-1" , "jjikmuk-new-1")
+                .andExpect(model().attributeHasFieldErrorCode("form" , "currentPassword" , "limited"));
+        assertThat(reload(member).getPhone()).isNull();
+        assertThat(passwordEncoder.matches(PASSWORD , reload(member).getPasswordHash())).isTrue();
+        assertThat(eventsOf(member.getId()).stream().filter("PHONE_CHANGE"::equals)).hasSize(MemberLimiter.ACCOUNT_CHANGES_PER_DAY);
     }
 
     // 다른 사이트가 보낸 form은 받지 않는다 (계정 화면의 form도)

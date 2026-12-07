@@ -42,6 +42,9 @@ public class AccountController {
     // "12월 8일 18:41" (다음에 닉네임을 바꿀 수 있는 때)
     private static final DateTimeFormatter NEXT = DateTimeFormatter.ofPattern("M월 d일 HH:mm").withZone(ZoneId.of("Asia/Seoul"));
 
+    // 휴대폰 번호와 비밀번호는 회원마다 하루 20번까지 바꾼다 (MemberLimiter.tryAccountChange)
+    static final String LIMITED_TODAY = "오늘은 더 바꿀 수 없어요. 내일 다시 해 주세요.";
+
     private final AccountService accountService;
     private final MemberLimiter memberLimiter;
 
@@ -99,6 +102,9 @@ public class AccountController {
         if(me == null){
             return "redirect:/login";
         }
+        if(!bindingResult.hasErrors() && !memberLimiter.tryAccountChange(me.id())){
+            bindingResult.rejectValue("phone" , "limited" , LIMITED_TODAY);
+        }
         if(bindingResult.hasErrors()){
             Optional<Member> member = accountService.find(me.id());
             NicknameForm nicknameForm = new NicknameForm();
@@ -107,9 +113,11 @@ public class AccountController {
             addNextNickname(member , model);
             return "member/account";
         }
-        accountService.changePhone(me.id() , form.getPhone() , Requester.of(request));
+        boolean changed = accountService.changePhone(me.id() , form.getPhone() , Requester.of(request));
+        boolean empty = PhoneNumbers.digitsOf(form.getPhone()) == null;
+        // 빈 칸으로 저장했는데 지울 번호가 없었으면 "지웠어요"라고 하지 않는다
         redirectAttributes.addFlashAttribute("accountNotice" ,
-                PhoneNumbers.digitsOf(form.getPhone()) == null ? "휴대폰 번호를 지웠어요." : "휴대폰 번호를 저장했어요.");
+                !empty ? "휴대폰 번호를 저장했어요." : changed ? "휴대폰 번호를 지웠어요." : "저장된 휴대폰 번호가 없어요.");
         return "redirect:/me/account";
     }
 
@@ -125,7 +133,7 @@ public class AccountController {
     // 지금 비밀번호를 넣고 새 비밀번호로 바꾼다. 이 브라우저만 남기고 다른 기기의 로그인은 끊는다
     @PostMapping("/me/account/password")
     public String changePassword(@Valid @ModelAttribute("form") ChangePasswordForm form , BindingResult bindingResult ,
-            HttpServletRequest request , RedirectAttributes redirectAttributes){
+            HttpServletRequest request , HttpServletResponse response , RedirectAttributes redirectAttributes){
         LoginMember me = LoginMemberInterceptor.loginMemberOf(request);
         if(me == null){
             return "redirect:/login";
@@ -137,9 +145,15 @@ public class AccountController {
             bindingResult.rejectValue("currentPassword" , "limited" , "너무 자주 했어요. 잠시 후 다시 해 주세요.");
             return "member/account-password";
         }
+        if(!memberLimiter.tryAccountChange(me.id())){
+            bindingResult.rejectValue("currentPassword" , "limited" , LIMITED_TODAY);
+            return "member/account-password";
+        }
         AccountService.Checked checked = accountService.changePassword(me.id() , MemberCookies.read(request , MemberCookies.LOGIN) ,
                 form.getCurrentPassword() , form.getPassword() , Requester.of(request));
         if(checked.outcome() == AccountService.CheckedOutcome.DONE){
+            // 이 브라우저도 새 쿠키 값으로 바꾼다 (옛 값의 로그인은 지워졌다)
+            MemberCookies.write(request , response , MemberCookies.LOGIN , checked.loginToken() , checked.keep() ? LoginService.KEEP : null);
             redirectAttributes.addFlashAttribute("accountNotice" , "비밀번호를 바꿨어요. 다른 기기의 로그인은 모두 끊었어요.");
             return "redirect:/me/account";
         }

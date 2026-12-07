@@ -7,6 +7,7 @@ import java.util.Optional;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -111,8 +112,9 @@ public class SignupService {
         Long memberId;
         try{
             memberId = transactionTemplate.execute(status -> createMember(pending));
-        }catch(DataIntegrityViolationException e){
+        }catch(DataIntegrityViolationException | PessimisticLockingFailureException e){
             // 아이디, 이메일, 닉네임 가운데 하나를 그사이 다른 사람이 가져갔다 (members의 유일 조건)
+            // 탈퇴나 닉네임 바꾸기로 막 풀린 값을 두 사람이 같이 가져가려 하면 MySQL이 교착으로 한쪽을 되돌린다. 그때도 다른 쪽이 가져갔다 (12-07)
             pendingSignupRepository.deleteOne(pending.getId());
             return new Confirm(ConfirmOutcome.TAKEN , null , 0);
         }

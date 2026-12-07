@@ -9,8 +9,8 @@ public final class PhoneNumbers {
     // 칸에 넣을 수 있는 글자: 숫자, 하이픈, 빈칸. 비워 두면 번호를 지운다
     public static final String INPUT = "[0-9\\- ]{0,20}";
 
-    // 숫자만 남긴 뒤의 모양: 010, 011, 016, 017, 018, 019로 시작하는 10 ~ 11자리
-    private static final Pattern MOBILE = Pattern.compile("01[016789][0-9]{7,8}");
+    // 숫자만 남긴 뒤의 모양: 010은 11자리뿐이고, 옛 번호(011, 016, 017, 018, 019)는 10자리나 11자리 (010의 10자리는 PR 전 검토 12-07에 막음)
+    private static final Pattern MOBILE = Pattern.compile("010[0-9]{8}|01[16789][0-9]{7,8}");
 
     private PhoneNumbers(){
     }

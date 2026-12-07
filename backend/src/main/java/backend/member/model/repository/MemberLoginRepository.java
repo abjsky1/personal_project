@@ -40,11 +40,15 @@ public interface MemberLoginRepository extends JpaRepository<MemberLogin,Long> {
     @Query("delete from MemberLogin l where l.memberId = :memberId")
     int deleteByMemberId(@Param("memberId") Long memberId);
 
-    // 이 브라우저(keepHash)만 남기고 한 회원의 로그인을 모두 끝낸다 (계정 화면의 비밀번호 바꾸기와 다른 기기 모두 로그아웃)
+    // 쿠키 값의 해시로 로그인 한 줄을 찾는다 (계정 화면에서 비밀번호를 바꿀 때 이 브라우저의 로그인이 30일 유지였는지 본다)
+    Optional<MemberLogin> findByTokenHash(String tokenHash);
+
+    // 이 브라우저(keepHash)만 남기고 한 회원의 살아 있는 로그인을 모두 끝낸다 (계정 화면의 다른 기기 모두 로그아웃)
+    // 이미 끝난 로그인은 세지 않는다: 끊은 수가 화면의 "로그인해 있는 곳"과 맞게. 끝난 줄은 한 시간마다 MemberCleaner가 지운다
     @Transactional
     @Modifying(clearAutomatically = true)
-    @Query("delete from MemberLogin l where l.memberId = :memberId and l.tokenHash <> :keepHash")
-    int deleteOthers(@Param("memberId") Long memberId , @Param("keepHash") String keepHash);
+    @Query("delete from MemberLogin l where l.memberId = :memberId and l.tokenHash <> :keepHash and l.expiresAt > :now")
+    int deleteOthers(@Param("memberId") Long memberId , @Param("keepHash") String keepHash , @Param("now") Instant now);
 
     // 지금 살아 있는 로그인 수 (계정 화면의 로그인 기록 위에 보인다)
     @Query("select count(l) from MemberLogin l where l.memberId = :memberId and l.expiresAt > :now")

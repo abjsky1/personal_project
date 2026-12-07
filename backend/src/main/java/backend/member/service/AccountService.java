@@ -7,12 +7,14 @@ import java.util.Objects;
 import java.util.Optional;
 
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import backend.member.model.entity.Member;
+import backend.member.model.entity.MemberLogin;
 import backend.member.model.repository.MemberLoginRepository;
 import backend.member.model.repository.MemberRepository;
 import backend.member.model.repository.PasswordResetRepository;
@@ -85,32 +87,44 @@ public class AccountService {
         }catch(DataIntegrityViolationException e){
             // 위에서 본 뒤 같은 닉네임으로 다른 회원이 먼저 바꾸거나 가입했다 (유일 색인이 막는다)
             return NicknameOutcome.TAKEN;
+        }catch(PessimisticLockingFailureException e){
+            // 막 풀린 닉네임(탈퇴나 닉네임 바꾸기로 지워진 색인 칸이 아직 남아 있을 때)을 두 사람이 같이 가져가려 하면
+            // MySQL이 교착으로 보고 한쪽을 되돌린다. 다른 쪽이 가져갔으므로 TAKEN이다 (PR 전 검토 12-07)
+            log.info("Member nickname change lost a lock race: memberId={}" , memberId);
+            return NicknameOutcome.TAKEN;
         }
         log.info("Member nickname changed: memberId={}" , memberId);
         userEventRecorder.record(UserEventType.NICKNAME_CHANGE , memberId , requester);
         return NicknameOutcome.CHANGED;
     }
 
-    // 휴대폰 번호를 바꾼다 (숫자만, 빈 값이면 지운다). 같은 번호면 아무것도 하지 않는다
-    public void changePhone(Long memberId , String phone , Requester requester){
+    // 휴대폰 번호를 바꾼다 (숫자만, 빈 값이면 지운다). 같은 번호면 아무것도 하지 않는다. 바꿨으면 true
+    public boolean changePhone(Long memberId , String phone , Requester requester){
         String digits = PhoneNumbers.digitsOf(phone);
         Optional<Member> found = memberRepository.findById(memberId);
         if(found.isEmpty() || Objects.equals(found.get().getPhone() , digits)){
-            return;
+            return false;
         }
         memberRepository.changePhone(memberId , digits);
         log.info("Member phone changed: memberId={}, empty={}" , memberId , digits == null);
         userEventRecorder.record(UserEventType.PHONE_CHANGE , memberId , requester);
+        return true;
     }
 
     // DONE: 바꿨다(비밀번호) 또는 지웠다(탈퇴) / WRONG: 지금 비밀번호가 틀렸다 / LOCKED: 막혔다 / CHANGED_MEANWHILE: 맞춰 보는 사이 비밀번호가 바뀌었다
     public enum CheckedOutcome { DONE, WRONG, LOCKED, CHANGED_MEANWHILE }
 
     // left: WRONG일 때 막히기까지 남은 횟수
-    public record Checked(CheckedOutcome outcome , int left) {
+    // loginToken, keep: 비밀번호를 바꿨을 때 이 브라우저에 새로 줄 로그인 쿠키 값과 30일 유지인지 (그 밖에는 null, false)
+    public record Checked(CheckedOutcome outcome , int left , String loginToken , boolean keep) {
+
+        public Checked(CheckedOutcome outcome , int left){
+            this(outcome , left , null , false);
+        }
     }
 
-    // 지금 비밀번호를 넣고 새 비밀번호로 바꾼다. 이 브라우저(loginToken)만 남기고 다른 로그인과 비밀번호 찾기를 모두 끊는다
+    // 지금 비밀번호를 넣고 새 비밀번호로 바꾼다. 이 회원의 로그인과 비밀번호 찾기를 모두 끊고, 이 브라우저에는 새 로그인을 준다
+    // 이 브라우저의 쿠키 값도 새로 바꾼다: 쿠키 값이 새어 나가 남이 같은 값으로 로그인해 있어도 비밀번호를 바꾸면 끊긴다 (PR 전 검토 12-07)
     public Checked changePassword(Long memberId , String loginToken , String current , String password , Requester requester){
         LoginService.Result checked = loginService.checkPassword(memberId , current , requester);
         if(checked.outcome() != LoginService.Outcome.OK){
@@ -118,13 +132,20 @@ public class AccountService {
         }
         // 해시는 트랜잭션 밖에서 계산한다 (0.1초쯤 DB 연결을 쥐고 있지 않게)
         String passwordHash = passwordEncoder.encode(password);
-        String keepHash = MemberTokens.sha256(loginToken);
+        // 새 로그인은 지금 로그인과 같은 길이로 (30일 유지로 로그인했으면 30일)
+        boolean keep = MemberTokens.isToken(loginToken) && memberLoginRepository.findByTokenHash(MemberTokens.sha256(loginToken))
+                .map(AccountService::isKept).orElse(false);
+        String newToken = MemberTokens.newToken();
         Boolean changed = transactionTemplate.execute(status -> {
             if(memberRepository.changePassword(memberId , checked.passwordHash() , passwordHash) == 0){
                 return false;
             }
             passwordResetRepository.deleteByMemberId(memberId);
-            memberLoginRepository.deleteOthers(memberId , keepHash);
+            memberLoginRepository.deleteByMemberId(memberId);
+            // 회원 줄을 잠근 채 넣으므로, 그사이 비밀번호 찾기가 새 비밀번호를 정해도 이 줄은 그 뒤에 함께 지워진다
+            Instant now = Instant.now();
+            memberLoginRepository.save(new MemberLogin(memberId , MemberTokens.sha256(newToken) , now ,
+                    now.plus(keep ? LoginService.KEEP : LoginService.SHORT)));
             return true;
         });
         if(!Boolean.TRUE.equals(changed)){
@@ -133,7 +154,12 @@ public class AccountService {
         }
         log.info("Member password changed: memberId={}" , memberId);
         userEventRecorder.record(UserEventType.PASSWORD_CHANGE , memberId , requester);
-        return new Checked(CheckedOutcome.DONE , 0);
+        return new Checked(CheckedOutcome.DONE , 0 , newToken , keep);
+    }
+
+    // 30일 유지로 만든 로그인인지 (12시간 로그인보다 길게 잡혀 있다)
+    private static boolean isKept(MemberLogin login){
+        return Duration.between(login.getCreatedAt() , login.getExpiresAt()).compareTo(LoginService.SHORT) > 0;
     }
 
     // 지금 비밀번호를 넣고 탈퇴한다. 회원 줄, 로그인, 비밀번호 찾기를 DB에서 바로 지운다 (5.1절의 예외, 기획서 20.6)
@@ -170,7 +196,7 @@ public class AccountService {
 
     // 이 브라우저(loginToken)만 남기고 다른 로그인을 모두 끝낸다. 끊은 수를 돌려준다
     public int logoutOthers(Long memberId , String loginToken , Requester requester){
-        int ended = memberLoginRepository.deleteOthers(memberId , MemberTokens.sha256(loginToken));
+        int ended = memberLoginRepository.deleteOthers(memberId , MemberTokens.sha256(loginToken) , Instant.now());
         if(ended > 0){
             log.info("Member logged out others: memberId={}, ended={}" , memberId , ended);
             userEventRecorder.record(UserEventType.LOGOUT_OTHERS , memberId , requester);
