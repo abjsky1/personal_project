@@ -147,4 +147,57 @@ void main() {
     final api = ApiClient(baseUrl: 'https://jjikmuk.com');
     expect(api.imageUrl('/images/a.jpg'), 'https://jjikmuk.com/images/a.jpg');
   });
+
+  test('댓글: 첫 쪽은 cursor 없이, 다음 쪽은 앞 쪽의 nextCursor를 붙여 부른다 (JM-128)', () async {
+    final server = FakeServer();
+    server.answerJson(
+      'GET /api/posts/203/comments',
+      commentPageJson([commentJson(1)], nextCursor: 1, totalCount: 2),
+    );
+    server.answerJson(
+      'GET /api/posts/203/comments?cursor=1',
+      commentPageJson([commentJson(2)], totalCount: 2),
+    );
+    final api = ApiClient(baseUrl: 'https://test', client: server.client());
+
+    final first = await api.fetchComments(203);
+    final second = await api.fetchComments(203, cursor: first.nextCursor);
+    expect(first.comments.single.id, 1);
+    expect(second.comments.single.id, 2);
+    expect(second.nextCursor, isNull);
+    expect(server.received, [
+      'GET /api/posts/203/comments',
+      'GET /api/posts/203/comments?cursor=1',
+    ]);
+  });
+
+  test('댓글: 없는 글은 POST_NOT_FOUND, 댓글 API가 없는 옛 서버의 HTML 404는 오류 이름 없이 던진다 (JM-128)', () async {
+    final server = FakeServer();
+    server.answerJson('GET /api/posts/1/comments', {
+      'code': 'POST_NOT_FOUND',
+      'message': '게시글을 찾을 수 없습니다.',
+      'traceId': 'abc',
+    }, status: 404);
+    server.answers['GET /api/posts/2/comments'] = http.Response(
+      '<!DOCTYPE html><title>문제가 생겼어요 - 찍먹</title>',
+      404,
+      headers: {'content-type': 'text/html;charset=UTF-8'},
+    );
+    final api = ApiClient(baseUrl: 'https://test', client: server.client());
+
+    await expectLater(
+      api.fetchComments(1),
+      throwsA(
+        isA<ApiException>().having((e) => e.code, 'code', 'POST_NOT_FOUND'),
+      ),
+    );
+    await expectLater(
+      api.fetchComments(2),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.statusCode, 'statusCode', 404)
+            .having((e) => e.code, 'code', isNull),
+      ),
+    );
+  });
 }

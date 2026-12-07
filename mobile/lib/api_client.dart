@@ -49,6 +49,17 @@ class ApiClient {
     return PostDetail.fromJson(json);
   }
 
+  // GET /api/posts/{id}/comments?cursor=N (JM-128). 웹 글 상세의 댓글과 같은 댓글을 20개씩, 오래된 순으로 받는다
+  // cursor가 없으면 처음부터, 있으면 그 번호 다음 댓글부터 (앞 쪽의 nextCursor를 그대로 보낸다)
+  // 200이 아니면 ApiException을 던진다 (없는 글이나 지운 글이면 404)
+  Future<CommentPage> fetchComments(int id, {int? cursor}) async {
+    final uri = Uri.parse(
+      '$baseUrl/api/posts/$id/comments',
+    ).replace(queryParameters: cursor == null ? null : {'cursor': '$cursor'});
+    final json = await _getJson(uri);
+    return CommentPage.fromJson(json);
+  }
+
   // POST /api/posts/{id}/app-view (기획서 19.3절). 글 상세를 처음 열 때 한 번 부른다
   // 운영자가 참고하는 기록이라, 실패해도 화면에는 알리지 않고 개발 로그에만 남긴다
   Future<void> sendAppView(int id) async {

@@ -152,6 +152,48 @@ Map<String, dynamic> _food(String name, double amountG, double kcal) {
   };
 }
 
+// 댓글 하나 (JM-128, 서버의 AppComment와 같은 모양). 바꾸고 싶은 값만 이름을 붙여 넘긴다
+// deletedMessage를 주면 지운 댓글이다: 닉네임, 내용, 시각은 null이고 안내 글만 있다 (서버와 같다)
+Map<String, dynamic> commentJson(
+  int id, {
+  String? nickname,
+  String content = '맛있어 보여요',
+  String createdAt = '2026-11-28T09:05:00Z',
+  String? deletedMessage,
+  List<Map<String, dynamic>> replies = const [],
+}) {
+  final deleted = deletedMessage != null;
+  return {
+    'id': id,
+    'nickname': deleted ? null : nickname ?? '댓글러$id',
+    'content': deleted ? null : content,
+    'createdAt': deleted ? null : createdAt,
+    'deletedMessage': deletedMessage,
+    'replies': replies,
+  };
+}
+
+// 댓글 한 쪽 (JM-128, 서버의 AppCommentPage와 같은 모양)
+// totalCount를 넘기지 않으면 이 쪽의 살아 있는 댓글과 답글의 수 (서버처럼 지운 댓글은 세지 않는다)
+Map<String, dynamic> commentPageJson(
+  List<Map<String, dynamic>> comments, {
+  int? nextCursor,
+  int? totalCount,
+}) {
+  var alive = 0;
+  for (final comment in comments) {
+    if (comment['deletedMessage'] == null) {
+      alive++;
+    }
+    alive += (comment['replies'] as List).length;
+  }
+  return {
+    'comments': comments,
+    'nextCursor': nextCursor,
+    'totalCount': totalCount ?? alive,
+  };
+}
+
 // 서버의 GET /api/tags와 같은 모양 (묶음 셋만 줄여 둔다)
 Map<String, dynamic> tagsJson() {
   return {

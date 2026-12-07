@@ -177,4 +177,49 @@ void main() {
     expect(totals.carbsG, isNull);
     expect(totals.fatG, isNull);
   });
+
+  test('댓글 한 쪽: 댓글과 답글, 지운 댓글의 null 칸, 다음 위치 (JM-128)', () {
+    final page = CommentPage.fromJson(
+      commentPageJson(
+        [
+          commentJson(
+            9,
+            nickname: '캐네디언',
+            content: '다섯남자들이다 !',
+            createdAt: '2026-11-09T05:42:00Z',
+            replies: [commentJson(10, nickname: '한남자', content: 'hi~')],
+          ),
+          commentJson(
+            12,
+            deletedMessage: '작성자에 의해 삭제된 댓글입니다.',
+            replies: [commentJson(13)],
+          ),
+        ],
+        nextCursor: 12,
+        totalCount: 3,
+      ),
+    );
+    expect(page.totalCount, 3);
+    expect(page.nextCursor, 12);
+
+    final first = page.comments[0];
+    expect(first.id, 9);
+    expect(first.nickname, '캐네디언');
+    expect(first.content, '다섯남자들이다 !');
+    expect(first.createdAt, DateTime.utc(2026, 11, 9, 5, 42));
+    expect(first.deletedMessage, isNull);
+    expect(first.replies.single.nickname, '한남자');
+    expect(first.replies.single.replies, isEmpty);
+
+    // 지운 댓글: 닉네임, 내용, 시각은 null이고 안내 글과 남은 답글만
+    final deleted = page.comments[1];
+    expect(deleted.deletedMessage, '작성자에 의해 삭제된 댓글입니다.');
+    expect(deleted.nickname, isNull);
+    expect(deleted.content, isNull);
+    expect(deleted.createdAt, isNull);
+    expect(deleted.replies.single.id, 13);
+
+    // 마지막 쪽은 다음 위치가 null
+    expect(CommentPage.fromJson(commentPageJson([])).nextCursor, isNull);
+  });
 }
