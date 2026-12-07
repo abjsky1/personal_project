@@ -19,7 +19,7 @@ void main() {
     LikedPosts.forgetSending();
   });
 
-  // 글 203의 답을 정해 두고 상세 화면을 그린다
+  // 글 203의 답을 정해 두고 상세 화면을 그린다. 댓글은 없는 글로 답한다 (댓글 칸의 테스트는 post_comments_test.dart, JM-128)
   // stored: 휴대폰에 남아 있는 값 (예: 전에 좋아요를 누른 기록 {'liked:203': true}). 테스트마다 새로 정한다
   Future<FakeServer> showPost(
     WidgetTester tester,
@@ -31,6 +31,7 @@ void main() {
     final server = FakeServer();
     server.answerJson('GET /api/posts/203', json, status: status);
     server.answers['POST /api/posts/203/app-view'] = http.Response('', 204);
+    server.answerJson('GET /api/posts/203/comments', commentPageJson([]));
     final api = ApiClient(baseUrl: 'https://test', client: server.client());
     // 테스트 화면을 세로로 길게 한다 (기본 800x600이면 분석 칸이 화면 아래에 있어 목록이 아직 그리지 않는다)
     tester.view.physicalSize = const Size(800, 4000);
@@ -133,8 +134,10 @@ void main() {
 
   testWidgets('앱 조회 기록은 처음 열 때 한 번만 보낸다 (당겨서 새로 고친 것은 세지 않는다)', (tester) async {
     final server = await showPost(tester, confirmedPostJson());
+    // 글과 댓글은 함께 부르고(JM-128), 앱 조회 기록은 글을 받은 뒤에 보낸다
     expect(server.received, [
       'GET /api/posts/203',
+      'GET /api/posts/203/comments',
       'POST /api/posts/203/app-view',
     ]);
 
@@ -143,8 +146,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(server.received, [
       'GET /api/posts/203',
+      'GET /api/posts/203/comments',
       'POST /api/posts/203/app-view',
       'GET /api/posts/203',
+      'GET /api/posts/203/comments',
     ]);
   });
 
@@ -157,7 +162,12 @@ void main() {
 
     expect(find.text('없는 글이거나 지운 글이에요.'), findsOneWidget);
     expect(find.text('다시 시도'), findsNothing);
-    expect(server.received, ['GET /api/posts/203']);
+    // 댓글은 글과 함께 불렀지만(JM-128), 글이 없으니 댓글 칸도 그리지 않는다
+    expect(server.received, [
+      'GET /api/posts/203',
+      'GET /api/posts/203/comments',
+    ]);
+    expect(find.text('댓글'), findsNothing);
   });
 
   testWidgets('사진을 가린 글이 음식이 아닌 사진: 사진 대신 안내, 운영자 확인 안내', (tester) async {

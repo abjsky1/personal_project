@@ -1,13 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api_client.dart';
+import 'comment_section.dart';
 import 'common_widgets.dart';
 import 'formats.dart';
 import 'liked_posts.dart';
 import 'models.dart';
 import 'styles.dart';
 
-// 글 하나의 사진, 닉네임, 올린 시각, 조회수, 메모, AI 분석 결과, 좋아요 단추 (JM-90, JM-127, 기획서 19.1절)
+// 글 하나의 사진, 닉네임, 올린 시각, 조회수, 메모, AI 분석 결과, 좋아요 단추, 댓글 (JM-90, JM-127, JM-128, 기획서 19.1절)
 // 웹 글 상세(posts/detail.jsp)의 휴대폰 모양을 따른다. 처음 열 때 한 번 앱 조회 기록을 보낸다 (기획서 19.3절)
 class PostDetailPage extends StatefulWidget {
   const PostDetailPage({
@@ -40,21 +41,37 @@ class _PostDetailPageState extends State<PostDetailPage> {
   bool? _liked;
   // 좋아요를 보내고 답을 기다리는 중인지 (그동안 또 누르지 못하게)
   bool _liking = false;
+  // 받아 온 댓글 (오래된 순, 받은 쪽까지). 첫 쪽을 받기 전에는 null (JM-128)
+  List<PostComment>? _comments;
+  // 이 글의 댓글 수 (답글 포함, 웹의 "댓글 N개")
+  int _commentTotal = 0;
+  // 다음 쪽을 받을 위치 (서버가 준 nextCursor). 더 없으면 null
+  int? _commentCursor;
+  // 댓글 첫 쪽을 받지 못했는지
+  bool _commentsFailed = false;
+  // 댓글 다음 쪽을 받는 중인지, 받지 못했는지
+  bool _loadingMoreComments = false;
+  bool _moreCommentsFailed = false;
+  // 댓글을 처음부터 다시 받을 때마다 1씩 올린다. 그 전에 보낸 요청의 답이 늦게 오면 버린다 (피드의 _generation과 같다)
+  int _commentsGeneration = 0;
 
   @override
   void initState() {
     super.initState();
+    // 글과 댓글을 함께 받기 시작한다 (댓글은 글 아래에 있어서, 글을 기다리지 않고 바로 부른다)
     _load();
     _loadLiked();
+    _loadComments();
   }
 
-  // 글을 받아 그린다. 처음 받았을 때만 앱 조회 기록을 보낸다
-  Future<void> _load() async {
+  // 글을 받아 그린다. 처음 받았을 때만 앱 조회 기록을 보낸다. 받았으면 true
+  Future<bool> _load() async {
     try {
       // 1. 글을 받는다
       final post = await widget.api.fetchPost(widget.postId);
+      // 그사이 화면을 나갔으면 그릴 곳이 없다 (받기는 했으니 true)
       if (!mounted) {
-        return;
+        return true;
       }
       setState(() {
         _post = post;
@@ -66,30 +83,129 @@ class _PostDetailPageState extends State<PostDetailPage> {
         _viewSent = true;
         widget.api.sendAppView(widget.postId);
       }
+      return true;
     } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      if (_post == null) {
-        // 3. 처음 받지 못했으면 안내 화면
+      // 3. 처음 받지 못했으면 안내 화면. 보던 글이 있으면(당겨서 새로 고치다 실패) 그대로 둔다 (알리는 것은 _refresh)
+      if (mounted && _post == null) {
         setState(() {
           _error = error;
         });
-      } else {
-        // 4. 보던 글이 있으면 그대로 두고 알리기만 한다 (당겨서 새로 고치다 실패)
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('새로 고치지 못했어요. 잠시 뒤에 다시 당겨 주세요.')),
-        );
       }
+      return false;
     }
   }
 
-  // 오류를 지우고 다시 받는다 (받는 동안 도는 표시가 보인다)
+  // 위에서 당기면 글과 댓글 첫 쪽을 함께 다시 받는다 (JM-128)
+  // 하나라도 받지 못하면 보던 것을 그대로 두고 한 번만 알린다
+  Future<void> _refresh() async {
+    final results = await Future.wait([_load(), _loadComments()]);
+    if (!mounted || !results.contains(false)) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('새로 고치지 못했어요. 잠시 뒤에 다시 당겨 주세요.')),
+    );
+  }
+
+  // 오류를 지우고 다시 받는다 (받는 동안 도는 표시가 보인다). 댓글도 받지 못했으면 함께 다시 받는다
   void _retry() {
     setState(() {
       _error = null;
     });
     _load();
+    if (_commentsFailed) {
+      _retryComments();
+    }
+  }
+
+  // 댓글 첫 쪽을 받는다 (JM-128). 처음 열 때, 당겨서 새로 고칠 때, 받지 못해 다시 받을 때
+  // 받은 쪽으로 처음부터 바꾼다. 받지 못했으면 false (더 새로 받는 중이라 이 답을 버릴 때는 알릴 것이 없어 true)
+  Future<bool> _loadComments() async {
+    _commentsGeneration++;
+    final generation = _commentsGeneration;
+    // 받던 다음 쪽의 답은 번호가 달라져 버려지므로, 받는 중 표시와 실패 안내를 여기서 내린다
+    if (_loadingMoreComments || _moreCommentsFailed) {
+      setState(() {
+        _loadingMoreComments = false;
+        _moreCommentsFailed = false;
+      });
+    }
+    try {
+      final page = await widget.api.fetchComments(widget.postId);
+      if (!mounted || generation != _commentsGeneration) {
+        return true;
+      }
+      setState(() {
+        _comments = page.comments;
+        _commentTotal = page.totalCount;
+        _commentCursor = page.nextCursor;
+        _commentsFailed = false;
+      });
+      return true;
+    } catch (error) {
+      if (!mounted || generation != _commentsGeneration) {
+        return true;
+      }
+      // 처음 받지 못했으면 댓글 칸에 안내와 [다시 시도]. 보던 댓글이 있으면 그대로 둔다
+      if (_comments == null) {
+        setState(() {
+          _commentsFailed = true;
+        });
+      }
+      return false;
+    }
+  }
+
+  // 댓글 칸의 [다시 시도]: 안내를 지우고 첫 쪽을 다시 받는다 (받는 동안 도는 표시가 보인다)
+  void _retryComments() {
+    setState(() {
+      _commentsFailed = false;
+    });
+    _loadComments();
+  }
+
+  // "댓글 더 보기": 다음 20개를 받아 아래에 붙인다. 받지 못하면 그 자리에 안내와 [다시 시도]
+  Future<void> _loadMoreComments() async {
+    final cursor = _commentCursor;
+    if (_loadingMoreComments || cursor == null) {
+      return;
+    }
+    final generation = _commentsGeneration;
+    setState(() {
+      _loadingMoreComments = true;
+      _moreCommentsFailed = false;
+    });
+    try {
+      final page = await widget.api.fetchComments(
+        widget.postId,
+        cursor: cursor,
+      );
+      // 그사이 처음부터 다시 받기 시작했으면 이 답은 버린다 (받는 중 표시는 그쪽에서 내렸다)
+      if (!mounted || generation != _commentsGeneration) {
+        return;
+      }
+      // 새로 고치는 동안 눌러서, 그사이 받은 첫 쪽이 끝나는 자리가 달라졌으면 이어 붙일 자리가 아니다. 버리고 단추를 다시 보인다
+      if (_commentCursor != cursor) {
+        setState(() {
+          _loadingMoreComments = false;
+        });
+        return;
+      }
+      setState(() {
+        _comments = [...?_comments, ...page.comments];
+        _commentTotal = page.totalCount;
+        _commentCursor = page.nextCursor;
+        _loadingMoreComments = false;
+      });
+    } catch (error) {
+      if (!mounted || generation != _commentsGeneration) {
+        return;
+      }
+      setState(() {
+        _loadingMoreComments = false;
+        _moreCommentsFailed = true;
+      });
+    }
   }
 
   // 이 휴대폰에서 이 글에 좋아요를 눌렀는지 정한다 (JM-127). 정하기 전에는 단추를 누를 수 없다
@@ -191,7 +307,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
     final memo = post.memo;
     final analysis = post.analysis;
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: _refresh,
       child: ListView(
         // 내용이 짧아도 당겨서 새로 고칠 수 있게 한다
         physics: const AlwaysScrollableScrollPhysics(),
@@ -241,6 +357,17 @@ class _PostDetailPageState extends State<PostDetailPage> {
             count: _likeCount,
             liked: _liked == true,
             onPressed: _liked == false && !_liking ? _like : null,
+          ),
+          // 6. 댓글 (JM-128, 웹처럼 좋아요 단추 아래). 이번 조각은 보기만 한다
+          CommentSection(
+            comments: _comments,
+            totalCount: _commentTotal,
+            failed: _commentsFailed,
+            hasMore: _commentCursor != null,
+            loadingMore: _loadingMoreComments,
+            moreFailed: _moreCommentsFailed,
+            onRetry: _retryComments,
+            onMore: _loadMoreComments,
           ),
         ],
       ),
