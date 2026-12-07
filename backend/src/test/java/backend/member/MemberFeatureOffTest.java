@@ -11,7 +11,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
 
-// 운영의 지금 설정: 켜라고 했어도 메일을 보낼 수 없으면(mailer=none) 회원 기능이 꺼진다 (MemberFeature)
+// 켜라고 했어도 메일을 보낼 수 없으면(mailer=none) 회원 기능이 꺼진다 (MemberFeature). 운영은 12-07부터 mailer=ses이고 회원 기능은 app.member.enabled로 꺼 둔다
 @SpringBootTest(properties = {"app.member.enabled=true", "app.member.mailer=none"})
 @AutoConfigureMockMvc
 class MemberFeatureOffTest {

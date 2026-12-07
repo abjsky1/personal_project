@@ -2045,6 +2045,34 @@ a.notice-row:hover {
 	overflow-wrap: anywhere;
 }
 
+/* 관리자 메일 (JM-114): 시험 메일 단추 넷과 최근 알림 표. 표가 넓으면 카드 안에서 옆으로 민다 */
+.mail-tests {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 8px;
+}
+
+.mail-tests form {
+	margin: 0;
+}
+
+.mail-tests button {
+	width: auto;
+	margin: 0;
+	padding: 8px 14px;
+}
+
+.mail-events {
+	overflow-x: auto;
+}
+
+.mail-events .stats-table th,
+.mail-events .stats-table td {
+	text-align: left;
+	white-space: nowrap;
+}
+
 @media (max-width: 600px) {
 	main.admin {
 		padding: 12px 16px 40px;

@@ -34,6 +34,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
 
+import backend.mail.model.repository.MailEventRepository;
 import backend.member.model.entity.Member;
 import backend.member.model.repository.MemberLoginRepository;
 import backend.member.model.repository.MemberRepository;
@@ -85,6 +86,9 @@ class MemberPagesTest {
 
     @Autowired
     private UserEventRepository userEventRepository;
+
+    @Autowired
+    private MailEventRepository mailEventRepository;
 
     @MockitoBean
     private MemberMailer mailer;
@@ -399,7 +403,7 @@ class MemberPagesTest {
         loginService.start(member.getId() , true , REQUESTER);
 
         // 운영에서 한 시간마다 도는 지우기를 직접 부른다 (테스트에서는 일정이 꺼져 있다)
-        new MemberCleaner(pendingSignupRepository , memberLoginRepository , userEventRepository).clean();
+        new MemberCleaner(pendingSignupRepository , memberLoginRepository , userEventRepository , mailEventRepository).clean();
 
         assertThat(eventsOf(member.getId())).containsExactly("LOGIN");
     }

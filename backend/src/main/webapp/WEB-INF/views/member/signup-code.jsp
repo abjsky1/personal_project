@@ -20,7 +20,9 @@
 	<div class="narrow member-page">
 		<%-- 이미 가입한 이메일이어도 같은 문구다 (어떤 이메일이 가입했는지 알아내지 못하게) --%>
 		<p class="code-sent"><strong><c:out value="${email}" /></strong>로 6자리 코드를 보냈어요.</p>
-		<p class="hint">10분 안에 넣어 주세요. 안 보이면 스팸함도 확인해 주세요.</p>
+		<%-- 그래도 안 오는 경우: 예전에 반송된 주소라 SES 금지 목록에 있으면 SES가 보내지 않는다. 연락이 오면 운영자가 관리자 화면의 메일 쪽에서 확인하고
+		     SES 콘솔의 금지 목록에서 뺀다 (기획서 20.7) --%>
+		<p class="hint">10분 안에 넣어 주세요. 안 보이면 스팸함도 확인해 주세요. 그래도 안 오면 <a href="/feedback/new">피드백</a>으로 알려 주세요.</p>
 		<c:if test="${not empty codeNotice}"><p class="notice" role="status"><c:out value="${codeNotice}" /></p></c:if>
 
 		<form action="/signup/code" method="post" data-wait="확인하는 중…">
