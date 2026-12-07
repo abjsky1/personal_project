@@ -14,6 +14,8 @@ import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.feedback.model.dto.FeedbackCreateForm;
 import backend.feedback.service.FeedbackService;
+import backend.member.web.MemberNicknames;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
@@ -23,6 +25,7 @@ import lombok.RequiredArgsConstructor;
 public class FeedbackController {
 
     private final FeedbackService feedbackService;
+    private final MemberNicknames memberNicknames;
 
     // 목록 (최신순, 쪽 번호 방식 ?page=2. 없으면 1쪽)
     @GetMapping("/feedback")
@@ -40,7 +43,9 @@ public class FeedbackController {
 
     // 저장. 검사에 걸리면 작성 화면을 다시 보여 준다 (입력값은 남고 칸 아래에 메시지)
     @PostMapping("/feedback")
-    public String create(@Valid @ModelAttribute("form") FeedbackCreateForm form , BindingResult bindingResult){
+    public String create(@Valid @ModelAttribute("form") FeedbackCreateForm form , BindingResult bindingResult , HttpServletRequest request){
+        // 비회원은 회원이 쓰는 닉네임을 쓰지 못한다 (JM-114)
+        memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
         if(bindingResult.hasErrors()){
             return "feedback/new";
         }

@@ -909,6 +909,7 @@ label {
 input[type="text"],
 input[type="email"],
 input[type="password"],
+input[type="tel"],
 textarea {
 	width: 100%;
 	padding: 8px;
@@ -1022,6 +1023,11 @@ form .plain-button {
 	font-size: 1.1rem;
 }
 
+/* 바꾸고 온 알림이 위에 있으면 이름 줄과 붙지 않게 */
+.notice + .account-name {
+	margin-top: 16px;
+}
+
 .hint {
 	margin: 4px 0 0;
 	color: #888;
@@ -1031,6 +1037,101 @@ form .plain-button {
 .error {
 	margin: 4px 0 0;
 	color: #c62828;
+}
+
+/* ---- 계정 화면 (JM-114 넷째 조각): 닉네임, 휴대폰 번호, 보안, 로그아웃을 줄로 나눈다 ---- */
+.account-section {
+	margin-top: 24px;
+	padding-top: 16px;
+	border-top: 1px solid #eee;
+}
+
+.account-section h2 {
+	margin: 0;
+	font-size: 1rem;
+}
+
+/* h2 바로 아래 칸은 label이 숨어 있어서 위 여백을 줄인다 */
+.account-section h2 + form input,
+.account-section h2 + form .sr-only + input {
+	margin-top: 8px;
+}
+
+.account-section .optional {
+	color: #888;
+	font-size: 0.85rem;
+	font-weight: 400;
+}
+
+.account-links {
+	margin: 4px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.account-links a {
+	display: block;
+	padding: 12px 0;
+	color: #222;
+}
+
+.account-links li + li {
+	border-top: 1px solid #f2f2f2;
+}
+
+/* 탈퇴처럼 눈에 덜 띄게 두는 링크 */
+.quiet-link {
+	color: #888;
+	font-size: 0.9rem;
+}
+
+/* 로그인 기록 한 줄: 무슨 일과 때가 첫 줄, 기기와 지역과 IP가 둘째 줄 */
+.login-records {
+	margin: 16px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.login-records li {
+	padding: 10px 0;
+	border-bottom: 1px solid #eee;
+}
+
+.record-head {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.record-label {
+	font-weight: 600;
+}
+
+/* 틀림, 막힘처럼 남이 했을 수도 있는 일은 빨간 글자 */
+.record-label.warn {
+	color: #c62828;
+}
+
+.record-when {
+	color: #666;
+	font-size: 0.9rem;
+	white-space: nowrap;
+}
+
+.record-meta {
+	margin: 4px 0 0;
+	color: #888;
+	font-size: 0.85rem;
+}
+
+.record-meta span + span {
+	margin-left: 10px;
+}
+
+/* 탈퇴 화면의 지워지는 것과 남는 것 */
+.withdraw-list {
+	margin: 4px 0 0;
+	padding-left: 20px;
 }
 
 /* ---- 에러 화면 ---- */

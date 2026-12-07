@@ -1,0 +1,231 @@
+package backend.member.controller;
+
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Optional;
+
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.validation.BindingResult;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+
+import backend.member.model.dto.ChangePasswordForm;
+import backend.member.model.dto.LoginMember;
+import backend.member.model.dto.LoginRecord;
+import backend.member.model.dto.NicknameForm;
+import backend.member.model.dto.PhoneForm;
+import backend.member.model.dto.WithdrawForm;
+import backend.member.model.entity.Member;
+import backend.member.service.AccountService;
+import backend.member.service.LoginService;
+import backend.member.service.MemberLimiter;
+import backend.member.service.PhoneNumbers;
+import backend.member.web.LoginMemberInterceptor;
+import backend.member.web.MemberCookies;
+import backend.userevent.model.vo.Requester;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+
+// 마이페이지의 계정 (기획서 20.10의 11, 12-07 JM-114 넷째 조각)
+// /me/account: 닉네임, 휴대폰 번호, 비밀번호 바꾸기와 로그인 기록으로 가는 길, 로그아웃, 탈퇴로 가는 길
+// 로그인하지 않았으면 로그인 화면으로 보낸다 (탈퇴를 마친 화면만 빼고)
+@Controller
+@RequiredArgsConstructor
+public class AccountController {
+
+    // "12월 8일 18:41" (다음에 닉네임을 바꿀 수 있는 때)
+    private static final DateTimeFormatter NEXT = DateTimeFormatter.ofPattern("M월 d일 HH:mm").withZone(ZoneId.of("Asia/Seoul"));
+
+    private final AccountService accountService;
+    private final MemberLimiter memberLimiter;
+
+    @GetMapping("/me/account")
+    public String account(HttpServletRequest request , Model model){
+        LoginMember me = LoginMemberInterceptor.loginMemberOf(request);
+        if(me == null){
+            return "redirect:/login";
+        }
+        NicknameForm nicknameForm = new NicknameForm();
+        PhoneForm phoneForm = new PhoneForm();
+        Optional<Member> member = accountService.find(me.id());
+        member.ifPresent(found -> {
+            nicknameForm.setNickname(found.getNickname());
+            phoneForm.setPhone(PhoneNumbers.format(found.getPhone()));
+        });
+        model.addAttribute("nicknameForm" , nicknameForm);
+        model.addAttribute("phoneForm" , phoneForm);
+        addNextNickname(member , model);
+        return "member/account";
+    }
+
+    // 닉네임 바꾸기 (하루에 한 번)
+    @PostMapping("/me/account/nickname")
+    public String nickname(@Valid @ModelAttribute("nicknameForm") NicknameForm form , BindingResult bindingResult , HttpServletRequest request ,
+            Model model , RedirectAttributes redirectAttributes){
+        LoginMember me = LoginMemberInterceptor.loginMemberOf(request);
+        if(me == null){
+            return "redirect:/login";
+        }
+        if(!bindingResult.hasErrors()){
+            switch(accountService.changeNickname(me.id() , form.getNickname() , Requester.of(request))){
+                case CHANGED -> {
+                    redirectAttributes.addFlashAttribute("accountNotice" , "닉네임을 바꿨어요. 다음에는 하루 뒤에 바꿀 수 있어요.");
+                    return "redirect:/me/account";
+                }
+                case SAME -> bindingResult.rejectValue("nickname" , "same" , "지금 닉네임과 같아요.");
+                case TAKEN -> bindingResult.rejectValue("nickname" , "taken" , "다른 회원이 쓰고 있는 닉네임이에요.");
+                case TOO_SOON -> bindingResult.rejectValue("nickname" , "tooSoon" , "닉네임은 하루에 한 번 바꿀 수 있어요.");
+            }
+        }
+        Optional<Member> member = accountService.find(me.id());
+        PhoneForm phoneForm = new PhoneForm();
+        member.ifPresent(found -> phoneForm.setPhone(PhoneNumbers.format(found.getPhone())));
+        model.addAttribute("phoneForm" , phoneForm);
+        addNextNickname(member , model);
+        return "member/account";
+    }
+
+    // 휴대폰 번호 (선택, 비우면 지운다)
+    @PostMapping("/me/account/phone")
+    public String phone(@Valid @ModelAttribute("phoneForm") PhoneForm form , BindingResult bindingResult , HttpServletRequest request ,
+            Model model , RedirectAttributes redirectAttributes){
+        LoginMember me = LoginMemberInterceptor.loginMemberOf(request);
+        if(me == null){
+            return "redirect:/login";
+        }
+        if(bindingResult.hasErrors()){
+            Optional<Member> member = accountService.find(me.id());
+            NicknameForm nicknameForm = new NicknameForm();
+            member.ifPresent(found -> nicknameForm.setNickname(found.getNickname()));
+            model.addAttribute("nicknameForm" , nicknameForm);
+            addNextNickname(member , model);
+            return "member/account";
+        }
+        accountService.changePhone(me.id() , form.getPhone() , Requester.of(request));
+        redirectAttributes.addFlashAttribute("accountNotice" ,
+                PhoneNumbers.digitsOf(form.getPhone()) == null ? "휴대폰 번호를 지웠어요." : "휴대폰 번호를 저장했어요.");
+        return "redirect:/me/account";
+    }
+
+    @GetMapping("/me/account/password")
+    public String passwordForm(HttpServletRequest request , Model model){
+        if(LoginMemberInterceptor.loginMemberOf(request) == null){
+            return "redirect:/login";
+        }
+        model.addAttribute("form" , new ChangePasswordForm());
+        return "member/account-password";
+    }
+
+    // 지금 비밀번호를 넣고 새 비밀번호로 바꾼다. 이 브라우저만 남기고 다른 기기의 로그인은 끊는다
+    @PostMapping("/me/account/password")
+    public String changePassword(@Valid @ModelAttribute("form") ChangePasswordForm form , BindingResult bindingResult ,
+            HttpServletRequest request , RedirectAttributes redirectAttributes){
+        LoginMember me = LoginMemberInterceptor.loginMemberOf(request);
+        if(me == null){
+            return "redirect:/login";
+        }
+        if(bindingResult.hasErrors()){
+            return "member/account-password";
+        }
+        if(!memberLimiter.tryLogin(request.getRemoteAddr())){
+            bindingResult.rejectValue("currentPassword" , "limited" , "너무 자주 했어요. 잠시 후 다시 해 주세요.");
+            return "member/account-password";
+        }
+        AccountService.Checked checked = accountService.changePassword(me.id() , MemberCookies.read(request , MemberCookies.LOGIN) ,
+                form.getCurrentPassword() , form.getPassword() , Requester.of(request));
+        if(checked.outcome() == AccountService.CheckedOutcome.DONE){
+            redirectAttributes.addFlashAttribute("accountNotice" , "비밀번호를 바꿨어요. 다른 기기의 로그인은 모두 끊었어요.");
+            return "redirect:/me/account";
+        }
+        bindingResult.rejectValue("currentPassword" , "wrong" , wrongMessage(checked));
+        return "member/account-password";
+    }
+
+    // 내 로그인 기록 (최근 50줄)과 다른 기기 모두 로그아웃
+    @GetMapping("/me/account/logins")
+    public String logins(HttpServletRequest request , Model model){
+        LoginMember me = LoginMemberInterceptor.loginMemberOf(request);
+        if(me == null){
+            return "redirect:/login";
+        }
+        model.addAttribute("aliveLogins" , accountService.aliveLogins(me.id()));
+        model.addAttribute("records" , accountService.records(me.id()).stream().map(LoginRecord::of).toList());
+        return "member/account-logins";
+    }
+
+    @PostMapping("/me/account/logins/others")
+    public String logoutOthers(HttpServletRequest request , RedirectAttributes redirectAttributes){
+        LoginMember me = LoginMemberInterceptor.loginMemberOf(request);
+        if(me == null){
+            return "redirect:/login";
+        }
+        int ended = accountService.logoutOthers(me.id() , MemberCookies.read(request , MemberCookies.LOGIN) , Requester.of(request));
+        redirectAttributes.addFlashAttribute("loginsNotice" ,
+                ended > 0 ? "다른 기기 " + ended + "곳의 로그인을 끊었어요." : "끊을 다른 로그인이 없어요.");
+        return "redirect:/me/account/logins";
+    }
+
+    // 탈퇴: 지워지는 것과 남는 것을 한 번 더 보여 주고 비밀번호를 묻는다
+    @GetMapping("/me/account/withdraw")
+    public String withdrawForm(HttpServletRequest request , Model model){
+        if(LoginMemberInterceptor.loginMemberOf(request) == null){
+            return "redirect:/login";
+        }
+        model.addAttribute("form" , new WithdrawForm());
+        return "member/account-withdraw";
+    }
+
+    @PostMapping("/me/account/withdraw")
+    public String withdraw(@Valid @ModelAttribute("form") WithdrawForm form , BindingResult bindingResult , HttpServletRequest request ,
+            HttpServletResponse response , RedirectAttributes redirectAttributes){
+        LoginMember me = LoginMemberInterceptor.loginMemberOf(request);
+        if(me == null){
+            return "redirect:/login";
+        }
+        if(bindingResult.hasErrors()){
+            return "member/account-withdraw";
+        }
+        if(!memberLimiter.tryLogin(request.getRemoteAddr())){
+            bindingResult.rejectValue("password" , "limited" , "너무 자주 했어요. 잠시 후 다시 해 주세요.");
+            return "member/account-withdraw";
+        }
+        AccountService.Checked checked = accountService.withdraw(me.id() , form.getPassword() , Requester.of(request));
+        if(checked.outcome() != AccountService.CheckedOutcome.DONE){
+            bindingResult.rejectValue("password" , "wrong" , wrongMessage(checked));
+            return "member/account-withdraw";
+        }
+        MemberCookies.remove(request , response , MemberCookies.LOGIN);
+        redirectAttributes.addFlashAttribute("withdrawn" , true);
+        return "redirect:/me/account/withdrawn";
+    }
+
+    // 탈퇴를 마친 화면. 탈퇴한 바로 뒤에만 보이고, 그냥 열면 목록으로 간다
+    @GetMapping("/me/account/withdrawn")
+    public String withdrawn(Model model){
+        return Boolean.TRUE.equals(model.getAttribute("withdrawn")) ? "member/account-withdrawn" : "redirect:/";
+    }
+
+    // 비밀번호 바꾸기와 탈퇴에서 지금 비밀번호가 맞지 않을 때 (로그인 화면과 같은 말)
+    private static String wrongMessage(AccountService.Checked checked){
+        return switch(checked.outcome()){
+            case LOCKED -> "비밀번호를 " + LoginService.MAX_FAILURES
+                    + "번 틀려서 로그인이 막혀 있어요. 이 기기의 로그인은 그대로예요. 비밀번호 찾기에서 새 비밀번호를 정한 뒤 다시 해 주세요.";
+            case CHANGED_MEANWHILE -> "그사이 비밀번호가 바뀌었어요. 새 비밀번호로 다시 해 주세요.";
+            default -> checked.left() > 0 && checked.left() <= LoginService.WARN_LEFT
+                    ? "비밀번호가 맞지 않아요. " + checked.left() + "번 더 틀리면 로그인이 막혀요."
+                    : "비밀번호가 맞지 않아요.";
+        };
+    }
+
+    // 닉네임을 바꾼 지 하루가 안 됐으면 다음에 바꿀 수 있는 때를 보여 준다
+    private static void addNextNickname(Optional<Member> member , Model model){
+        member.flatMap(found -> AccountService.nextNicknameChange(found , Instant.now()))
+                .ifPresent(next -> model.addAttribute("nextNickname" , NEXT.format(next)));
+    }
+}

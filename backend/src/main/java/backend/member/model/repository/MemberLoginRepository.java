@@ -40,6 +40,16 @@ public interface MemberLoginRepository extends JpaRepository<MemberLogin,Long> {
     @Query("delete from MemberLogin l where l.memberId = :memberId")
     int deleteByMemberId(@Param("memberId") Long memberId);
 
+    // 이 브라우저(keepHash)만 남기고 한 회원의 로그인을 모두 끝낸다 (계정 화면의 비밀번호 바꾸기와 다른 기기 모두 로그아웃)
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("delete from MemberLogin l where l.memberId = :memberId and l.tokenHash <> :keepHash")
+    int deleteOthers(@Param("memberId") Long memberId , @Param("keepHash") String keepHash);
+
+    // 지금 살아 있는 로그인 수 (계정 화면의 로그인 기록 위에 보인다)
+    @Query("select count(l) from MemberLogin l where l.memberId = :memberId and l.expiresAt > :now")
+    long countAlive(@Param("memberId") Long memberId , @Param("now") Instant now);
+
     @Transactional
     @Modifying(clearAutomatically = true)
     @Query("delete from MemberLogin l where l.expiresAt <= :now")

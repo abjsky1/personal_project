@@ -57,4 +57,36 @@ public interface MemberRepository extends JpaRepository<Member,Long> {
     @Modifying(clearAutomatically = true)
     @Query("update Member m set m.passwordHash = :passwordHash, m.failedLogins = 0, m.lockedAt = null where m.id = :id")
     int resetPassword(@Param("id") Long id , @Param("passwordHash") String passwordHash);
+
+    // 이 닉네임을 쓰는 회원의 번호 (비회원이 회원 닉네임을 쓰는지 볼 때, MemberNicknames). 같은지는 DB의 글자 규칙이 정한다 (영문 대소문자를 가리지 않는다)
+    @Query("select m.id from Member m where m.nickname = :nickname")
+    Optional<Long> findIdByNickname(@Param("nickname") String nickname);
+
+    // 닉네임을 바꾼다. 마지막으로 바꾼 지 하루가 지났을 때만 (가입 때 정한 것은 바꾼 것으로 치지 않아서 비어 있다).
+    // 0이면 아직 하루가 안 됐다: 두 번 눌러 같이 온 요청도 한쪽만 바꾼다
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update Member m set m.nickname = :nickname, m.nicknameChangedAt = :now"
+            + " where m.id = :id and (m.nicknameChangedAt is null or m.nicknameChangedAt <= :before)")
+    int changeNickname(@Param("id") Long id , @Param("nickname") String nickname , @Param("now") Instant now ,
+            @Param("before") Instant before);
+
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update Member m set m.phone = :phone where m.id = :id")
+    int changePhone(@Param("id") Long id , @Param("phone") String phone);
+
+    // 계정 화면에서 지금 비밀번호를 넣고 바꾼다: 맞춰 본 해시 그대로일 때만 (그사이 비밀번호 찾기로 바뀌었으면 0).
+    // 틀린 횟수와 막은 때도 지운다 (resetPassword와 같다)
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update Member m set m.passwordHash = :passwordHash, m.failedLogins = 0, m.lockedAt = null"
+            + " where m.id = :id and m.passwordHash = :checkedHash")
+    int changePassword(@Param("id") Long id , @Param("checkedHash") String checkedHash , @Param("passwordHash") String passwordHash);
+
+    // 탈퇴: 맞춰 본 해시 그대로일 때만 회원 줄을 지운다 (그사이 비밀번호가 바뀌었으면 0)
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("delete from Member m where m.id = :id and m.passwordHash = :checkedHash")
+    int deleteIfPasswordIs(@Param("id") Long id , @Param("checkedHash") String checkedHash);
 }

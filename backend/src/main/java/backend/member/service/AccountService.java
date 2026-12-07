@@ -1,0 +1,190 @@
+package backend.member.service;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import backend.member.model.entity.Member;
+import backend.member.model.repository.MemberLoginRepository;
+import backend.member.model.repository.MemberRepository;
+import backend.member.model.repository.PasswordResetRepository;
+import backend.userevent.model.entity.UserEvent;
+import backend.userevent.model.entity.UserEventType;
+import backend.userevent.model.repository.UserEventRepository;
+import backend.userevent.model.vo.Requester;
+import backend.userevent.service.UserEventRecorder;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
+// 마이페이지의 계정 (기획서 20.10의 11, 12-07 JM-114 넷째 조각): 닉네임, 휴대폰 번호, 비밀번호 바꾸기, 로그인 기록, 다른 기기 로그아웃, 탈퇴
+// 값을 바꾼 일은 user_events에 남기고, 바꾼 값(닉네임, 번호)은 남기지 않는다
+// 비밀번호를 확인하는 일(바꾸기, 탈퇴)은 로그인과 같은 횟수를 센다 (LoginService.checkPassword)
+// 비밀번호를 바꾸거나 회원 줄을 지우는 트랜잭션은 비밀번호 찾기(FindAccountService.changePassword)와 같은 차례로 잠근다:
+// 회원 줄, 찾기 줄, 로그인 줄. 둘이 같이 돌아도 회원 줄의 잠금에서 차례를 기다려 서로 멈추지(교착) 않는다
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AccountService {
+
+    // 닉네임은 하루에 한 번 (운영자 결정 11-29: 마지막으로 바꾼 뒤 24시간)
+    public static final Duration NICKNAME_EVERY = Duration.ofDays(1);
+
+    private final MemberRepository memberRepository;
+    private final MemberLoginRepository memberLoginRepository;
+    private final PasswordResetRepository passwordResetRepository;
+    private final UserEventRepository userEventRepository;
+    private final LoginService loginService;
+    private final PasswordEncoder passwordEncoder;
+    private final TransactionTemplate transactionTemplate;
+    private final UserEventRecorder userEventRecorder;
+
+    public Optional<Member> find(Long memberId){
+        return memberRepository.findById(memberId);
+    }
+
+    // 다음에 닉네임을 바꿀 수 있는 때. 지금 바꿀 수 있으면 비어 있다
+    public static Optional<Instant> nextNicknameChange(Member member , Instant now){
+        if(member.getNicknameChangedAt() == null){
+            return Optional.empty();
+        }
+        Instant next = member.getNicknameChangedAt().plus(NICKNAME_EVERY);
+        return next.isAfter(now) ? Optional.of(next) : Optional.empty();
+    }
+
+    // CHANGED: 바꿨다 / SAME: 지금 닉네임과 같다 / TAKEN: 다른 회원이 쓴다 / TOO_SOON: 바꾼 지 하루가 안 됐다
+    public enum NicknameOutcome { CHANGED, SAME, TAKEN, TOO_SOON }
+
+    // 닉네임을 바꾼다. 앞의 닉네임은 바로 다른 사람이 쓸 수 있다 (안, 기획서 20.6). 비회원 글에 쓰인 닉네임이어도 받는다 (운영자 결정 11-29)
+    public NicknameOutcome changeNickname(Long memberId , String nickname , Requester requester){
+        String name = nickname.strip();
+        Optional<Member> found = memberRepository.findById(memberId);
+        if(found.isEmpty()){
+            return NicknameOutcome.TOO_SOON;
+        }
+        if(found.get().getNickname().equals(name)){
+            return NicknameOutcome.SAME;
+        }
+        // 글자 규칙이 영문 대소문자를 가리지 않으므로 "Jjik"을 "jjik"으로 바꾸면 자기 줄이 찾아진다. 그때는 다른 회원이 아니다
+        Optional<Long> owner = memberRepository.findIdByNickname(name);
+        if(owner.isPresent() && !owner.get().equals(memberId)){
+            return NicknameOutcome.TAKEN;
+        }
+        Instant now = Instant.now();
+        try{
+            if(memberRepository.changeNickname(memberId , name , now , now.minus(NICKNAME_EVERY)) == 0){
+                return NicknameOutcome.TOO_SOON;
+            }
+        }catch(DataIntegrityViolationException e){
+            // 위에서 본 뒤 같은 닉네임으로 다른 회원이 먼저 바꾸거나 가입했다 (유일 색인이 막는다)
+            return NicknameOutcome.TAKEN;
+        }
+        log.info("Member nickname changed: memberId={}" , memberId);
+        userEventRecorder.record(UserEventType.NICKNAME_CHANGE , memberId , requester);
+        return NicknameOutcome.CHANGED;
+    }
+
+    // 휴대폰 번호를 바꾼다 (숫자만, 빈 값이면 지운다). 같은 번호면 아무것도 하지 않는다
+    public void changePhone(Long memberId , String phone , Requester requester){
+        String digits = PhoneNumbers.digitsOf(phone);
+        Optional<Member> found = memberRepository.findById(memberId);
+        if(found.isEmpty() || Objects.equals(found.get().getPhone() , digits)){
+            return;
+        }
+        memberRepository.changePhone(memberId , digits);
+        log.info("Member phone changed: memberId={}, empty={}" , memberId , digits == null);
+        userEventRecorder.record(UserEventType.PHONE_CHANGE , memberId , requester);
+    }
+
+    // DONE: 바꿨다(비밀번호) 또는 지웠다(탈퇴) / WRONG: 지금 비밀번호가 틀렸다 / LOCKED: 막혔다 / CHANGED_MEANWHILE: 맞춰 보는 사이 비밀번호가 바뀌었다
+    public enum CheckedOutcome { DONE, WRONG, LOCKED, CHANGED_MEANWHILE }
+
+    // left: WRONG일 때 막히기까지 남은 횟수
+    public record Checked(CheckedOutcome outcome , int left) {
+    }
+
+    // 지금 비밀번호를 넣고 새 비밀번호로 바꾼다. 이 브라우저(loginToken)만 남기고 다른 로그인과 비밀번호 찾기를 모두 끊는다
+    public Checked changePassword(Long memberId , String loginToken , String current , String password , Requester requester){
+        LoginService.Result checked = loginService.checkPassword(memberId , current , requester);
+        if(checked.outcome() != LoginService.Outcome.OK){
+            return notChecked(checked);
+        }
+        // 해시는 트랜잭션 밖에서 계산한다 (0.1초쯤 DB 연결을 쥐고 있지 않게)
+        String passwordHash = passwordEncoder.encode(password);
+        String keepHash = MemberTokens.sha256(loginToken);
+        Boolean changed = transactionTemplate.execute(status -> {
+            if(memberRepository.changePassword(memberId , checked.passwordHash() , passwordHash) == 0){
+                return false;
+            }
+            passwordResetRepository.deleteByMemberId(memberId);
+            memberLoginRepository.deleteOthers(memberId , keepHash);
+            return true;
+        });
+        if(!Boolean.TRUE.equals(changed)){
+            log.warn("Member password change dropped, password changed meanwhile: memberId={}" , memberId);
+            return new Checked(CheckedOutcome.CHANGED_MEANWHILE , 0);
+        }
+        log.info("Member password changed: memberId={}" , memberId);
+        userEventRecorder.record(UserEventType.PASSWORD_CHANGE , memberId , requester);
+        return new Checked(CheckedOutcome.DONE , 0);
+    }
+
+    // 지금 비밀번호를 넣고 탈퇴한다. 회원 줄, 로그인, 비밀번호 찾기를 DB에서 바로 지운다 (5.1절의 예외, 기획서 20.6)
+    // 기록(user_events)은 회원 번호와 함께 남는다 (운영자 결정 12-07). 글은 아직 회원과 이어지지 않아서(JM-115) 건드리지 않는다
+    public Checked withdraw(Long memberId , String password , Requester requester){
+        LoginService.Result checked = loginService.checkPassword(memberId , password , requester);
+        if(checked.outcome() != LoginService.Outcome.OK){
+            return notChecked(checked);
+        }
+        if(!Boolean.TRUE.equals(transactionTemplate.execute(status -> deleteMember(memberId , checked.passwordHash() , status)))){
+            log.warn("Member withdraw dropped, password changed meanwhile: memberId={}" , memberId);
+            return new Checked(CheckedOutcome.CHANGED_MEANWHILE , 0);
+        }
+        log.info("Member withdrew: memberId={}" , memberId);
+        userEventRecorder.record(UserEventType.WITHDRAW , memberId , requester);
+        return new Checked(CheckedOutcome.DONE , 0);
+    }
+
+    // 회원 줄을 먼저 지운다 (잠그는 차례는 비밀번호 찾기와 같다). 맞춰 본 뒤 비밀번호가 바뀌었으면 아무것도 지우지 않는다
+    private boolean deleteMember(Long memberId , String checkedHash , TransactionStatus status){
+        if(memberRepository.deleteIfPasswordIs(memberId , checkedHash) == 0){
+            return false;
+        }
+        passwordResetRepository.deleteByMemberId(memberId);
+        memberLoginRepository.deleteByMemberId(memberId);
+        return true;
+    }
+
+    private static Checked notChecked(LoginService.Result checked){
+        return checked.outcome() == LoginService.Outcome.LOCKED
+                ? new Checked(CheckedOutcome.LOCKED , 0)
+                : new Checked(CheckedOutcome.WRONG , checked.left());
+    }
+
+    // 이 브라우저(loginToken)만 남기고 다른 로그인을 모두 끝낸다. 끊은 수를 돌려준다
+    public int logoutOthers(Long memberId , String loginToken , Requester requester){
+        int ended = memberLoginRepository.deleteOthers(memberId , MemberTokens.sha256(loginToken));
+        if(ended > 0){
+            log.info("Member logged out others: memberId={}, ended={}" , memberId , ended);
+            userEventRecorder.record(UserEventType.LOGOUT_OTHERS , memberId , requester);
+        }
+        return ended;
+    }
+
+    // 지금 살아 있는 로그인 수 (이 브라우저 포함)
+    public long aliveLogins(Long memberId){
+        return memberLoginRepository.countAlive(memberId , Instant.now());
+    }
+
+    // 내 로그인 기록: 최근 50줄
+    public List<UserEvent> records(Long memberId){
+        return userEventRepository.findTop50ByMemberIdOrderByCreatedAtDescIdDesc(memberId);
+    }
+}

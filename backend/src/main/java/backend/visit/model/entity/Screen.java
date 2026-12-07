@@ -28,6 +28,11 @@ public enum Screen {
     FIND_PASSWORD_CODE("/find/password/code"),
     FIND_PASSWORD_NEW("/find/password/new"),
     ACCOUNT("/me/account"),
+    // 계정 화면 (12-07, JM-114 넷째 조각)
+    ACCOUNT_PASSWORD("/me/account/password"),
+    ACCOUNT_LOGINS("/me/account/logins"),
+    ACCOUNT_WITHDRAW("/me/account/withdraw"),
+    WITHDRAWN("/me/account/withdrawn"),
     PRIVACY("/privacy"),
     TERMS("/terms");
 

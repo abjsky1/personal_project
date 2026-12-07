@@ -396,8 +396,9 @@ class MemberPagesTest {
         assertThat(eventsOf(member.getId())).endsWith("LOGIN_WRONG" , "LOGIN_BLOCKED");
     }
 
+    // 가입과 로그인 기록은 지우지 않는다 (운영자 결정 12-07 "영원히 남겨놔". 처음에는 1년이 지나면 지웠다)
     @Test
-    void 일_년이_지난_기록은_지운다(){
+    void 기록은_일_년이_지나도_지우지_않는다(){
         Member member = save("jmtest18" , "jmtest18@example.com" , "찍먹시험열여덟");
         loginService.start(member.getId() , true , REQUESTER);
         // JDBC로 넣은 때를 JPA가 같은 때로 읽는다: 넣을 때(UTC)와 지울 때의 시간대가 9시간 어긋나면 여기서 걸린다
@@ -407,10 +408,10 @@ class MemberPagesTest {
         loginService.start(member.getId() , true , REQUESTER);
 
         // 운영에서 한 시간마다 도는 지우기를 직접 부른다 (테스트에서는 일정이 꺼져 있다)
-        new MemberCleaner(pendingSignupRepository , passwordResetRepository , memberLoginRepository , userEventRepository , mailEventRepository)
+        new MemberCleaner(pendingSignupRepository , passwordResetRepository , memberLoginRepository , mailEventRepository)
                 .clean();
 
-        assertThat(eventsOf(member.getId())).containsExactly("LOGIN");
+        assertThat(eventsOf(member.getId())).containsExactly("LOGIN" , "LOGIN");
     }
 
     // 다른 사이트가 보낸 form에는 쿠키와 같은 값을 넣을 수 없다

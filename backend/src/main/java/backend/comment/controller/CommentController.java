@@ -13,6 +13,8 @@ import backend.comment.model.dto.CommentCreateForm;
 import backend.comment.service.CommentService;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
+import backend.member.web.MemberNicknames;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
@@ -23,11 +25,14 @@ import lombok.RequiredArgsConstructor;
 public class CommentController {
 
     private final CommentService commentService;
+    private final MemberNicknames memberNicknames;
 
     // 댓글 저장. 글 번호는 주소에서 받는다 (/posts/12/comments → 12번 글의 댓글)
     @PostMapping("/posts/{postId}/comments")
     public String create(@PathVariable Long postId , @Valid @ModelAttribute("commentForm") CommentCreateForm form ,
-            BindingResult bindingResult , RedirectAttributes redirectAttributes){
+            BindingResult bindingResult , HttpServletRequest request , RedirectAttributes redirectAttributes){
+        // 비회원은 회원이 쓰는 닉네임을 쓰지 못한다 (JM-114)
+        memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
         if(bindingResult.hasErrors()){
             // 검사에 걸리면 상세 화면으로 돌아가 댓글 칸 아래에 메시지를 보여 준다.
             // 상세 화면은 글, 분석, 댓글 목록을 모두 읽어서 그려야 하므로(PostController.detail) 여기서 직접 그리지 않고 redirect한다.
@@ -49,7 +54,8 @@ public class CommentController {
     public String reply(@PathVariable Long postId , @PathVariable Long commentId ,
             @RequestParam(required = false) Long commentCursor ,
             @Valid @ModelAttribute("replyForm") CommentCreateForm form , BindingResult bindingResult ,
-            RedirectAttributes redirectAttributes){
+            HttpServletRequest request , RedirectAttributes redirectAttributes){
+        memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
         String detail = "redirect:/posts/" + postId + (commentCursor == null ? "" : "?commentCursor=" + commentCursor);
 
         if(bindingResult.hasErrors()){
