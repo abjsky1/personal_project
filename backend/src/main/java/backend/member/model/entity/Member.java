@@ -56,6 +56,10 @@ public class Member {
     // 10번 틀려 비밀번호 로그인을 막은 때. 새 비밀번호를 정하면 비운다 (비밀번호 찾기, 다음 조각). 막기 전에 자격을 얻은 맞는 로그인도 비운다
     private Instant lockedAt;
 
+    // 휴대폰 번호, 선택 (계정 화면에서, 숫자만). 확인하지 않은 번호라 유일하지 않고 찾기에 쓰지 않는다 (운영자 결정 12-04)
+    @Column(length = 20)
+    private String phone;
+
     @Column(nullable = false)
     private Instant createdAt;
 

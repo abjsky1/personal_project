@@ -20,7 +20,7 @@ import lombok.NoArgsConstructor;
 
 // 서버에서 일어난 일 한 줄 (user_events 테이블, JM-114, 기획서 20.7의 "로그"와 20.9)
 // 운영자 결정(12-04, "활동, 클릭, IP 등 싹 다")에 따라 IP와 User-Agent를 그대로 남긴다. 넣은 아이디, 이메일, 비밀번호는 남기지 않는다
-// 1년이 지난 줄은 MemberCleaner가 지운다 (1년은 안, 기획서 20.7)
+// 지우지 않는다 (운영자 결정 12-07 "영원히 남겨놔". 처음에는 1년이 지나면 지웠다). 탈퇴해도 회원 번호와 함께 남는다
 // 저장은 UserEventRecorder가 INSERT 한 문장으로 한다. 이 클래스는 테이블 모양을 정한다 (ddl-auto=update가 만든다. PageView와 같은 방식)
 // 대상 번호(글, 댓글 번호) 칸은 쓰기를 남길 때 더한다
 @Entity

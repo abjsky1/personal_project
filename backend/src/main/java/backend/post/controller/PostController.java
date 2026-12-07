@@ -29,6 +29,7 @@ import backend.comment.service.CommentService;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.common.web.Visitors;
+import backend.member.web.MemberNicknames;
 import backend.post.model.dto.FeedFilter;
 import backend.post.model.dto.FilterView;
 import backend.post.model.dto.PostCreateForm;
@@ -51,6 +52,7 @@ public class PostController {
     private final PostService postService;
     private final FoodAnalysisService foodAnalysisService;
     private final CommentService commentService;
+    private final MemberNicknames memberNicknames;
 
     // 세션에 넣어 두는 값의 이름: 이 브라우저가 "내가 보고 확정"으로 올린 글의 번호들 (JM-74).
     // 세션 = 서버가 브라우저마다 따로 들고 있는 작은 보관함. 브라우저에는 보관함 번호(세션 쿠키)만 있고 내용은 서버에 있다.
@@ -145,6 +147,8 @@ public class PostController {
     @PostMapping("/posts")
     public String create(@Valid @ModelAttribute("form") PostCreateForm form , BindingResult bindingResult , HttpServletRequest request){
         validateImage(form.getImage() , bindingResult);
+        // 비회원은 회원이 쓰는 닉네임을 쓰지 못한다 (JM-114)
+        memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
 
         // 어긋난 칸이 있으면 저장하지 않고 글쓰기 화면을 다시 보여 준다. (입력한 닉네임, 메모는 그대로 남고, 각 칸 아래에 메시지가 나온다)
         // 사진 칸은 브라우저 보안 규칙 때문에 다시 채울 수 없어서 사진은 다시 골라야 한다.

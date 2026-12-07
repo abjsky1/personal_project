@@ -18,7 +18,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 
-// 로그인, 로그아웃, 계정 화면 (기획서 20.10의 2와 11)
+// 로그인, 로그아웃 (기획서 20.10의 2). 계정 화면은 AccountController
 @Controller
 @RequiredArgsConstructor
 public class LoginController {
@@ -71,11 +71,5 @@ public class LoginController {
         loginService.logout(MemberCookies.read(request , MemberCookies.LOGIN) , Requester.of(request));
         MemberCookies.remove(request , response , MemberCookies.LOGIN);
         return "redirect:/";
-    }
-
-    // 계정: 지금은 닉네임과 로그아웃만. 닉네임 바꾸기와 탈퇴는 다음 조각
-    @GetMapping("/me/account")
-    public String account(HttpServletRequest request){
-        return LoginMemberInterceptor.loginMemberOf(request) == null ? "redirect:/login" : "member/account";
     }
 }

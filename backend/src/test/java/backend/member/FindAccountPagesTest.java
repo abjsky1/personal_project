@@ -42,7 +42,6 @@ import backend.member.service.LoginService;
 import backend.member.service.MemberCleaner;
 import backend.member.service.MemberMailer;
 import backend.member.service.MemberTokens;
-import backend.userevent.model.repository.UserEventRepository;
 import backend.userevent.model.vo.Requester;
 import jakarta.persistence.EntityManager;
 import jakarta.servlet.http.Cookie;
@@ -74,9 +73,6 @@ class FindAccountPagesTest {
 
     @Autowired
     private PasswordResetRepository passwordResetRepository;
-
-    @Autowired
-    private UserEventRepository userEventRepository;
 
     @Autowired
     private MailEventRepository mailEventRepository;
@@ -383,7 +379,7 @@ class FindAccountPagesTest {
         jdbcTemplate.update("UPDATE password_resets SET created_at = created_at - INTERVAL 1 DAY WHERE ticket_hash = ?" , MemberTokens.sha256(old));
 
         // 운영에서 한 시간마다 도는 지우기를 직접 부른다 (테스트에서는 일정이 꺼져 있다)
-        new MemberCleaner(pendingSignupRepository , passwordResetRepository , memberLoginRepository , userEventRepository , mailEventRepository)
+        new MemberCleaner(pendingSignupRepository , passwordResetRepository , memberLoginRepository , mailEventRepository)
                 .clean();
 
         assertThat(findAccountService.find(old)).isEmpty();

@@ -1,0 +1,48 @@
+<%-- 탈퇴 (JM-114 넷째 조각): 지워지는 것과 남는 것을 한 번 더 보여 주고 비밀번호를 묻는다 (운영자 결정 12-07) --%>
+<%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
+<%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
+<%@ taglib prefix="c" uri="jakarta.tags.core" %>
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>탈퇴 - 찍먹</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="<c:url value='/css/app.css' />">
+</head>
+<body>
+<main>
+	<header class="top">
+		<a href="/me/account">← 마이페이지</a>
+		<h1>탈퇴</h1>
+	</header>
+
+	<form:form modelAttribute="form" action="/me/account/withdraw" method="post" cssClass="narrow member-page" data-wait="탈퇴하는 중…">
+		<input type="hidden" name="_csrf" value="${csrf}">
+
+		<p class="code-sent"><strong>바로 지워져요</strong></p>
+		<ul class="withdraw-list">
+			<li>아이디, 이메일, 닉네임, 휴대폰 번호, 비밀번호</li>
+			<li>모든 기기의 로그인</li>
+		</ul>
+		<p class="code-sent account-section"><strong>남아요</strong></p>
+		<ul class="withdraw-list">
+			<li>올린 글, 댓글, 피드백 (지금처럼 글 비밀번호로 고치고 지울 수 있어요)</li>
+			<li>가입과 로그인 기록 (때, IP, 기기)</li>
+		</ul>
+		<p class="hint">탈퇴하면 이 아이디, 이메일, 닉네임은 다른 사람도 가입에 쓸 수 있어요.</p>
+
+		<label for="password">비밀번호</label>
+		<form:password path="password" maxlength="64" autocomplete="current-password" />
+		<form:errors path="password" cssClass="error" element="p" />
+
+		<button type="submit" class="danger">탈퇴하기</button>
+		<p class="form-links"><a href="/find/password">비밀번호를 모르겠어요</a></p>
+	</form:form>
+
+	<%@ include file="/WEB-INF/views/common/footer.jspf" %>
+</main>
+<%@ include file="/WEB-INF/views/member/wait-script.jspf" %>
+</body>
+</html>

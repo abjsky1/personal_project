@@ -28,6 +28,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import backend.member.model.dto.SignupForm;
 import backend.member.model.entity.Member;
 import backend.member.model.repository.MemberRepository;
+import backend.member.service.AccountService;
 import backend.member.service.FindAccountService;
 import backend.member.service.LoginService;
 import backend.member.service.MemberMailer;
@@ -50,6 +51,9 @@ class MemberRaceTest {
 
     @Autowired
     private FindAccountService findAccountService;
+
+    @Autowired
+    private AccountService accountService;
 
     @Autowired
     private MemberRepository memberRepository;
@@ -164,6 +168,61 @@ class MemberRaceTest {
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM password_resets WHERE email = 'jmrace5@example.com'" , Integer.class)).isZero();
         assertThat(jdbcTemplate.queryForList("SELECT e.type FROM user_events e JOIN members m ON m.id = e.member_id WHERE m.login_id = 'jmrace5'"
                 + " ORDER BY e.id" , String.class)).containsExactly("PASSWORD_FIND" , "PASSWORD_FIND" , "PASSWORD_RESET");
+    }
+
+    // 탈퇴(계정 화면)와 비밀번호 찾기의 새 비밀번호가 같은 회원에 같이 끝나는 경우 (12-07, JM-114 넷째 조각)
+    // 둘 다 회원 줄을 먼저 잠가서 서로 기다리다 멈추지 않는다. 먼저 끝난 쪽만 되고, 뒤에 온 쪽은 아무것도 바꾸지 않는다
+    @Test
+    void 탈퇴와_비밀번호_찾기가_같이_끝나도_멈추지_않고_한쪽만_된다() throws Exception{
+        Member member = memberRepository.save(new Member("jmrace6" , "jmrace6@example.com" , passwordEncoder.encode(PASSWORD) , "경주일곱"));
+        try{
+            String ticket = verifiedTicket("jmrace6");
+            AtomicInteger next = new AtomicInteger();
+
+            List<String> done = together(2 , () -> next.getAndIncrement() == 0
+                    ? (accountService.withdraw(member.getId() , PASSWORD , REQUESTER).outcome() == AccountService.CheckedOutcome.DONE ? "withdraw" : null)
+                    : (findAccountService.reset(ticket , "jjikmuk-reset" , REQUESTER).isPresent() ? "reset" : null));
+
+            assertThat(done).filteredOn(Objects::nonNull).hasSize(1);
+            if(done.contains("withdraw")){
+                assertThat(memberRepository.findById(member.getId())).isEmpty();
+                assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM password_resets WHERE member_id = ?" , Integer.class , member.getId()))
+                        .isZero();
+            }
+            else{
+                assertThat(passwordEncoder.matches("jjikmuk-reset" , memberRepository.findById(member.getId()).orElseThrow().getPasswordHash()))
+                        .isTrue();
+            }
+        }finally{
+            // 탈퇴하면 회원 줄이 없어서 위의 정리(회원과 잇기)가 기록을 찾지 못한다
+            jdbcTemplate.update("DELETE FROM user_events WHERE member_id = ?" , member.getId());
+            jdbcTemplate.update("DELETE FROM member_logins WHERE member_id = ?" , member.getId());
+        }
+    }
+
+    // 계정 화면의 비밀번호 바꾸기와 비밀번호 찾기가 같이 끝나는 경우. 먼저 끝난 쪽의 비밀번호만 남는다
+    @Test
+    void 비밀번호_바꾸기와_비밀번호_찾기가_같이_끝나도_멈추지_않고_한쪽만_된다() throws Exception{
+        Member member = memberRepository.save(new Member("jmrace7" , "jmrace7@example.com" , passwordEncoder.encode(PASSWORD) , "경주여덟"));
+        String ticket = verifiedTicket("jmrace7");
+        String here = loginService.start(member.getId() , true , REQUESTER);
+        AtomicInteger next = new AtomicInteger();
+
+        List<String> won = together(2 , () -> next.getAndIncrement() == 0
+                ? (accountService.changePassword(member.getId() , here , PASSWORD , "jjikmuk-change" , REQUESTER).outcome() == AccountService.CheckedOutcome.DONE ? "jjikmuk-change" : null)
+                : (findAccountService.reset(ticket , "jjikmuk-reset" , REQUESTER).isPresent() ? "jjikmuk-reset" : null));
+
+        assertThat(won).filteredOn(Objects::nonNull).hasSize(1);
+        String password = won.stream().filter(Objects::nonNull).findFirst().orElseThrow();
+        assertThat(passwordEncoder.matches(password , memberRepository.findById(member.getId()).orElseThrow().getPasswordHash())).isTrue();
+    }
+
+    // 비밀번호 찾기를 시작해 코드를 맞힌 찾기표 (새 비밀번호를 정할 차례)
+    private String verifiedTicket(String loginId){
+        String ticket = findAccountService.startPasswordFind(loginId , loginId + "@example.com" , REQUESTER).ticket();
+        ArgumentCaptor<String> code = ArgumentCaptor.forClass(String.class);
+        verify(mailer , atLeastOnce()).sendPasswordCode(eq(loginId + "@example.com") , code.capture());
+        return findAccountService.confirm(ticket , code.getValue()).ticket();
     }
 
     private String lastCode(){

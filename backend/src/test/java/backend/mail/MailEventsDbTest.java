@@ -21,7 +21,6 @@ import backend.member.model.repository.MemberLoginRepository;
 import backend.member.model.repository.PasswordResetRepository;
 import backend.member.model.repository.PendingSignupRepository;
 import backend.member.service.MemberCleaner;
-import backend.userevent.model.repository.UserEventRepository;
 
 // mail_events를 진짜 DB(개발 MySQL)에 넣어 본다 (JM-114): 같은 알림은 한 줄, 때는 UTC로 넣고 같은 때로 읽기, 1년 뒤 지우기
 // 이 테스트가 넣은 줄은 메일 번호가 jmtest-로 시작하고, 앞뒤로 지운다
@@ -45,9 +44,6 @@ class MailEventsDbTest {
 
     @Autowired
     private MemberLoginRepository memberLoginRepository;
-
-    @Autowired
-    private UserEventRepository userEventRepository;
 
     @BeforeEach
     @AfterEach
@@ -90,7 +86,7 @@ class MailEventsDbTest {
         jdbcTemplate.update("UPDATE mail_events SET created_at = created_at - INTERVAL 364 DAY WHERE ses_message_id = 'jmtest-almost'");
 
         // 운영에서 한 시간마다 도는 지우기를 직접 부른다 (테스트에서는 일정이 꺼져 있다)
-        new MemberCleaner(pendingSignupRepository , passwordResetRepository , memberLoginRepository , userEventRepository , mailEventRepository)
+        new MemberCleaner(pendingSignupRepository , passwordResetRepository , memberLoginRepository , mailEventRepository)
                 .clean();
 
         assertThat(mailEventRepository.findTop50ByOrderByIdDesc()).extracting(MailEvent::getSesMessageId)

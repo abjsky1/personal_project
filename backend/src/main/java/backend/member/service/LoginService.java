@@ -75,7 +75,28 @@ public class LoginService {
             userEventRecorder.record(UserEventType.LOGIN_WRONG , null , requester);
             return new Result(Outcome.WRONG , null , null , -1);
         }
-        Member member = found.get();
+        Result result = check(found.get() , given , UserEventType.LOGIN_WRONG , requester);
+        if(result.outcome() == Outcome.OK){
+            memberRepository.loginSucceeded(result.memberId() , Instant.now());
+        }
+        return result;
+    }
+
+    // 로그인한 회원이 계정 화면(비밀번호 바꾸기, 탈퇴)에서 넣은 지금 비밀번호를 확인한다 (12-07, JM-114 넷째 조각)
+    // 로그인과 같은 횟수를 센다: 로그인해 둔 기기를 쥔 남이 여기서 비밀번호를 끝없이 대 보지 못하게. 10번째로 틀리면 로그인처럼 막는다
+    // 맞아도 센 것을 지우지 않는다: 바로 뒤의 비밀번호 바꾸기가 지우고, 탈퇴는 회원 줄을 지운다
+    public Result checkPassword(Long memberId , String password , Requester requester){
+        Optional<Member> found = memberRepository.findById(memberId);
+        if(found.isEmpty()){
+            // 그사이 탈퇴했다 (다른 기기에서)
+            return new Result(Outcome.WRONG , null , null , -1);
+        }
+        return check(found.get() , password == null ? "" : password , UserEventType.PASSWORD_CHECK_WRONG , requester);
+    }
+
+    // 비밀번호를 한 번 대 본다. 틀린 횟수를 먼저 올리고 나서 맞는지 본다 (MemberRepository.takeAttempt)
+    // wrongType: 틀렸을 때 남기는 기록 (로그인 화면이면 LOGIN_WRONG, 계정 화면이면 PASSWORD_CHECK_WRONG)
+    private Result check(Member member , String given , UserEventType wrongType , Requester requester){
         if(memberRepository.takeAttempt(member.getId() , MAX_FAILURES) == 0){
             log.warn("Member login refused, blocked: memberId={}" , member.getId());
             userEventRecorder.record(UserEventType.LOGIN_REFUSED , member.getId() , requester);
@@ -90,11 +111,10 @@ public class LoginService {
                 return new Result(Outcome.LOCKED , null , null , 0);
             }
             int left = MAX_FAILURES - memberRepository.failedLoginsOf(member.getId());
-            log.warn("Member login failed: memberId={}, left={}" , member.getId() , left);
-            userEventRecorder.record(UserEventType.LOGIN_WRONG , member.getId() , requester);
+            log.warn("Member login failed: memberId={}, left={}, type={}" , member.getId() , left , wrongType);
+            userEventRecorder.record(wrongType , member.getId() , requester);
             return left <= 0 ? new Result(Outcome.LOCKED , null , null , 0) : new Result(Outcome.WRONG , null , null , left);
         }
-        memberRepository.loginSucceeded(member.getId() , Instant.now());
         return new Result(Outcome.OK , member.getId() , member.getPasswordHash() , MAX_FAILURES);
     }
 
