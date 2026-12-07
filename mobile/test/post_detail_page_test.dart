@@ -1,20 +1,33 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:jjikmuk/api_client.dart';
 import 'package:jjikmuk/common_widgets.dart';
+import 'package:jjikmuk/liked_posts.dart';
 import 'package:jjikmuk/post_detail_page.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_server.dart';
+import 'like_finders.dart';
 
-// 가짜 서버로 AI 줄과 REAL 줄, 음식 표, 상태마다의 안내, 앱 조회 기록을 본다 (JM-90, 기획서 19.1절, 19.3절)
+// 가짜 서버로 AI 줄과 REAL 줄, 음식 표, 상태마다의 안내, 앱 조회 기록, 좋아요를 본다 (JM-90, JM-127, 기획서 19.1절, 19.3절)
 void main() {
+  // 보내는 중인 좋아요(앱이 켜져 있는 동안의 기억)를 테스트마다 비운다 (JM-127)
+  setUp(() {
+    LikedPosts.forgetSending();
+  });
+
   // 글 203의 답을 정해 두고 상세 화면을 그린다
+  // stored: 휴대폰에 남아 있는 값 (예: 전에 좋아요를 누른 기록 {'liked:203': true}). 테스트마다 새로 정한다
   Future<FakeServer> showPost(
     WidgetTester tester,
     Map<String, dynamic> json, {
     int status = 200,
+    Map<String, Object> stored = const {},
   }) async {
+    SharedPreferences.setMockInitialValues(stored);
     final server = FakeServer();
     server.answerJson('GET /api/posts/203', json, status: status);
     server.answers['POST /api/posts/203/app-view'] = http.Response('', 204);
@@ -189,5 +202,315 @@ void main() {
       withAnalysis({'status': 'LIMIT_EXCEEDED', 'aiTotals': null}),
     );
     expect(find.text('오늘 분석 횟수가 다 차서 이 사진은 칼로리를 분석하지 못했어요.'), findsOneWidget);
+  });
+
+  testWidgets(
+    '좋아요: 분석 칸 아래에 숫자와 빈 하트, 누르면 서버가 센 수와 채운 하트, 다시 누를 수 없다 (JM-127)',
+    (tester) async {
+      final server = await showPost(tester, confirmedPostJson());
+      // 그사이 다른 사람이 누른 것까지 서버가 센다: 4에서 6으로
+      server.answerJson('POST /api/posts/203/like', {'likeCount': 6});
+
+      expect(find.text('좋아요 4'), findsOneWidget);
+      expect(heart(Icons.favorite_border), findsOneWidget);
+      // 분석 칸의 마지막 안내 아래에 있다 (웹과 같은 자리)
+      expect(
+        tester.getTopLeft(find.text('좋아요 4')).dy,
+        greaterThan(
+          tester
+              .getBottomLeft(
+                find.text('AI 추정치이며 실제와 다를 수 있습니다. 의료나 영양 상담을 대신하지 않습니다.'),
+              )
+              .dy,
+        ),
+      );
+
+      await tester.tap(likeTap());
+      await tester.pumpAndSettle();
+      expect(find.text('좋아요 6'), findsOneWidget);
+      expect(heart(Icons.favorite), findsOneWidget);
+      expect(heart(Icons.favorite_border), findsNothing);
+      // 휴대폰에 남겼다 (웹의 브라우저 저장소와 같은 열쇠)
+      final store = await SharedPreferences.getInstance();
+      expect(store.getBool('liked:203'), isTrue);
+
+      // 또 눌러도 보내지 않는다 (취소도 없다)
+      await tester.tap(likeTap());
+      await tester.pumpAndSettle();
+      expect(likesSent(server), 1);
+      expect(find.text('좋아요 6'), findsOneWidget);
+    },
+  );
+
+  testWidgets('전에 이 휴대폰에서 누른 글은 처음부터 채운 하트이고 누를 수 없다 (JM-127)', (tester) async {
+    final server = await showPost(
+      tester,
+      confirmedPostJson(),
+      stored: {'liked:203': true},
+    );
+    server.answerJson('POST /api/posts/203/like', {'likeCount': 5});
+
+    expect(find.text('좋아요 4'), findsOneWidget);
+    expect(heart(Icons.favorite), findsOneWidget);
+    await tester.tap(likeTap());
+    await tester.pumpAndSettle();
+    expect(likesSent(server), 0);
+    expect(find.text('좋아요 4'), findsOneWidget);
+  });
+
+  testWidgets('다른 글을 누른 기록은 이 글과 상관없다 (JM-127)', (tester) async {
+    final server = await showPost(
+      tester,
+      confirmedPostJson(),
+      stored: {'liked:20': true, 'liked:2031': true},
+    );
+    server.answerJson('POST /api/posts/203/like', {'likeCount': 5});
+
+    expect(heart(Icons.favorite_border), findsOneWidget);
+    await tester.tap(likeTap());
+    await tester.pumpAndSettle();
+    expect(likesSent(server), 1);
+    expect(find.text('좋아요 5'), findsOneWidget);
+  });
+
+  testWidgets('좋아요가 한 글에 몰리면(429) 웹과 같은 안내, 숫자는 그대로이고 다시 누를 수 있다 (JM-127)', (
+    tester,
+  ) async {
+    final server = await showPost(tester, confirmedPostJson());
+    server.answerJson('POST /api/posts/203/like', {
+      'code': 'TOO_MANY_LIKES',
+      'message': '이 글에 좋아요가 한꺼번에 너무 많이 눌렸습니다. 잠시 후 다시 눌러 주세요.',
+      'traceId': 'abc',
+    }, status: 429);
+
+    await tester.tap(likeTap());
+    await tester.pumpAndSettle();
+    expect(find.text('지금은 이 글에 좋아요가 몰려 있어요. 잠시 후 다시 눌러 주세요.'), findsOneWidget);
+    expect(find.text('좋아요 4'), findsOneWidget);
+    expect(heart(Icons.favorite_border), findsOneWidget);
+    final store = await SharedPreferences.getInstance();
+    expect(store.getBool('liked:203'), isNull);
+
+    // 다시 누를 수 있다. 이번에는 오른다
+    server.answerJson('POST /api/posts/203/like', {'likeCount': 5});
+    await tester.tap(likeTap());
+    await tester.pumpAndSettle();
+    expect(likesSent(server), 2);
+    expect(find.text('좋아요 5'), findsOneWidget);
+    expect(heart(Icons.favorite), findsOneWidget);
+  });
+
+  testWidgets('없는 글이나 지운 글이면(404) 안내한다 (JM-127)', (tester) async {
+    final server = await showPost(tester, confirmedPostJson());
+    server.answerJson('POST /api/posts/203/like', {
+      'code': 'POST_NOT_FOUND',
+      'message': '게시글을 찾을 수 없습니다.',
+      'traceId': 'abc',
+    }, status: 404);
+
+    await tester.tap(likeTap());
+    await tester.pumpAndSettle();
+    expect(find.text('없는 글이거나 지운 글이에요.'), findsOneWidget);
+    expect(find.text('좋아요 4'), findsOneWidget);
+    expect(heart(Icons.favorite_border), findsOneWidget);
+  });
+
+  testWidgets('답을 기다리는 동안 또 눌러도 한 번만 보내고, 연결이 끊기면 안내하고 다시 누를 수 있다 (JM-127)', (
+    tester,
+  ) async {
+    final server = await showPost(tester, confirmedPostJson());
+    final answer = Completer<http.Response>();
+    server.held['POST /api/posts/203/like'] = answer.future;
+
+    await tester.tap(likeTap());
+    await tester.pump();
+    await tester.tap(likeTap());
+    await tester.pump();
+    expect(likesSent(server), 1);
+    // 기다리는 동안은 아직 빈 하트와 그 전의 숫자
+    expect(find.text('좋아요 4'), findsOneWidget);
+    expect(heart(Icons.favorite_border), findsOneWidget);
+
+    answer.completeError(http.ClientException('끊김'));
+    await tester.pumpAndSettle();
+    expect(find.text('좋아요를 보내지 못했어요. 잠시 뒤에 다시 눌러 주세요.'), findsOneWidget);
+    expect(find.text('좋아요 4'), findsOneWidget);
+
+    // 붙잡아 둔 답은 한 번 쓰면 지워져서, 이번에는 정해 둔 답이 온다
+    server.answerJson('POST /api/posts/203/like', {'likeCount': 5});
+    await tester.tap(likeTap());
+    await tester.pumpAndSettle();
+    expect(likesSent(server), 2);
+    expect(find.text('좋아요 5'), findsOneWidget);
+  });
+
+  testWidgets(
+    '서버가 좋아요 수를 보내지 않으면(JM-127 배포 전) 숫자 없이 "좋아요", 누르면 서버가 센 수 (JM-127)',
+    (tester) async {
+      final json = confirmedPostJson();
+      json.remove('likeCount');
+      final server = await showPost(tester, json);
+      server.answerJson('POST /api/posts/203/like', {'likeCount': 1});
+
+      expect(find.text('좋아요'), findsOneWidget);
+      await tester.tap(likeTap());
+      await tester.pumpAndSettle();
+      expect(find.text('좋아요 1'), findsOneWidget);
+    },
+  );
+
+  testWidgets('화면 읽기 프로그램: "좋아요 4" 단추, 누른 뒤에는 선택됨이고 누를 수 없다 (JM-127)', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final server = await showPost(tester, confirmedPostJson());
+    server.answerJson('POST /api/posts/203/like', {'likeCount': 5});
+
+    expect(
+      tester.getSemantics(likeTap()),
+      isSemantics(
+        label: '좋아요 4',
+        isButton: true,
+        isEnabled: true,
+        hasTapAction: true,
+        isSelected: false,
+      ),
+    );
+    await tester.tap(likeTap());
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(likeTap()),
+      isSemantics(
+        label: '좋아요 5',
+        isButton: true,
+        isEnabled: false,
+        hasTapAction: false,
+        isSelected: true,
+      ),
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('새로 고친 글이 좋아요의 답보다 늦게 와서 더 작은 수를 가져와도 수를 줄이지 않는다 (JM-127)', (
+    tester,
+  ) async {
+    final server = await showPost(tester, confirmedPostJson());
+    server.answerJson('POST /api/posts/203/like', {'likeCount': 6});
+    // 당겨서 새로 고친 답은 붙잡아 둔다 (좋아요를 누르기 전에 서버가 읽은 4)
+    final refreshed = Completer<http.Response>();
+    server.held['GET /api/posts/203'] = refreshed.future;
+    await tester.fling(find.byType(ListView), const Offset(0, 1500), 1000);
+    // 새로 고침 표시가 도는 동안은 화면이 멈추지 않아서, pumpAndSettle 대신 시간을 정해 넘긴다
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(
+      server.received.where((key) => key == 'GET /api/posts/203'),
+      hasLength(2),
+    );
+
+    // 새로 고침의 답을 기다리는 사이에 좋아요를 누른다
+    await tester.tap(likeTap());
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('좋아요 6'), findsOneWidget);
+
+    // 늦게 온 새로 고침의 답(4)으로 수를 줄이지 않는다 (좋아요는 취소가 없다)
+    refreshed.complete(jsonResponse(confirmedPostJson()));
+    await tester.pumpAndSettle();
+    expect(find.text('좋아요 6'), findsOneWidget);
+    expect(heart(Icons.favorite), findsOneWidget);
+  });
+
+  testWidgets('좋아요의 답이 새로 고친 글보다 늦게 와서 더 작은 수를 가져와도 수를 줄이지 않는다 (JM-127)', (
+    tester,
+  ) async {
+    final server = await showPost(tester, confirmedPostJson());
+    final answer = Completer<http.Response>();
+    server.held['POST /api/posts/203/like'] = answer.future;
+    await tester.tap(likeTap());
+    await tester.pump();
+
+    // 답을 기다리는 사이에 새로 고친 글에는 다른 사람들의 좋아요까지 7
+    final json = confirmedPostJson();
+    json['likeCount'] = 7;
+    server.answerJson('GET /api/posts/203', json);
+    await tester.fling(find.byType(ListView), const Offset(0, 1500), 1000);
+    await tester.pumpAndSettle();
+    expect(find.text('좋아요 7'), findsOneWidget);
+
+    // 늦게 온 좋아요의 답(6)으로 수를 줄이지 않고 하트만 채운다
+    answer.complete(jsonResponse({'likeCount': 6}));
+    await tester.pumpAndSettle();
+    expect(find.text('좋아요 7'), findsOneWidget);
+    expect(heart(Icons.favorite), findsOneWidget);
+  });
+
+  testWidgets('누르는 자리는 위아래로 넓혀 48 이상이고, 보이는 단추는 전처럼 분석 칸 아래 20에 있다 (JM-127)', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final server = await showPost(tester, confirmedPostJson());
+    server.answerJson('POST /api/posts/203/like', {'likeCount': 5});
+
+    // 안드로이드의 기준: 누르는 것은 가로세로 48 이상 (플러터의 기본 단추와 같다)
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    // 보이는 단추는 48보다 낮다
+    final visible = tester.getRect(likeTap());
+    expect(visible.height, lessThan(48));
+    expect(
+      visible.top - tester.getBottomLeft(find.byType(AnalysisSection)).dy,
+      closeTo(20, 0.5),
+    );
+
+    // 보이는 단추의 위 테두리보다 3만큼 위를 눌러도 보낸다
+    await tester.tapAt(visible.topLeft + const Offset(20, -3));
+    await tester.pumpAndSettle();
+    expect(likesSent(server), 1);
+    expect(find.text('좋아요 5'), findsOneWidget);
+    semantics.dispose();
+  });
+
+  testWidgets('글자를 아주 크게 키운 좁은 화면에서도 좋아요 단추는 넘치지 않고 글자가 줄을 바꾼다 (JM-127)', (
+    tester,
+  ) async {
+    // 360 폭 안드로이드에 글자 크기 3.1배 (아이폰의 가장 큰 접근성 글자 크기와 비슷하다)
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    tester.platformDispatcher.textScaleFactorTestValue = 3.1;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    // 글 상세와 같은 양옆 띄움 16의 목록에 단추만 그린다
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [LikeButton(count: 1234, liked: false, onPressed: () {})],
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('좋아요 1234'), findsOneWidget);
+    expect(tester.getRect(likeTap()).right, lessThanOrEqualTo(360 - 16));
+  });
+
+  testWidgets('답을 기다리는 사이에 화면을 나간 뒤 실패해도 오류 없이 넘어가고, 휴대폰에 남기지 않는다 (JM-127)', (
+    tester,
+  ) async {
+    final server = await showPost(tester, confirmedPostJson());
+    final answer = Completer<http.Response>();
+    server.held['POST /api/posts/203/like'] = answer.future;
+    await tester.tap(likeTap());
+    await tester.pump();
+
+    // 화면을 나간다 (상세 화면이 없어진다)
+    await tester.pumpWidget(const SizedBox());
+    answer.completeError(http.ClientException('끊김'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final store = await SharedPreferences.getInstance();
+    expect(store.getBool('liked:203'), isNull);
   });
 }

@@ -296,13 +296,37 @@ class _FeedPageState extends State<FeedPage> {
     }
   }
 
-  // 카드를 누르면 글 상세 화면으로 간다
+  // 카드를 누르면 글 상세 화면으로 간다. 상세에서 좋아요를 누르면 이 카드의 숫자도 바꾼다 (JM-127)
   void _open(FeedPost post) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) => PostDetailPage(api: widget.api, postId: post.id),
+        builder: (context) => PostDetailPage(
+          api: widget.api,
+          postId: post.id,
+          onLiked: (count) => _setLikeCount(post.id, count),
+        ),
       ),
     );
+  }
+
+  // 받아 둔 글 가운데 그 번호의 카드만 좋아요 수를 서버가 답한 수로 바꾼다 (다시 받지 않는다)
+  // 그사이 새로 고침이나 검색으로 목록이 바뀌어 그 글이 없으면 그대로 둔다
+  void _setLikeCount(int id, int count) {
+    if (!mounted) {
+      return;
+    }
+    final index = _posts.indexWhere((post) => post.id == id);
+    if (index < 0) {
+      return;
+    }
+    // 좋아요는 취소가 없어서 수가 줄지 않는다. 그사이 새로 고친 목록에 더 큰 수가 왔으면 그 수를 둔다
+    final shown = _posts[index].likeCount;
+    if (shown != null && shown >= count) {
+      return;
+    }
+    setState(() {
+      _posts[index] = _posts[index].withLikeCount(count);
+    });
   }
 
   @override

@@ -89,6 +89,7 @@ Map<String, dynamic> feedPageJson(
 
 // "내가 보고 확정"으로 올려 확정까지 한 글 (실제 글 203과 같은 값에, 뺀 음식 하나를 더했다)
 // 음식: 생굴을 데친굴로 바꿈(CHANGED), 초고추장은 그대로(SAME), 레몬은 이 음식 아님(REMOVED)
+// 좋아요 수(likeCount)는 JM-127에서 더한 칸이다. 조회수(11)와 다르게 두어 두 칸이 바뀌면 테스트가 틀린다
 Map<String, dynamic> confirmedPostJson() {
   // JSON 글자로 바꿨다가 다시 읽어, 안쪽 Map까지 모두 Map<String, dynamic>으로 만든다 (테스트가 칸에 null을 넣을 수 있게)
   return _likeServer({
@@ -99,6 +100,7 @@ Map<String, dynamic> confirmedPostJson() {
     'photoHeld': false,
     'createdAt': '2026-11-27T10:34:09Z',
     'viewCount': 11,
+    'likeCount': 4,
     'analysis': {
       'status': 'DONE',
       'confirmMode': 'USER',

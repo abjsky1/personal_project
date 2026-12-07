@@ -114,6 +114,33 @@ void main() {
     expect(analysis.confidenceLabel, '높음');
   });
 
+  test('글 상세의 좋아요 수를 읽고, 서버가 보내지 않으면 null (JM-127 배포 전)', () {
+    final json = confirmedPostJson();
+    expect(PostDetail.fromJson(json).likeCount, 4);
+    expect(PostDetail.fromJson(json).viewCount, 11);
+
+    json.remove('likeCount');
+    expect(PostDetail.fromJson(json).likeCount, isNull);
+  });
+
+  test('카드의 좋아요 수만 바꾼 같은 글 (상세에서 누른 뒤, JM-127)', () {
+    final card = FeedPost.fromJson(
+      feedPostJson(7, likes: 2, comments: 3, views: 9),
+    );
+    final liked = card.withLikeCount(5);
+    expect(liked.likeCount, 5);
+    expect(card.likeCount, 2);
+    expect(liked.id, 7);
+    expect(liked.nickname, '찍먹러7');
+    expect(liked.thumbnailPath, card.thumbnailPath);
+    expect(liked.photoHeld, card.photoHeld);
+    expect(liked.analysisStatus, card.analysisStatus);
+    expect(liked.totalKcal, card.totalKcal);
+    expect(liked.commentCount, 3);
+    expect(liked.viewCount, 9);
+    expect(liked.createdAt, card.createdAt);
+  });
+
   test('확정하지 않은 글과 AI가 바로 확정한 글', () {
     final json = confirmedPostJson();
     final analysisJson = json['analysis'] as Map<String, dynamic>;

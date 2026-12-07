@@ -6,11 +6,17 @@ import 'package:jjikmuk/api_client.dart';
 import 'package:jjikmuk/feed_page.dart';
 import 'package:jjikmuk/filter_sheet.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_server.dart';
 
 // 가짜 서버로 검색 칸, 결과 줄, 필터 판, 필터 단추의 수를 본다 (JM-123)
 void main() {
+  // 글 상세가 읽는 휴대폰의 좋아요 기록을 테스트마다 비운다 (JM-127)
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
   // 조건 없는 피드 1쪽(글 셋)과 2쪽(빈 목록), 태그 목록
   FakeServer serverWithFeed() {
     final server = FakeServer();

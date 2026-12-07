@@ -32,6 +32,11 @@ class AppColors {
   // 꼬리표 확정 전 (노랑)
   static const Color waitBack = Color(0xFFFFF4D6);
   static const Color waitText = Color(0xFF7A5200);
+  // 좋아요 단추의 테두리와 글자 (웹의 .like-button. 빈 하트는 hint 색)
+  static const Color likeBorder = Color(0xFFCCCCCC);
+  static const Color likeText = Color(0xFF444444);
+  // 누른 뒤의 테두리, 글자, 채운 하트 (웹의 .like-button.liked)
+  static const Color liked = Color(0xFFD6455D);
 }
 
 // 숫자마다 폭이 같은 글꼴 모양 (웹의 font-variant-numeric: tabular-nums)

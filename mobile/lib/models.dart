@@ -85,6 +85,22 @@ class FeedPost {
       createdAt: DateTime.parse(json['createdAt'] as String),
     );
   }
+
+  // 좋아요 수만 바꾼 같은 글. 상세에서 좋아요를 누른 뒤 피드 카드의 숫자를 맞춘다 (JM-127)
+  FeedPost withLikeCount(int count) {
+    return FeedPost(
+      id: id,
+      nickname: nickname,
+      thumbnailPath: thumbnailPath,
+      photoHeld: photoHeld,
+      analysisStatus: analysisStatus,
+      totalKcal: totalKcal,
+      likeCount: count,
+      commentCount: commentCount,
+      viewCount: viewCount,
+      createdAt: createdAt,
+    );
+  }
 }
 
 // GET /api/posts/{id}의 답 (웹 글 상세에 보이는 값)
@@ -97,6 +113,7 @@ class PostDetail {
     required this.photoHeld,
     required this.createdAt,
     required this.viewCount,
+    required this.likeCount,
     required this.analysis,
   });
 
@@ -110,6 +127,9 @@ class PostDetail {
   final DateTime createdAt;
   // 웹 조회수 (앱에서 연 것은 여기에 더하지 않고 따로 센다, 기획서 19.3절)
   final int viewCount;
+  // 좋아요 수 (JM-127, 웹 상세의 "좋아요 N"과 같은 값)
+  // 서버가 이 칸을 보내기 전(JM-127 배포 전)에는 null이다. 그때 좋아요 단추는 숫자 없이 "좋아요"만 보여 준다
+  final int? likeCount;
   // AI 분석 결과. 분석 기록이 없는 옛날 글은 null
   final Analysis? analysis;
 
@@ -123,6 +143,7 @@ class PostDetail {
       photoHeld: json['photoHeld'] as bool,
       createdAt: DateTime.parse(json['createdAt'] as String),
       viewCount: json['viewCount'] as int,
+      likeCount: (json['likeCount'] as num?)?.toInt(),
       analysis: analysis == null ? null : Analysis.fromJson(analysis),
     );
   }
