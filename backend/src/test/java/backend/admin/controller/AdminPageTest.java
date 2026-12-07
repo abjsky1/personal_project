@@ -334,6 +334,46 @@ class AdminPageTest {
         assertThat(pageViews()).isEqualTo(before);
     }
 
+    // 메일 쪽 (JM-114): 테스트에는 SES가 없다 (app.member.mailer=log). 알림 줄은 JDBC로 넣는다 (테스트가 끝나면 되돌아간다)
+    // MockMvc는 JSP를 그리지 않아서 화면 글 대신 모델 값(sesOn)을 본다
+    @Test
+    void 메일_쪽은_최근_알림을_한국_시각과_우리말로_보여_주고_SES가_없으면_시험_단추를_끈다() throws Exception{
+        MockHttpSession session = loggedIn("10.2.0.21");
+        jdbcTemplate.update("INSERT INTO mail_events (type, detail, kind, recipient_domain, ses_message_id, sent_at, event_at, delivery_ms, created_at)"
+                + " VALUES ('BOUNCE', 'Permanent/OnAccountSuppressionList', 'SIGNUP_CODE', 'naver.com', 'jmtest-admin-1',"
+                + " '2026-12-07 03:47:16', '2026-12-07 03:47:16.688', NULL, UTC_TIMESTAMP(6))");
+        jdbcTemplate.update("INSERT INTO mail_events (type, detail, kind, recipient_domain, ses_message_id, sent_at, event_at, delivery_ms, created_at)"
+                + " VALUES ('DELIVERY', NULL, NULL, 'simulator.amazonses.com', 'jmtest-admin-2',"
+                + " '2026-12-07 03:50:00', '2026-12-07 03:50:01', 612, UTC_TIMESTAMP(6))");
+
+        MvcResult page = mockMvc.perform(get("/admin/mail").session(session))
+                .andExpect(status().isOk())
+                .andExpect(view().name("admin/mail"))
+                .andExpect(model().attribute("sesOn" , false))
+                .andReturn();
+        @SuppressWarnings("unchecked")
+        List<AdminMailController.Row> events = (List<AdminMailController.Row>) page.getModelAndView().getModel().get("events");
+        // 최근 것이 위. 꼬리표가 없으면 SES 콘솔에서 보낸 메일이다
+        assertThat(events.get(0)).isEqualTo(new AdminMailController.Row("12-07 12:50:01" , "전달" , null , "콘솔" , "simulator.amazonses.com" , 612));
+        assertThat(events.get(1)).isEqualTo(new AdminMailController.Row("12-07 12:47:16" , "반송" ,
+                "우리 금지 목록이라 보내지 않음 (Permanent/OnAccountSuppressionList)" , "가입 코드" , "naver.com" , null));
+    }
+
+    @Test
+    void 메일_시험은_SES가_없으면_안내만_하고_모르는_시뮬레이터는_받지_않는다() throws Exception{
+        MockHttpSession session = loggedIn("10.2.0.22");
+        String csrf = (String) session.getAttribute("admin.csrf");
+
+        mockMvc.perform(post("/admin/mail/test").session(session).param("_csrf" , csrf).param("to" , "BOUNCE"))
+                .andExpect(redirectedUrl("/admin/mail"))
+                .andExpect(flash().attribute("message" , "이 서버는 SES로 메일을 보내지 않아 시험할 수 없습니다."));
+        mockMvc.perform(post("/admin/mail/test").session(session).param("_csrf" , csrf).param("to" , "someone@example.com"))
+                .andExpect(status().isBadRequest());
+        // CSRF 값이 없으면 보내지 않는다
+        mockMvc.perform(post("/admin/mail/test").session(session).param("to" , "BOUNCE"))
+                .andExpect(status().isUnauthorized());
+    }
+
     // 이 테스트의 트랜잭션에서 보이는 사용자 흐름 줄 수 (테스트 설정은 요청 스레드에서 바로 저장한다)
     private long pageViews(){
         Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM page_views" , Long.class);
