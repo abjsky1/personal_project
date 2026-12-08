@@ -38,6 +38,20 @@
 			<c:when test="${not empty loginMember}">
 				<input type="hidden" name="_csrf" value="${csrf}">
 				<p class="post-as"><strong><c:out value="${loginMember.nickname}" /></strong> 님의 글로 올려요</p>
+				<%-- 끼니와 먹은 날 (JM-51): 지금 시각으로 미리 골라져 있고, 사진을 고르면 아래 script가 사진을 찍은 시각으로 다시 고른다.
+				     끼니는 공개(피드 카드와 글 화면), 먹은 날은 마이페이지의 내 기록에만 쓴다.
+				     meals: 끼니 다섯 (Meal), firstDay, today: 고를 수 있는 날의 처음과 끝 (1년 전부터 오늘까지, PostController.addMealChoices) --%>
+				<fieldset class="choice meal-choice">
+					<legend>끼니</legend>
+					<c:forEach var="meal" items="${meals}">
+						<label class="checkbox"><form:radiobutton path="meal" value="${meal}" /> ${meal.label}</label>
+					</c:forEach>
+				</fieldset>
+				<form:errors path="meal" cssClass="error" element="p" />
+				<label for="eatenOn">먹은 날</label>
+				<form:input path="eatenOn" type="date" min="${firstDay}" max="${today}" />
+				<p class="hint" id="meal-hint">끼니는 피드에도 보이고, 먹은 날은 마이페이지의 내 기록에만 써요. 사진을 고르면 찍은 때로 다시 골라 둬요.</p>
+				<form:errors path="eatenOn" cssClass="error" element="p" />
 				<fieldset class="choice">
 					<legend>누가 볼까요</legend>
 					<label class="checkbox"><form:radiobutton path="visibility" value="PUBLIC" /> 모두에게 공개</label>
@@ -122,6 +136,152 @@
 		button.disabled = false;
 		button.textContent = '올리기';
 	});
+
+	// 끼니와 먹은 날을 사진을 찍은 시각으로 다시 고른다 (JM-51, 회원의 글쓰기에만 칸이 있다)
+	// 사진 파일 앞부분의 EXIF에서 찍은 시각(DateTimeOriginal)을 이 화면에서만 읽는다. 시각은 서버로 보내지 않고, 고른 끼니와 날만 간다
+	// 회원이 끼니나 날짜를 직접 바꿨으면 건드리지 않는다. 고르는 규칙은 서버의 Meal.at, MealDay.guess와 같다 (고칠 때 함께 고친다)
+	const mealInputs = form.querySelectorAll('input[name="meal"]');
+	const dayInput = document.getElementById('eatenOn');
+	const mealHint = document.getElementById('meal-hint');
+	let mealTouched = false;
+
+	if(dayInput){
+		mealInputs.forEach(function(input){
+			input.addEventListener('change', function(){
+				mealTouched = true;
+			});
+		});
+		dayInput.addEventListener('change', function(){
+			mealTouched = true;
+		});
+		document.getElementById('image').addEventListener('change', function(){
+			const file = this.files[0];
+			if(!file || mealTouched){
+				return;
+			}
+			readTakenAt(file).then(function(takenAt){
+				if(takenAt && !mealTouched){
+					pickMeal(takenAt);
+				}
+			});
+		});
+	}
+
+	// 찍은 시각("2026:12:09 12:31:05", 사진기의 시각)으로 끼니와 먹은 날을 고른다
+	// 고를 수 없는 날(1년보다 전, 오늘보다 뒤)이면 지금 시각으로 고른 그대로 둔다
+	function pickMeal(takenAt){
+		const parts = takenAt.match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2})/);
+		if(!parts){
+			return;
+		}
+		const hour = Number(parts[4]);
+		// 날짜 계산은 시간대가 끼어들지 않게 UTC로 한다. 0:00 ~ 4:59의 야식은 전날
+		const day = new Date(Date.UTC(Number(parts[1]) , Number(parts[2]) - 1 , Number(parts[3])));
+		if(hour < 5){
+			day.setUTCDate(day.getUTCDate() - 1);
+		}
+		const dayText = day.toISOString().slice(0 , 10);
+		if(dayText < dayInput.min || dayText > dayInput.max){
+			return;
+		}
+		let meal = 'LATE_NIGHT';
+		if(hour >= 5 && hour < 11){
+			meal = 'BREAKFAST';
+		}
+		else if(hour >= 11 && hour < 15){
+			meal = 'LUNCH';
+		}
+		else if(hour >= 15 && hour < 17){
+			meal = 'SNACK';
+		}
+		else if(hour >= 17 && hour < 21){
+			meal = 'DINNER';
+		}
+		dayInput.value = dayText;
+		mealInputs.forEach(function(input){
+			input.checked = input.value === meal;
+		});
+		// JSP 안이라 템플릿 문자열(백틱과 달러 중괄호)을 쓰지 않는다: JSP가 그 중괄호를 EL로 먼저 읽는다
+		mealHint.textContent = '사진을 찍은 때(' + Number(parts[2]) + '월 ' + Number(parts[3]) + '일 ' + parts[4] + ':' + parts[5]
+				+ ')로 골라 뒀어요. 맞지 않으면 바꿔 주세요.';
+	}
+
+	// JPEG 사진의 EXIF에서 찍은 시각을 읽는다. 없거나 읽을 수 없으면 null (PNG도 null)
+	// 앞 256KB만 읽는다: EXIF는 파일 맨 앞쪽에 있다
+	function readTakenAt(file){
+		return file.slice(0 , 256 * 1024).arrayBuffer().then(function(buffer){
+			try{
+				return findTakenAt(new DataView(buffer));
+			}catch(e){
+				// 파일이 짧거나 모양이 틀려 범위 밖을 읽으면 RangeError
+				return null;
+			}
+		}).catch(function(){
+			return null;
+		});
+	}
+
+	// JPEG는 FF D8로 시작하고, 조각마다 FF로 시작하는 표시 2바이트와 길이 2바이트가 붙는다.
+	// EXIF는 FF E1 조각 안의 "Exif" 다음에 있는 TIFF 구조다. 그림 자료(FF DA)가 시작되면 그만 찾는다
+	function findTakenAt(view){
+		if(view.getUint16(0) !== 0xFFD8){
+			return null;
+		}
+		let offset = 2;
+		while(offset + 10 <= view.byteLength){
+			const marker = view.getUint16(offset);
+			if((marker & 0xFF00) !== 0xFF00 || marker === 0xFFDA){
+				return null;
+			}
+			// 0x45786966: 글자 "Exif"
+			if(marker === 0xFFE1 && view.getUint32(offset + 4) === 0x45786966){
+				return readTiff(view , offset + 10);
+			}
+			offset += 2 + view.getUint16(offset + 2);
+		}
+		return null;
+	}
+
+	// TIFF: 첫 2바이트가 바이트 차례(II면 작은 자리부터, MM이면 큰 자리부터), 4바이트 뒤에 첫 목록(IFD0)의 자리.
+	// 목록은 칸 수(2바이트)와 12바이트짜리 칸들이다. IFD0의 0x8769가 EXIF 목록의 자리이고 그 목록의 0x9003이 찍은 시각.
+	// 없으면 IFD0의 0x0132(파일을 저장한 시각)를 쓴다
+	function readTiff(view , start){
+		const little = view.getUint16(start) === 0x4949;
+		const ifd0 = start + view.getUint32(start + 4 , little);
+		const exifPointer = findEntry(view , ifd0 , 0x8769 , little);
+		if(exifPointer !== null){
+			const exifIfd = start + view.getUint32(exifPointer + 8 , little);
+			const original = findEntry(view , exifIfd , 0x9003 , little);
+			if(original !== null){
+				return readAscii(view , start , original , little);
+			}
+		}
+		const saved = findEntry(view , ifd0 , 0x0132 , little);
+		return saved === null ? null : readAscii(view , start , saved , little);
+	}
+
+	// 목록에서 그 번호(tag)의 칸이 시작하는 자리. 없으면 null
+	function findEntry(view , ifd , tag , little){
+		const count = view.getUint16(ifd , little);
+		for(let i = 0; i < count; i++){
+			const entry = ifd + 2 + i * 12;
+			if(view.getUint16(entry , little) === tag){
+				return entry;
+			}
+		}
+		return null;
+	}
+
+	// 글자 칸: 길이가 4바이트보다 길면 값은 TIFF 시작에서 칸에 적힌 만큼 떨어진 곳에 있다 (찍은 시각은 20바이트)
+	function readAscii(view , start , entry , little){
+		const length = view.getUint32(entry + 4 , little);
+		const at = length > 4 ? start + view.getUint32(entry + 8 , little) : entry + 8;
+		let text = '';
+		for(let i = 0; i < length - 1; i++){
+			text += String.fromCharCode(view.getUint8(at + i));
+		}
+		return text;
+	}
 </script>
 </body>
 </html>

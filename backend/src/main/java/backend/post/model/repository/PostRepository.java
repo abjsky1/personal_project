@@ -1,6 +1,7 @@
 package backend.post.model.repository;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -14,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import backend.analysis.model.entity.AnalysisStatus;
 import backend.post.model.dto.SmallThumbnailTarget;
+import backend.post.model.entity.Meal;
 import backend.post.model.entity.Post;
 import backend.post.model.entity.PostStatus;
 import backend.post.model.entity.PostVisibility;
@@ -55,6 +57,26 @@ public interface PostRepository extends JpaRepository<Post,Long> {
     @Query("update Post p set p.visibility = :visibility where p.id = :id and p.memberId = :memberId and p.status = :active")
     int changeVisibility(@Param("id") Long id , @Param("memberId") Long memberId , @Param("visibility") PostVisibility visibility ,
             @Param("active") PostStatus active);
+
+    // 글쓴 회원이 끼니와 먹은 날을 고친다 (JM-51, PostService.changeMealDay). 공개 바꾸기와 같이 그 회원의 살아 있는 글일 때만
+    @Modifying(clearAutomatically = true)
+    @Query("update Post p set p.meal = :meal , p.eatenOn = :eatenOn where p.id = :id and p.memberId = :memberId and p.status = :active")
+    int changeMealDay(@Param("id") Long id , @Param("memberId") Long memberId , @Param("meal") Meal meal , @Param("eatenOn") LocalDate eatenOn ,
+            @Param("active") PostStatus active);
+
+    // 내 기록 (JM-51): 한 회원이 그날 먹은 지우지 않은 글, 올린 차례로. 색인 (member_id, eaten_on)
+    List<Post> findByMemberIdAndStatusAndEatenOnOrderByIdAsc(Long memberId , PostStatus status , LocalDate eatenOn);
+
+    // 끼니를 채우기 전의 회원 글 (JM-51, MemberMealFiller). 비회원의 글은 끼니가 없어서 찾지 않는다
+    @Query("select p from Post p where p.memberId is not null and p.eatenOn is null")
+    List<Post> findMemberPostsWithoutMeal();
+
+    // 예전 회원 글에 끼니와 먹은 날을 채운다. 그사이 글쓴 회원이 고쳤으면(먹은 날이 생겼으면) 건드리지 않는다
+    // @Transactional: 트랜잭션 밖(MemberMealFiller)에서 부르는 UPDATE라 여기서 연다 (fillSmallThumbnail과 같다)
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update Post p set p.meal = :meal , p.eatenOn = :eatenOn where p.id = :id and p.eatenOn is null")
+    int fillMealDay(@Param("id") Long id , @Param("meal") Meal meal , @Param("eatenOn") LocalDate eatenOn);
 
     // 회원이 닉네임을 바꾸면 그 회원의 글에 보이는 닉네임도 바꾼다 (JM-115). 글은 올릴 때의 닉네임을 따로 적어 두므로 함께 고친다
     @Modifying(clearAutomatically = true)

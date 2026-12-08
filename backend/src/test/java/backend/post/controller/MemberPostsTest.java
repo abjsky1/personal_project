@@ -51,6 +51,7 @@ import backend.post.model.entity.Post;
 import backend.post.model.entity.PostStatus;
 import backend.post.model.entity.PostVisibility;
 import backend.post.model.repository.PostRepository;
+import backend.post.model.vo.MealDay;
 import backend.post.service.PostService;
 import backend.userevent.model.vo.Requester;
 import jakarta.persistence.EntityManager;
@@ -378,7 +379,7 @@ class MemberPostsTest {
 
     // 사진 파일까지 저장한 회원의 글과 분석 기록 (분석 중)
     private Post saveMemberPost(Member member , PostVisibility visibility){
-        Post post = Post.byMember(member.getId() , member.getNickname() , visibility , null , imageStorage.saveJpeg(TestImages.jpeg(40 , 40)) ,
+        Post post = Post.byMember(member.getId() , member.getNickname() , visibility , MealDay.guess(Instant.now()) , null , imageStorage.saveJpeg(TestImages.jpeg(40 , 40)) ,
                 imageStorage.saveJpeg(TestImages.jpeg(20 , 20)) , null);
         Post saved = postRepository.saveAndFlush(post);
         foodAnalysisRepository.saveAndFlush(new FoodAnalysis(saved));
