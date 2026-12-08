@@ -110,7 +110,7 @@ public class AdminPageController {
     // 첫 쪽에는 사진을 가린 글(검토할 사진, JM-80)을 위에 따로 모아 보여 준다
     @GetMapping("/posts")
     public String posts(@RequestParam(defaultValue = "1") int page , HttpServletRequest request , Model model){
-        FeedPage feed = postService.getFeed(page);
+        FeedPage feed = postService.getAdminFeed(page);
         model.addAttribute("feed" , feed);
         if(feed.nav().page() == 1){
             model.addAttribute("held" , postService.getPhotoHeldPosts());

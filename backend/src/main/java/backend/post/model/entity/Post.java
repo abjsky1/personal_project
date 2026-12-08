@@ -25,6 +25,9 @@ import jakarta.persistence.Table;
 // @Entity: JPA가 관리하는 클래스라는 표시
 // @Table: 테이블 이름과 인덱스를 정한다.
 // 인덱스 (status, id): 목록 조회("ACTIVE인 글을 id 큰 순서로 20개")를 빠르게 하려고 만든다.
+// 인덱스 (status, visibility, id): 피드는 공개 글만 센다 (JM-115). (status, id)만으로는 전체 쪽 수를 세는 COUNT가 글마다 줄을 읽어서
+//   글 10만 개에서 12.9 ms가 91.4 ms가 됐다. 이 색인이면 색인만 읽고 13.2 ms (로컬 MySQL, 기록 저장소 JM-115)
+// 인덱스 (member_id, id): 마이페이지의 내 글 (JM-115)
 // 인덱스 image_key, thumbnail_key, small_thumbnail_key: 사진 주소(/images/파일이름)마다 그 사진의 글을 찾는다 (JM-95, PhotoVisibility).
 //   색인이 없으면 글을 모두 훑는다: 글 10만 개에서 13 ~ 25 ms, 색인 둘이면 0.3 ms (로컬 MySQL, 기록 저장소 JM-95)
 // @DynamicUpdate: 바뀐 칸만 UPDATE에 넣는다 (JM-102). 없으면 JPA가 글을 읽었을 때의 값으로 모든 칸을 다시 쓴다
@@ -35,7 +38,9 @@ import jakarta.persistence.Table;
         @Index(name = "idx_posts_status_id" , columnList = "status, id"),
         @Index(name = "idx_posts_image_key" , columnList = "image_key"),
         @Index(name = "idx_posts_thumbnail_key" , columnList = "thumbnail_key"),
-        @Index(name = "idx_posts_small_thumbnail_key" , columnList = "small_thumbnail_key")})
+        @Index(name = "idx_posts_small_thumbnail_key" , columnList = "small_thumbnail_key"),
+        @Index(name = "idx_posts_member_id_id" , columnList = "member_id, id"),
+        @Index(name = "idx_posts_status_visibility_id" , columnList = "status, visibility, id")})
 public class Post {
 
     // @Id: 기본 키(PK) / IDENTITY: 번호는 MySQL의 AUTO_INCREMENT가 1, 2, 3...으로 매긴다.
@@ -48,8 +53,23 @@ public class Post {
     private String nickname;
 
     // 비밀번호 원문은 저장하지 않고, BCrypt로 바꾼 값(해시)만 저장한다. 해시에서 원래 비밀번호를 되돌릴 수 없다.
+    // 회원의 글은 비밀번호가 없어서 MEMBER_POST_PASSWORD를 둔다 (칸이 NOT NULL이라 비워 둘 수 없다). BCrypt 해시가 아니라 어떤 비밀번호와도 맞지 않고,
+    // 비밀번호로 고치고 지우는 곳은 회원의 글이면 비밀번호를 맞춰 보기 전에 돌려보낸다
     @Column(nullable = false , length = 100)
     private String passwordHash;
+
+    public static final String MEMBER_POST_PASSWORD = "MEMBER";
+
+    // 로그인하고 올린 글의 회원 번호 (JM-115). 비회원의 글과 예전 글은 비어 있다(null). 탈퇴하면 공개 글은 비운다
+    // 색인 (member_id, id): 내 글을 최신순으로 (WHERE member_id = ? ORDER BY id DESC)
+    private Long memberId;
+
+    // 공개와 나만 보기 (JM-115). @ColumnDefault: ddl-auto=update가 칸을 더할 때 예전 글을 PUBLIC으로 채운다
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @ColumnDefault("'PUBLIC'")
+    @Column(nullable = false , length = 10)
+    private PostVisibility visibility;
 
     // 메모는 선택이라 비어 있을 수 있다 (nullable 기본값이 true)
     @Column(length = 300)
@@ -119,7 +139,17 @@ public class Post {
         this.thumbnailKey = thumbnailKey;
         this.photoTakenAt = photoTakenAt;
         this.status = PostStatus.ACTIVE;
+        this.visibility = PostVisibility.PUBLIC;
         this.createdAt = Instant.now();
+    }
+
+    // 회원의 글 (JM-115): 닉네임은 그 회원의 닉네임, 비밀번호는 없다
+    public static Post byMember(Long memberId , String nickname , PostVisibility visibility , String memo , String imageKey , String thumbnailKey ,
+            Instant photoTakenAt){
+        Post post = new Post(nickname , MEMBER_POST_PASSWORD , memo , imageKey , thumbnailKey , photoTakenAt);
+        post.memberId = memberId;
+        post.visibility = visibility;
+        return post;
     }
 
     // 작성자 삭제: DB에서 지우지 않고 상태만 바꾼다. (기획서 5.1절)
@@ -140,6 +170,32 @@ public class Post {
     // 고칠 수 있는 값은 메모뿐이다 (운영자 결정). 사진, 닉네임, 작성 시각은 바꾸는 메서드를 두지 않는다.
     public void changeMemo(String memo){
         this.memo = memo;
+    }
+
+    // 비밀번호가 있는 글인지 (비회원의 글). 회원의 글과, 회원이 탈퇴하고 남은 공개 글은 없다
+    public boolean hasPassword(){
+        return !MEMBER_POST_PASSWORD.equals(passwordHash);
+    }
+
+    // 회원의 글인지 (비밀번호 대신 로그인으로 고치고 지운다)
+    public boolean isByMember(){
+        return memberId != null;
+    }
+
+    // 이 회원의 글인지
+    public boolean isOwnedBy(Long memberId){
+        return memberId != null && memberId.equals(this.memberId);
+    }
+
+    // 나만 보는 글인지
+    public boolean isPrivate(){
+        return visibility == PostVisibility.PRIVATE;
+    }
+
+    // 이 사람에게 보이는 글인지: 공개 글은 누구에게나, 나만 보기 글은 글쓴 회원에게만 (memberId: 보는 사람, 로그인하지 않았으면 null)
+    // 지운 글인지는 따로 본다 (ACTIVE인 글만 찾는 쿼리)
+    public boolean isVisibleTo(Long memberId){
+        return !isPrivate() || isOwnedBy(memberId);
     }
 
     // 새 글의 작은 썸네일을 적는다 (JM-102). 예전 글의 것은 PostRepository.fillSmallThumbnail이 채운다
@@ -222,5 +278,13 @@ public class Post {
 
     public Instant getPhotoApprovedAt(){
         return photoApprovedAt;
+    }
+
+    public Long getMemberId(){
+        return memberId;
+    }
+
+    public PostVisibility getVisibility(){
+        return visibility;
     }
 }

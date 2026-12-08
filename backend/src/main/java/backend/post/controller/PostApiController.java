@@ -7,6 +7,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.BindingResult;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -28,7 +29,7 @@ import backend.post.model.dto.FeedFilter;
 import backend.post.model.dto.PostCreateForm;
 import backend.post.service.PostService;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.validation.Valid;
+import jakarta.validation.groups.Default;
 import lombok.RequiredArgsConstructor;
 
 // 앱이 부르는 글 API (JM-90, 기획서 19.2). 웹 화면과 같은 글을 JSON으로 준다. 에러도 JSON이다 (ApiExceptionHandler)
@@ -53,7 +54,9 @@ public class PostApiController {
     // 사진은 10MB, 요청 전체는 11MB까지다 (웹과 같은 multipart 한도, 넘으면 413 FILE_TOO_LARGE). 앱 API의 64KB 본문 한도에서는 뺐다 (ApiBodyLimitConfig)
     // consumes: multipart로 보낸 요청만 받는다. JSON 같은 다른 본문은 본문을 읽기 전에 415
     @PostMapping(value = "/api/posts" , consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<Object> create(@Valid @ModelAttribute PostCreateForm form , BindingResult bindingResult ,
+    // @Validated(묶음들): 묶음 없는 규칙(Default, 메모)과 비회원 규칙(Guest, 닉네임과 비밀번호)을 함께 검사한다. 앱은 비회원뿐이다 (JM-115)
+    public ResponseEntity<Object> create(@Validated({Default.class, PostCreateForm.Guest.class}) @ModelAttribute PostCreateForm form ,
+            BindingResult bindingResult ,
             HttpServletRequest request){
         PostImageField.rejectIfMissing(form.getImage() , bindingResult);
         // 이 주소는 로그인을 보지 않아서(LoginMemberInterceptor가 /api/**를 건너뛴다) 회원의 닉네임은 늘 막힌다.

@@ -285,11 +285,14 @@ class PostControllerTest {
 
     @Test
     void 목록은_24개씩_쪽_번호로_넘기고_범위_밖_번호는_끝_쪽으로_맞춘다() throws Exception{
-        // 개발 DB에 글이 이미 있어도 되도록, 지금 ACTIVE인 전체 글 수로 기대값을 계산한다
+        // 개발 DB에 글이 이미 있어도 되도록, 지금 피드에 나오는 글(ACTIVE이고 공개) 수로 기대값을 계산한다.
+        // 나만 보기 글(JM-115)은 피드에 나오지 않는다
         for(int i = 0; i < 25; i++){
             savePost("1234");
         }
-        long active = postRepository.findAll().stream().filter(post -> post.getStatus() == PostStatus.ACTIVE).count();
+        long active = postRepository.findAll().stream()
+                .filter(post -> post.getStatus() == PostStatus.ACTIVE && !post.isPrivate())
+                .count();
         int lastPage = (int) Math.ceil(active / 24.0);
 
         // 첫 쪽: 24개, 가장 최신 글이 맨 앞, 이전은 없고 다음은 있다

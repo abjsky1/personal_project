@@ -4,6 +4,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import backend.analysis.model.entity.ConfirmMode;
 import backend.member.web.MemberNicknames;
+import backend.post.model.entity.PostVisibility;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -14,19 +15,30 @@ import jakarta.validation.constraints.Size;
 //
 // 필드 위의 @NotBlank, @Size: 값이 규칙에 맞는지 검사하는 규칙 (Bean Validation)
 // Controller에서 @Valid를 붙이면 검사가 실행되고, 어긋나면 message의 문장이 화면에 표시된다.
+//
+// 닉네임과 비밀번호는 비회원만 넣는다 (JM-115). 회원은 로그인한 닉네임으로 올리고 비밀번호가 없다.
+// 그래서 두 칸의 규칙은 Guest 묶음(groups)에 두고, 비회원의 글일 때만 Controller가 이 묶음으로 한 번 더 검사한다.
+// @Valid만으로는 묶음이 없는 규칙(메모 300자)만 검사한다
 public class PostCreateForm {
 
+    // 비회원의 글에만 거는 규칙 묶음의 이름표. 안은 비어 있다 (이름만 쓴다)
+    public interface Guest {
+    }
+
     // @NotBlank: null, 빈 문자열, 공백만 있는 값을 거절한다.
-    @NotBlank(message = "닉네임을 입력해 주세요.")
-    @Size(max = 20 , message = "닉네임은 20자까지 쓸 수 있어요.")
-    @Pattern(regexp = MemberNicknames.ALLOWED , message = MemberNicknames.ALLOWED_MESSAGE)
+    @NotBlank(message = "닉네임을 입력해 주세요." , groups = Guest.class)
+    @Size(max = 20 , message = "닉네임은 20자까지 쓸 수 있어요." , groups = Guest.class)
+    @Pattern(regexp = MemberNicknames.ALLOWED , message = MemberNicknames.ALLOWED_MESSAGE , groups = Guest.class)
     private String nickname;
 
     // @Size(min, max): 글자 수 범위. 빈 값("")도 4자 미만이라 여기서 걸린다.
     // 다만 칸이 아예 없는 요청(null)은 @Size를 통과해서, 사진을 S3에 올린 뒤 비밀번호 없이 저장하다 DB 오류(500, ERROR)가 났다 → @NotNull (JM-107)
-    @NotNull(message = "비밀번호는 4~20자로 입력해 주세요.")
-    @Size(min = 4 , max = 20 , message = "비밀번호는 4~20자로 입력해 주세요.")
+    @NotNull(message = "비밀번호는 4~20자로 입력해 주세요." , groups = Guest.class)
+    @Size(min = 4 , max = 20 , message = "비밀번호는 4~20자로 입력해 주세요." , groups = Guest.class)
     private String password;
+
+    // 공개와 나만 보기 (JM-115). 회원만 고른다. 비회원의 글은 보내도 보지 않고 언제나 공개다. 처음에는 공개가 골라져 있다
+    private PostVisibility visibility = PostVisibility.PUBLIC;
 
     @Size(max = 300 , message = "메모는 300자까지 쓸 수 있어요.")
     private String memo;
@@ -72,6 +84,14 @@ public class PostCreateForm {
 
     public void setImage(MultipartFile image){
         this.image = image;
+    }
+
+    public PostVisibility getVisibility(){
+        return visibility;
+    }
+
+    public void setVisibility(PostVisibility visibility){
+        this.visibility = visibility;
     }
 
     public ConfirmMode getConfirmMode(){

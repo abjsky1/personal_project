@@ -32,7 +32,8 @@
 
 		<div>
 			<%-- 조회수 (JM-72): 사람이 이 화면을 열 때마다 1 오른다. 댓글을 쓰고 돌아온 화면, 봇은 세지 않는다 (PostController) --%>
-			<p class="meta"><strong><c:out value="${post.nickname}" /></strong><span><c:out value="${post.createdAt}" /></span><span>조회 ${post.viewCount}</span></p>
+			<%-- 나만 보기 글 (JM-115): 글쓴 회원에게만 보이는 글이라 조회수 대신 "나만 보기"를 둔다 (조회수를 세지 않는다) --%>
+			<p class="meta"><strong><c:out value="${post.nickname}" /></strong><span><c:out value="${post.createdAt}" /></span><c:choose><c:when test="${post.privatePost}"><span class="private-tag">나만 보기</span></c:when><c:otherwise><span>조회 ${post.viewCount}</span></c:otherwise></c:choose></p>
 			<%-- id="memo-text": 메모 수정 칸이 펼쳐져 있는 동안 아래 script가 이 글자를 숨긴다 --%>
 			<c:if test="${not empty post.memo}">
 				<p class="memo" id="memo-text"><c:out value="${post.memo}" /></p>
@@ -42,7 +43,12 @@
 			     details/summary: JavaScript 없이 되는 HTML 기본 기능이고, 댓글의 "답글", "삭제"와 같은 방식이다.
 			     name이 같은 details는 하나를 펼치면 다른 하나가 접힌다 (이 기능이 없는 옛 브라우저에서는 둘 다 펼쳐질 뿐이다).
 			     가입이 없어 누가 작성자인지 미리 알 수 없으므로 누구에게나 보인다. 그래서 펼치기 전에는 작은 글자만 둔다:
-			     처음에는 삭제용 비밀번호 칸과 빨간 버튼이 늘 보였는데, 지울 일이 없는 사람도 계속 보게 돼서 접었다 (운영자 검토). --%>
+			     처음에는 삭제용 비밀번호 칸과 빨간 버튼이 늘 보였는데, 지울 일이 없는 사람도 계속 보게 돼서 접었다 (운영자 검토).
+			     회원의 글 (JM-115): 글쓴 회원(owner)에게만 이 줄이 보이고 비밀번호 칸이 없다. 셋째로 "공개 바꾸기"가 있다.
+			     다른 사람에게는 이 줄이 없다 (로그인으로만 고칠 수 있어서 누를 수 있는 것이 없다).
+			     탈퇴로 회원 번호가 비워진 글도 이 줄이 없다 (비밀번호가 없어 누구도 고치거나 지울 수 없다. post.passwordPost가 false)
+			     _csrf: 로그인한 사람이 보는 화면이면 form마다 넣는다 (우리 화면에서 보낸 form인지, PostController.formMember) --%>
+			<c:if test="${post.passwordPost or owner}">
 			<div class="post-actions">
 				<%-- 메모 수정 (피드백 7번): 글을 올릴 때 넣은 비밀번호가 맞아야 저장된다.
 				     memoError, memoDraft: 저장하지 못했을 때 Controller가 redirect하면서 넘긴 메시지와 고쳐 쓰던 메모 (한 번만 보인다).
@@ -50,10 +56,19 @@
 				<details class="memo-edit" id="memo-edit" name="post-action"<c:if test="${not empty memoError}"> open</c:if>>
 					<summary>메모 수정</summary>
 					<form class="memo-edit-form" action="/posts/${post.id}/memo" method="post">
+						<c:if test="${not empty csrf}"><input type="hidden" name="_csrf" value="${csrf}"></c:if>
 						<textarea name="memo" maxlength="300" rows="3" placeholder="메모" aria-label="메모"><c:out value="${not empty memoError ? memoDraft : post.memo}" /></textarea>
-						<input type="password" name="password" maxlength="20" placeholder="비밀번호" aria-label="비밀번호" required>
-						<button type="submit">저장</button>
-						<p class="hint">글을 올릴 때 넣은 비밀번호를 입력해 주세요. 메모를 비우고 저장하면 메모가 없어져요.</p>
+						<c:choose>
+							<c:when test="${owner}">
+								<button type="submit">저장</button>
+								<p class="hint">메모를 비우고 저장하면 메모가 없어져요.</p>
+							</c:when>
+							<c:otherwise>
+								<input type="password" name="password" maxlength="20" placeholder="비밀번호" aria-label="비밀번호" required>
+								<button type="submit">저장</button>
+								<p class="hint">글을 올릴 때 넣은 비밀번호를 입력해 주세요. 메모를 비우고 저장하면 메모가 없어져요.</p>
+							</c:otherwise>
+						</c:choose>
 						<c:if test="${not empty memoError}">
 							<p class="error"><c:out value="${memoError}" /></p>
 						</c:if>
@@ -65,14 +80,38 @@
 				<details class="post-delete" id="post-delete" name="post-action"<c:if test="${not empty deleteError}"> open</c:if>>
 					<summary>글 삭제</summary>
 					<form class="post-delete-form" action="/posts/${post.id}/delete" method="post">
-						<input type="password" name="password" maxlength="20" placeholder="비밀번호" aria-label="비밀번호" required>
+						<c:if test="${not empty csrf}"><input type="hidden" name="_csrf" value="${csrf}"></c:if>
+						<c:if test="${not owner}"><input type="password" name="password" maxlength="20" placeholder="비밀번호" aria-label="비밀번호" required></c:if>
 						<button type="submit" class="danger">삭제</button>
 						<c:if test="${not empty deleteError}">
 							<p class="error"><c:out value="${deleteError}" /></p>
 						</c:if>
 					</form>
 				</details>
+
+				<%-- 공개 바꾸기 (JM-115): 글쓴 회원만. 나만 보기 글이면 공개로, 공개 글이면 나만 보기로 바꾼다 --%>
+				<c:if test="${owner}">
+					<details class="post-visibility" id="post-visibility" name="post-action">
+						<summary>공개 바꾸기</summary>
+						<form class="post-visibility-form" action="/posts/${post.id}/visibility" method="post">
+							<c:if test="${not empty csrf}"><input type="hidden" name="_csrf" value="${csrf}"></c:if>
+							<c:choose>
+								<c:when test="${post.privatePost}">
+									<input type="hidden" name="visibility" value="PUBLIC">
+									<button type="submit">모두에게 공개하기</button>
+									<p class="hint">피드와 검색에 나오고 좋아요와 댓글을 받아요. 올린 때의 자리에 나와요.</p>
+								</c:when>
+								<c:otherwise>
+									<input type="hidden" name="visibility" value="PRIVATE">
+									<button type="submit">나만 보기로 바꾸기</button>
+									<p class="hint">피드와 검색에서 빠지고 마이페이지의 내 글에서만 보여요. 받은 좋아요와 댓글은 다시 공개하면 그대로 보여요. 이미 본 사람의 브라우저에 남은 사진은 지우지 못해요.</p>
+								</c:otherwise>
+							</c:choose>
+						</form>
+					</details>
+				</c:if>
 			</div>
+			</c:if>
 
 			<%-- AI 분석 결과. AI 분석을 넣기 전에 올린 글은 ${analysis}가 비어 있어서 이 칸이 나오지 않는다. --%>
 			<%-- 음식 이름과 설명도 사용자 입력처럼 c:out으로 찍는다. 사진 속 글자가 AI를 거쳐 HTML로 끼어들 수 있기 때문이다. --%>
@@ -169,10 +208,12 @@
 							     저장하지 못해 돌아왔을 때(confirmError)도 펼친 채로 보여 준다. 메시지는 돌아오자마자 보이게 칸의 맨 위에 둔다.
 							     confirmPicks, confirmAmounts, confirmNames: 저장하지 못했을 때 고르던 값 (한 번만 넘어온다). 있으면 그 값으로 다시 채운다.
 							     data-kcal: 그 후보의 100g당 칼로리. script가 "지금 고른 대로면 몇 kcal"을 미리 보여 주는 데 쓴다. --%>
-							<c:if test="${not empty analysis.confirmRows}">
+							<%-- 회원의 글은 글쓴 회원에게만 확정 칸이 있다 (JM-115). 탈퇴로 회원 번호가 비워진 글은 아무에게도 없다 --%>
+							<c:if test="${not empty analysis.confirmRows and (post.passwordPost or owner)}">
 								<details class="analysis-confirm" id="analysis-confirm"<c:if test="${not empty confirmError or confirmTrusted}"> open</c:if>>
 									<summary>후보에서 고르거나 직접 적어서 확정하기</summary>
 									<form class="analysis-confirm-form${confirmTrusted ? ' trusted' : ''}" action="/posts/${post.id}/confirm" method="post">
+										<c:if test="${not empty csrf}"><input type="hidden" name="_csrf" value="${csrf}"></c:if>
 										<c:if test="${not empty confirmError}">
 											<p class="error"><c:out value="${confirmError}" /></p>
 										</c:if>
@@ -213,7 +254,10 @@
 										<c:choose>
 											<c:when test="${confirmTrusted}">
 												<button type="submit">확정</button>
-												<p class="hint">이 브라우저에서 방금 올린 글이라 비밀번호 없이 확정할 수 있어요.</p>
+												<c:choose>
+													<c:when test="${owner}"><p class="hint">내 글이라 비밀번호 없이 확정할 수 있어요.</p></c:when>
+													<c:otherwise><p class="hint">이 브라우저에서 방금 올린 글이라 비밀번호 없이 확정할 수 있어요.</p></c:otherwise>
+												</c:choose>
 											</c:when>
 											<c:otherwise>
 												<input type="password" name="password" maxlength="20" placeholder="비밀번호" aria-label="비밀번호" required>
@@ -253,15 +297,20 @@
 			<%-- 좋아요 (JM-59, 피드백 9번): 누르면 숫자가 1 오른다. 화면을 새로 열지 않고, 아래 script가 서버에 알린 뒤 숫자만 바꾼다.
 			     취소는 없다 (누가 눌렀는지 서버가 모른다). 누른 글은 이 브라우저가 기억해서, 다시 열어도 눌린 모양으로 보이고 또 누를 수 없다.
 			     data-post-id: script가 읽어 갈 글 번호 / aria-pressed: 화면 읽기 프로그램에 "눌린 상태인지"를 알린다 --%>
+			<%-- 나만 보기 글(JM-115)에는 좋아요와 댓글이 없다 --%>
+			<c:if test="${not post.privatePost}">
 			<p class="like-row">
 				<button type="button" class="like-button" id="like-button" data-post-id="${post.id}" aria-pressed="false">
 					<span class="like-icon" aria-hidden="true"></span>좋아요 <span id="like-count">${post.likeCount}</span>
 				</button>
 			</p>
+			</c:if>
 		</div>
 	</div>
 
-	<%-- 댓글: 사진, 내용 아래에 전체 폭으로. id="comments"는 댓글을 달거나 지운 뒤 이 자리로 바로 내려오기 위한 표시 --%>
+	<%-- 댓글: 사진, 내용 아래에 전체 폭으로. id="comments"는 댓글을 달거나 지운 뒤 이 자리로 바로 내려오기 위한 표시
+	     나만 보기 글(JM-115)에는 댓글 칸이 없다 (Controller가 댓글을 읽지도 않는다) --%>
+	<c:if test="${not post.privatePost}">
 	<section class="comments" id="comments">
 		<h2>댓글 ${comments.totalCount}개</h2>
 
@@ -321,34 +370,41 @@
 			<button type="submit">댓글 남기기</button>
 		</form:form>
 	</section>
+	</c:if>
 
 	<%-- 공통 바닥글 (개인정보처리방침 링크) --%>
 	<%@ include file="/WEB-INF/views/common/footer.jspf" %>
 </main>
 
 <script>
+	// 회원의 글을 남이 보면 메모 수정과 글 삭제 칸이 없고, 나만 보기 글에는 좋아요와 댓글 칸이 없다 (JM-115).
+	// 그래서 칸마다 있을 때만 건다 (없는 칸을 찾으면 null이다)
 	const deleteForm = document.querySelector('.post-delete-form');
-	const deleteButton = deleteForm.querySelector('button[type="submit"]');
+	const deleteButton = deleteForm ? deleteForm.querySelector('button[type="submit"]') : null;
 
-	deleteForm.addEventListener('submit', function (event) {
-		// confirm(): "정말 삭제할까요?" 창. 취소를 누르면 false → 전송을 멈춘다.
-		if (!confirm('정말 삭제할까요?')) {
-			event.preventDefault();
-			return;
-		}
-		// 연속으로 누르면 두 번째 요청은 이미 지워진 글이라 "게시글을 찾을 수 없습니다" 에러 화면이 나온다. → 첫 번째만 보낸다.
-		deleteButton.disabled = true;
-		deleteButton.textContent = '삭제하는 중…';
-	});
+	if (deleteForm) {
+		deleteForm.addEventListener('submit', function (event) {
+			// confirm(): "정말 삭제할까요?" 창. 취소를 누르면 false → 전송을 멈춘다.
+			if (!confirm('정말 삭제할까요?')) {
+				event.preventDefault();
+				return;
+			}
+			// 연속으로 누르면 두 번째 요청은 이미 지워진 글이라 "게시글을 찾을 수 없습니다" 에러 화면이 나온다. → 첫 번째만 보낸다.
+			deleteButton.disabled = true;
+			deleteButton.textContent = '삭제하는 중…';
+		});
+	}
 
 	// 댓글 쓰기도 연속으로 누르면 같은 댓글이 여러 개 달리므로, 첫 번째 누름에서 버튼을 막는다.
 	const commentForm = document.querySelector('.comment-form');
-	const commentButton = commentForm.querySelector('button[type="submit"]');
+	const commentButton = commentForm ? commentForm.querySelector('button[type="submit"]') : null;
 
-	commentForm.addEventListener('submit', function () {
-		commentButton.disabled = true;
-		commentButton.textContent = '남기는 중…';
-	});
+	if (commentForm) {
+		commentForm.addEventListener('submit', function () {
+			commentButton.disabled = true;
+			commentButton.textContent = '남기는 중…';
+		});
+	}
 
 	// 답글도 같은 이유로 첫 번째 누름에서 버튼을 막는다. 답글 칸은 댓글마다 있어서 전부 찾아서 건다.
 	const replyForms = document.querySelectorAll('.reply-form');
@@ -365,8 +421,8 @@
 	// 칸을 펼치는 것 자체는 HTML(details)이 하므로, 이 부분이 실행되지 않아도 메모는 고칠 수 있다.
 	const memoEdit = document.getElementById('memo-edit');
 	const memoText = document.getElementById('memo-text');
-	const memoForm = memoEdit.querySelector('form');
-	const memoButton = memoForm.querySelector('button[type="submit"]');
+	const memoForm = memoEdit ? memoEdit.querySelector('form') : null;
+	const memoButton = memoForm ? memoForm.querySelector('button[type="submit"]') : null;
 
 	function syncMemoText() {
 		// 메모가 없는 글에는 memoText가 없다
@@ -375,69 +431,77 @@
 		}
 	}
 
-	// toggle: 펼치거나 접을 때마다 실행된다
-	memoEdit.addEventListener('toggle', syncMemoText);
-	// 저장하지 못해 돌아온 화면은 처음부터 펼쳐져 있으므로, 화면이 뜰 때도 한 번 맞춘다
-	syncMemoText();
+	if (memoEdit) {
+		// toggle: 펼치거나 접을 때마다 실행된다
+		memoEdit.addEventListener('toggle', syncMemoText);
+		// 저장하지 못해 돌아온 화면은 처음부터 펼쳐져 있으므로, 화면이 뜰 때도 한 번 맞춘다
+		syncMemoText();
 
-	// 연속으로 눌러 같은 요청이 여러 번 가지 않게, 첫 번째 누름에서 버튼을 막는다.
-	memoForm.addEventListener('submit', function () {
-		memoButton.disabled = true;
-		memoButton.textContent = '저장하는 중…';
-	});
+		// 연속으로 눌러 같은 요청이 여러 번 가지 않게, 첫 번째 누름에서 버튼을 막는다.
+		memoForm.addEventListener('submit', function () {
+			memoButton.disabled = true;
+			memoButton.textContent = '저장하는 중…';
+		});
+	}
 
-	// 좋아요 (JM-59)
+	// 좋아요 (JM-59). 나만 보기 글에는 없다
 	const likeButton = document.getElementById('like-button');
-	const likeCount = document.getElementById('like-count');
-	const postId = likeButton.dataset.postId;
-	const likedKey = 'liked:' + postId;
-
-	// localStorage: 브라우저에 남는 저장소 (탭을 닫아도 남는다). 서버로 보내지 않는다.
-	// 저장소를 막아 둔 브라우저에서는 여기서 오류가 난다 → 기억하지 못할 뿐 좋아요는 누를 수 있다
-	let likedStore = null;
-	try {
-		likedStore = window.localStorage;
-		likedStore.getItem(likedKey);
-	} catch (error) {
-		likedStore = null;
+	if (likeButton) {
+		setUpLike();
 	}
 
-	// 눌린 모양으로 바꾸고 더 누를 수 없게 한다
-	function showLiked() {
-		likeButton.classList.add('liked');
-		likeButton.disabled = true;
-		likeButton.setAttribute('aria-pressed', 'true');
-	}
+	function setUpLike() {
+		const likeCount = document.getElementById('like-count');
+		const postId = likeButton.dataset.postId;
+		const likedKey = 'liked:' + postId;
 
-	// 전에 이 브라우저에서 누른 글이면 처음부터 눌린 모양으로
-	if (likedStore && likedStore.getItem(likedKey)) {
-		showLiked();
-	}
-
-	likeButton.addEventListener('click', async function () {
-		// 응답을 기다리는 동안 또 누르지 못하게 먼저 막는다
-		likeButton.disabled = true;
+		// localStorage: 브라우저에 남는 저장소 (탭을 닫아도 남는다). 서버로 보내지 않는다.
+		// 저장소를 막아 둔 브라우저에서는 여기서 오류가 난다 → 기억하지 못할 뿐 좋아요는 누를 수 있다
+		let likedStore = null;
 		try {
-			const response = await fetch('/api/posts/' + postId + '/like', { method: 'POST' });
-			if (response.ok) {
-				// 화면의 숫자를 서버가 센 값으로 바꾼다 (그사이 다른 사람이 누른 것도 반영된다)
-				const body = await response.json();
-				likeCount.textContent = body.likeCount;
-				if (likedStore) {
-					likedStore.setItem(likedKey, '1');
-				}
-				showLiked();
-				return;
-			}
-			if (response.status === 429) {
-				// 이 글에 좋아요가 짧은 시간에 너무 많이 눌렸을 때 (숫자 부풀리기를 막는 서버의 제한)
-				alert('지금은 이 글에 좋아요가 몰려 있어요. 잠시 후 다시 눌러 주세요.');
-			}
+			likedStore = window.localStorage;
+			likedStore.getItem(likedKey);
 		} catch (error) {
-			// 휴대폰 연결이 잠깐 끊긴 경우 등: 아래에서 버튼을 풀어 다시 누를 수 있게 한다
+			likedStore = null;
 		}
-		likeButton.disabled = false;
-	});
+
+		// 눌린 모양으로 바꾸고 더 누를 수 없게 한다
+		function showLiked() {
+			likeButton.classList.add('liked');
+			likeButton.disabled = true;
+			likeButton.setAttribute('aria-pressed', 'true');
+		}
+
+		// 전에 이 브라우저에서 누른 글이면 처음부터 눌린 모양으로
+		if (likedStore && likedStore.getItem(likedKey)) {
+			showLiked();
+		}
+
+		likeButton.addEventListener('click', async function () {
+			// 응답을 기다리는 동안 또 누르지 못하게 먼저 막는다
+			likeButton.disabled = true;
+			try {
+				const response = await fetch('/api/posts/' + postId + '/like', { method: 'POST' });
+				if (response.ok) {
+					// 화면의 숫자를 서버가 센 값으로 바꾼다 (그사이 다른 사람이 누른 것도 반영된다)
+					const body = await response.json();
+					likeCount.textContent = body.likeCount;
+					if (likedStore) {
+						likedStore.setItem(likedKey, '1');
+					}
+					showLiked();
+					return;
+				}
+				if (response.status === 429) {
+					// 이 글에 좋아요가 짧은 시간에 너무 많이 눌렸을 때 (숫자 부풀리기를 막는 서버의 제한)
+					alert('지금은 이 글에 좋아요가 몰려 있어요. 잠시 후 다시 눌러 주세요.');
+				}
+			} catch (error) {
+				// 휴대폰 연결이 잠깐 끊긴 경우 등: 아래에서 버튼을 풀어 다시 누를 수 있게 한다
+			}
+			likeButton.disabled = false;
+		});
+	}
 
 	// 확정하기 (JM-74, 고쳐 쓰는 AI)
 	const confirmBox = document.getElementById('analysis-confirm');
@@ -511,16 +575,22 @@
 
 	// "뒤로 가기"로 이 화면이 되살아났을 때 버튼이 막힌 채로 남지 않게 원래대로 돌려놓는다.
 	window.addEventListener('pageshow', function () {
-		deleteButton.disabled = false;
-		deleteButton.textContent = '삭제';
-		memoButton.disabled = false;
-		memoButton.textContent = '저장';
+		if (deleteButton) {
+			deleteButton.disabled = false;
+			deleteButton.textContent = '삭제';
+		}
+		if (memoButton) {
+			memoButton.disabled = false;
+			memoButton.textContent = '저장';
+		}
 		if (confirmButton) {
 			confirmButton.disabled = false;
 			confirmButton.textContent = '확정';
 		}
-		commentButton.disabled = false;
-		commentButton.textContent = '댓글 남기기';
+		if (commentButton) {
+			commentButton.disabled = false;
+			commentButton.textContent = '댓글 남기기';
+		}
 		replyForms.forEach(function (form) {
 			const button = form.querySelector('button[type="submit"]');
 			button.disabled = false;

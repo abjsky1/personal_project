@@ -1,0 +1,34 @@
+package backend.post.controller;
+
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+
+import backend.member.model.dto.LoginMember;
+import backend.member.web.LoginMemberInterceptor;
+import backend.post.service.PostService;
+import jakarta.servlet.http.HttpServletRequest;
+import lombok.RequiredArgsConstructor;
+
+// 마이페이지의 내 글 (JM-115, 기획서 20.10): 로그인한 회원이 올린 글을 최신순 격자로. 공개와 나만 보기 모두
+// /me 아래라 회원 화면의 문지기(MemberPageInterceptor)가 함께 돈다: 회원 기능이 꺼져 있으면 404, 화면을 브라우저에 남기지 않는다
+// 로그인하지 않았으면 로그인 화면으로 보낸다 (계정 화면과 같다)
+@Controller
+@RequiredArgsConstructor
+public class MyPostsController {
+
+    private final PostService postService;
+
+    // 쪽 번호는 피드와 같은 규칙이다 (24개씩, 범위를 넘으면 마지막 쪽)
+    @GetMapping("/me/posts")
+    public String myPosts(@RequestParam(defaultValue = "1") int page , HttpServletRequest request , Model model){
+        LoginMember me = LoginMemberInterceptor.loginMemberOf(request);
+        if(me == null){
+            return "redirect:/login";
+        }
+        model.addAttribute("feed" , postService.getMemberPosts(me.id() , page));
+        model.addAttribute("pagerBase" , "/me/posts?page=");
+        return "member/my-posts";
+    }
+}

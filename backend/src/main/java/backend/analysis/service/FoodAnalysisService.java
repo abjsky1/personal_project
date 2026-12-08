@@ -9,7 +9,9 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -42,6 +44,7 @@ import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.image.ImageStorage;
 import backend.post.model.entity.PostStatus;
+import backend.post.model.entity.PostVisibility;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -577,10 +580,20 @@ public class FoodAnalysisService {
     }
 
     // 분석 상태만 알려 준다. 없는 글, 삭제된 글, 분석 기록이 없는 글은 404로 응답한다.
+    // 나만 보기 글(JM-115)은 글쓴 회원에게만 알려 주고, 다른 사람에게는 없는 글처럼 404
+    // viewer: 보는 사람의 회원 번호를 찾는 방법. 공개 글이 아닐 때만 부른다 (로그인 쿠키로 DB를 한 번 더 보므로, LoginMemberResolver)
+    // Supplier<Long>: 값 대신 "값을 구하는 방법"을 넘긴다. viewer.get()을 부를 때 비로소 찾는다
     @Transactional(readOnly = true)
-    public AnalysisStatusResponse getStatus(Long postId){
-        return foodAnalysisRepository.findByPostIdAndPostStatus(postId , PostStatus.ACTIVE)
-                .map(analysis -> new AnalysisStatusResponse(analysis.getStatus()))
+    public AnalysisStatusResponse getStatus(Long postId , Supplier<Long> viewer){
+        Optional<FoodAnalysis> found = foodAnalysisRepository.findByPostIdAndPostStatusAndPostVisibility(postId , PostStatus.ACTIVE ,
+                PostVisibility.PUBLIC);
+        if(found.isEmpty()){
+            Long memberId = viewer.get();
+            if(memberId != null){
+                found = foodAnalysisRepository.findByPostIdAndPostStatusAndPostMemberId(postId , PostStatus.ACTIVE , memberId);
+            }
+        }
+        return found.map(analysis -> new AnalysisStatusResponse(analysis.getStatus()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
     }
 

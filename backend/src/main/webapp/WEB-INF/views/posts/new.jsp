@@ -32,16 +32,32 @@
 		<%-- form:errors: 이 칸에 검사 메시지가 있을 때만 <p class="error">메시지</p>를 만든다. --%>
 		<form:errors path="image" cssClass="error" element="p" />
 
-		<%-- form:input path="nickname": name="nickname"인 입력칸. 검사에 걸려 화면이 다시 나올 때 입력했던 값이 그대로 채워진다. --%>
-		<label for="nickname">닉네임</label>
-		<form:input path="nickname" maxlength="20" />
-		<form:errors path="nickname" cssClass="error" element="p" />
+		<c:choose>
+			<%-- 로그인한 회원 (JM-115): 닉네임과 비밀번호 칸이 없다. 로그인한 닉네임으로 올리고, 고치고 지우는 것은 로그인으로 한다.
+			     _csrf: 이 form을 우리 화면에서 보냈다는 표시 (회원 화면과 같다, MemberFormToken) --%>
+			<c:when test="${not empty loginMember}">
+				<input type="hidden" name="_csrf" value="${csrf}">
+				<p class="post-as"><strong><c:out value="${loginMember.nickname}" /></strong> 님의 글로 올려요</p>
+				<fieldset class="choice">
+					<legend>누가 볼까요</legend>
+					<label class="checkbox"><form:radiobutton path="visibility" value="PUBLIC" /> 모두에게 공개</label>
+					<label class="checkbox"><form:radiobutton path="visibility" value="PRIVATE" /> 나만 보기</label>
+				</fieldset>
+				<p class="hint">나만 보기는 피드와 검색에 나오지 않고 마이페이지의 내 글에서만 보여요. 좋아요와 댓글은 받지 않아요. 올린 뒤에도 글 화면에서 바꿀 수 있어요.</p>
+			</c:when>
+			<c:otherwise>
+				<%-- form:input path="nickname": name="nickname"인 입력칸. 검사에 걸려 화면이 다시 나올 때 입력했던 값이 그대로 채워진다. --%>
+				<label for="nickname">닉네임</label>
+				<form:input path="nickname" maxlength="20" />
+				<form:errors path="nickname" cssClass="error" element="p" />
 
-		<%-- form:password: 보안을 위해 화면이 다시 나올 때 값을 채우지 않는다. --%>
-		<label for="password">비밀번호</label>
-		<form:password path="password" maxlength="20" />
-		<p class="hint">메모를 고치거나 글을 지울 때 필요해요. 잊으면 직접 고치거나 지울 수 없어요.</p>
-		<form:errors path="password" cssClass="error" element="p" />
+				<%-- form:password: 보안을 위해 화면이 다시 나올 때 값을 채우지 않는다. --%>
+				<label for="password">비밀번호</label>
+				<form:password path="password" maxlength="20" />
+				<p class="hint">메모를 고치거나 글을 지울 때 필요해요. 잊으면 직접 고치거나 지울 수 없어요.</p>
+				<form:errors path="password" cssClass="error" element="p" />
+			</c:otherwise>
+		</c:choose>
 
 		<label for="memo">메모 (선택)</label>
 		<form:textarea path="memo" maxlength="300" rows="3" />

@@ -190,52 +190,8 @@
 	<div class="feed">
 		<%-- c:forEach: feed.posts의 글을 하나씩 post라는 이름으로 꺼내 반복한다. --%>
 		<c:forEach var="post" items="${feed.posts}">
-			<%-- 카드 전체가 링크라서 사진이나 글씨 아무 곳을 눌러도 상세 화면(/posts/글번호)으로 간다. --%>
-			<%-- 글 번호와 사진 주소는 서버가 만든 값이라 그대로 출력해도 안전하다. --%>
-			<a class="card" href="/posts/${post.id}">
-				<%-- 목록에는 큰 사진 대신 정사각형 썸네일을 쓴다. 400과 600 두 장이 있고, 브라우저가 화면에 맞는 것 하나만 받는다 (JM-102)
-				     srcset: 받을 수 있는 사진들과 그 폭 / sizes: 이 화면에서 칸의 폭. 브라우저는 "칸의 폭 × 화면 배율"에 맞는 것을 고른다
-				     → 휴대폰(칸 104 ~ 131px, 3배 화면)과 보통 PC는 400, 맥북 같은 2배 화면의 PC와 태블릿은 600
-				     칸의 폭은 app.css의 .feed와 같아야 한다: 휴대폰은 (화면 폭 - 좌우 여백 32 - 칸 사이 16) / 3, PC는 한 줄에 네 장일 때(폭 1176부터) 최대 286px.
-				     그 사이의 좁은 창과 태블릿은 한 줄에 두세 장이라 칸이 260 ~ 401px다 → 가장 큰 400px로 적는다 (작게 적으면 1.25배 화면에서 흐려진다)
-				     작은 썸네일이 아직 없는 예전 글은 600 하나만 쓴다 (SmallThumbnailFiller가 채운다) --%>
-				<%-- loading="lazy": 화면에 가까워졌을 때 사진을 불러온다 (휴대폰 데이터 절약) --%>
-				<%-- 사진 검토 (JM-80): AI가 음식이 아니라고 본 글은 운영자가 올리기 전까지 사진 대신 안내를 보여 준다.
-				     사진 주소를 쓰지 않아서 페이지 소스에도 남지 않는다. 자리는 썸네일과 같은 정사각형이다 (app.css의 .photo-held) --%>
-				<c:choose>
-					<c:when test="${post.photoHeld}"><span class="photo-held card-held">관리자가 사진을 검토 중입니다</span></c:when>
-					<c:when test="${empty post.smallThumbnailUrl}"><img src="${post.thumbnailUrl}" alt="음식 사진" loading="lazy"></c:when>
-					<c:otherwise><img src="${post.thumbnailUrl}" srcset="${post.smallThumbnailUrl} 400w, ${post.thumbnailUrl} 600w" sizes="(max-width: 768px) calc((100vw - 48px) / 3), (max-width: 1175px) 400px, 286px" alt="음식 사진" loading="lazy"></c:otherwise>
-				</c:choose>
-				<%-- 글자 두 줄 (JM-72). 네 값이 카드마다 같은 자리에 온다.
-				     첫 줄: 왼쪽에 닉네임(길면 …으로 줄인다), 오른쪽 끝에 칼로리
-				     둘째 줄: 왼쪽에 숫자(좋아요, 댓글, 조회수), 오른쪽 끝에 날짜
-				     운영자 검토로 여러 번 옮긴 자리다. 맨 처음에는 닉네임 바로 뒤에 날짜가 붙어서, 닉네임 길이에 따라 날짜 자리가 카드마다 달랐다 --%>
-				<div class="card-row">
-					<%-- 닉네임은 사용자가 쓴 값이라 반드시 c:out으로 출력한다 (XSS 방지) --%>
-					<strong class="card-name"><c:out value="${post.nickname}" /></strong>
-					<%-- 칼로리: 분석이 끝난 글만 보여 준다. 분석 중이면 안내, 음식이 아니거나 실패한 글과 분석 기록이 없는 글은 비워 둔다.
-					     kcal-unit: 휴대폰에서 단위 글자만 작게 줄이려고 따로 감쌌다 (app.css) --%>
-					<c:choose>
-						<c:when test="${post.analysisStatus == 'DONE'}"><span class="card-kcal"><fmt:formatNumber value="${post.totalKcal}" maxFractionDigits="0" /> <span class="kcal-unit">kcal</span></span></c:when>
-						<c:when test="${post.analysisStatus == 'PENDING'}"><span class="card-pending">분석 중</span></c:when>
-					</c:choose>
-				</div>
-				<div class="card-row card-sub">
-					<%-- 숫자: 좋아요, 댓글, 조회수. 0이어도 자리를 지킨다. 아이콘은 app.css가 그린다.
-					     sr-only: 화면에는 안 보이고 화면 읽기 프로그램만 읽는 글자 ("좋아요 3") --%>
-					<span class="card-stats">
-						<span class="stat stat-like"><span class="sr-only">좋아요 </span>${post.likeCount}</span>
-						<span class="stat stat-comment"><span class="sr-only">댓글 </span>${post.commentCount}</span>
-						<span class="stat stat-view"><span class="sr-only">조회 </span>${post.viewCount}</span>
-					</span>
-					<%-- 날짜: 두 모양을 넣어 두고 app.css가 하나만 보여 준다. PC는 연도까지 "2026.11.11", 휴대폰은 짧게 "11.11" (지난해 글은 "25.12.31")
-					     올린 시각은 글을 열면 상세 화면에서 보인다 --%>
-					<span class="card-when"><span class="when-full"><c:out value="${post.createdDate}" /></span><span class="when-short"><c:out value="${post.createdShort}" /></span></span>
-				</div>
-				<%-- 메모는 목록에 보여 주지 않는다 (JM-72, 운영자 검토): 메모가 있는 카드와 없는 카드의 높이가 달라 격자가 들쑥날쑥해 보였다.
-				     메모는 글을 열면 상세 화면에서 보인다. 덕분에 모든 카드가 사진 아래 두 줄로 똑같다 --%>
-			</a>
+			<%-- 카드 한 장은 posts/card.jspf (마이페이지의 내 글과 같이 쓴다, JM-115) --%>
+			<%@ include file="/WEB-INF/views/posts/card.jspf" %>
 		</c:forEach>
 	</div>
 
