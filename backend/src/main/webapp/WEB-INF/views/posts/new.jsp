@@ -143,9 +143,20 @@
 	const mealInputs = form.querySelectorAll('input[name="meal"]');
 	const dayInput = document.getElementById('eatenOn');
 	const mealHint = document.getElementById('meal-hint');
-	let mealTouched = false;
+	// 검사에 걸려 다시 온 화면(mealKept)이면 회원이 보낸 끼니와 날짜가 칸에 있으므로 처음부터 건드리지 않는다
+	let mealTouched = ${mealKept == true};
+	// 화면을 열 때 고른 끼니와 날짜. 사진을 바꿨는데 새 사진에서 찍은 시각을 못 읽으면 이 값으로 되돌린다 (앞 사진의 시각이 남지 않게)
+	let firstMeal = null;
+	let firstDay = null;
+	let firstHint = null;
+	// 사진을 빨리 두 번 바꾸면 앞 사진을 더 늦게 다 읽을 수 있다. 마지막에 고른 사진의 결과만 쓴다
+	let latestFile = null;
 
 	if(dayInput){
+		const checkedMeal = form.querySelector('input[name="meal"]:checked');
+		firstMeal = checkedMeal ? checkedMeal.value : null;
+		firstDay = dayInput.value;
+		firstHint = mealHint.textContent;
 		mealInputs.forEach(function(input){
 			input.addEventListener('change', function(){
 				mealTouched = true;
@@ -156,23 +167,40 @@
 		});
 		document.getElementById('image').addEventListener('change', function(){
 			const file = this.files[0];
-			if(!file || mealTouched){
+			latestFile = file;
+			if(mealTouched){
+				return;
+			}
+			if(!file){
+				restoreMeal();
 				return;
 			}
 			readTakenAt(file).then(function(takenAt){
-				if(takenAt && !mealTouched){
-					pickMeal(takenAt);
+				if(file !== latestFile || mealTouched){
+					return;
+				}
+				if(!takenAt || !pickMeal(takenAt)){
+					restoreMeal();
 				}
 			});
 		});
 	}
 
-	// 찍은 시각("2026:12:09 12:31:05", 사진기의 시각)으로 끼니와 먹은 날을 고른다
-	// 고를 수 없는 날(1년보다 전, 오늘보다 뒤)이면 지금 시각으로 고른 그대로 둔다
+	// 화면을 열 때 고른 끼니와 날짜, 안내 문구로 되돌린다
+	function restoreMeal(){
+		dayInput.value = firstDay;
+		mealInputs.forEach(function(input){
+			input.checked = input.value === firstMeal;
+		});
+		mealHint.textContent = firstHint;
+	}
+
+	// 찍은 시각("2026:12:09 12:31:05", 사진기의 시각)으로 끼니와 먹은 날을 고르고 true.
+	// 모양이 틀리거나 고를 수 없는 날(1년보다 전, 오늘보다 뒤)이면 고르지 않고 false
 	function pickMeal(takenAt){
 		const parts = takenAt.match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2})/);
 		if(!parts){
-			return;
+			return false;
 		}
 		const hour = Number(parts[4]);
 		// 날짜 계산은 시간대가 끼어들지 않게 UTC로 한다. 0:00 ~ 4:59의 야식은 전날
@@ -182,7 +210,7 @@
 		}
 		const dayText = day.toISOString().slice(0 , 10);
 		if(dayText < dayInput.min || dayText > dayInput.max){
-			return;
+			return false;
 		}
 		let meal = 'LATE_NIGHT';
 		if(hour >= 5 && hour < 11){
@@ -204,6 +232,7 @@
 		// JSP 안이라 템플릿 문자열(백틱과 달러 중괄호)을 쓰지 않는다: JSP가 그 중괄호를 EL로 먼저 읽는다
 		mealHint.textContent = '사진을 찍은 때(' + Number(parts[2]) + '월 ' + Number(parts[3]) + '일 ' + parts[4] + ':' + parts[5]
 				+ ')로 골라 뒀어요. 맞지 않으면 바꿔 주세요.';
+		return true;
 	}
 
 	// JPEG 사진의 EXIF에서 찍은 시각을 읽는다. 없거나 읽을 수 없으면 null (PNG도 null)

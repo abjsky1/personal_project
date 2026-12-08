@@ -538,16 +538,22 @@ public class PostService {
 
     // 끼니와 먹은 날 고치기 (JM-51): 글쓴 회원만. 비회원의 글은 끼니가 없다
     // 공개 바꾸기처럼, 아직 이 회원의 살아 있는 글일 때만 바꾸는 UPDATE 한 문장으로 쓴다 (읽은 뒤 다른 기기에서 탈퇴할 수 있다)
+    // 먹은 날은 오늘부터 1년 전까지만 고른다. 다만 글의 지금 날짜 그대로면 받는다 (1년이 지난 글도 날짜는 두고 끼니만 고칠 수 있게).
+    // 고를 수 없는 날이면 바꾸지 않고 false
     @Transactional
-    public void changeMealDay(Long id , MealDay mealDay , Long viewerId){
+    public boolean changeMealDay(Long id , MealDay mealDay , Long viewerId){
         Post post = findVisiblePost(id , viewerId);
         if(!post.isOwnedBy(viewerId)){
             log.warn("Not post owner: postId={}" , id);
             throw new BusinessException(ErrorCode.NOT_POST_OWNER);
         }
+        if(!MealDay.isAllowed(mealDay.eatenOn() , MealDay.today()) && !mealDay.eatenOn().equals(post.getEatenOn())){
+            return false;
+        }
         if(postRepository.changeMealDay(id , viewerId , mealDay.meal() , mealDay.eatenOn() , PostStatus.ACTIVE) == 1){
             log.info("Post meal changed: postId={}" , id);
         }
+        return true;
     }
 
     // 마이페이지의 내 기록 (JM-51, 기획서 20.5): 이 회원이 이날 먹은 글(지우지 않은 것, 공개와 나만 보기 모두)과 분석 기록
@@ -556,7 +562,7 @@ public class PostService {
     public MyDay getMyDay(Long memberId , LocalDate day){
         List<Post> posts = postRepository.findByMemberIdAndStatusAndEatenOnOrderByIdAsc(memberId , PostStatus.ACTIVE , day);
         Map<Long,FoodAnalysis> analyses = posts.isEmpty() ? Map.of() : analysesOf(posts.stream().map(Post::getId).toList());
-        return MyDay.of(day , MealDay.today() , posts , analyses);
+        return MyDay.of(day , MealDay.currentDay() , posts , analyses);
     }
 
     // 운영자 삭제 (관리자 API). 비밀번호 확인 없이 상태를 DELETED_BY_ADMIN으로 바꾸고, 위치 정보는 작성자 삭제 때와 같이 완전히 지운다.

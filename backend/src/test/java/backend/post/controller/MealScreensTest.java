@@ -7,6 +7,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -102,10 +103,13 @@ class MealScreensTest {
                 + " where post_id = ?" , lunch.getId());
         String login = "jm_login=" + loginService.start(memberId , true , REQUESTER);
 
-        // 글쓰기: 끼니 다섯과 먹은 날 칸
+        // 글쓰기: 끼니 다섯과 먹은 날 칸. 지금 시각으로 고른 끼니와 날이 미리 골라져 있다
+        MealDay now = MealDay.guess(Instant.now());
         Response write = get("/posts/new" , login);
         assertThat(write.status()).isEqualTo(200);
-        assertThat(write.body()).contains("value=\"BREAKFAST\"" , "value=\"SNACK\"" , "먹은 날");
+        assertThat(write.body()).contains("value=\"BREAKFAST\"" , "value=\"SNACK\"" , "먹은 날")
+                .containsPattern("<input[^>]*value=\"" + now.meal() + "\"[^>]*checked")
+                .containsPattern("<input[^>]*name=\"eatenOn\"[^>]*value=\"" + now.eatenOn() + "\"");
 
         // 글쓴 회원이 보는 글: 끼니와 날짜를 고치는 칸
         Response detail = get("/posts/" + lunch.getId() , login);

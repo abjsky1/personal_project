@@ -48,8 +48,9 @@ public interface PostRepository extends JpaRepository<Post,Long> {
     int deletePrivateByMember(@Param("memberId") Long memberId , @Param("active") PostStatus active , @Param("deleted") PostStatus deleted ,
             @Param("now") Instant now);
 
+    // 남는 공개 글의 먹은 날(JM-51, 그 회원만 보던 값)도 비운다. 끼니는 공개였으므로 남긴다
     @Modifying(clearAutomatically = true)
-    @Query("update Post p set p.memberId = null where p.memberId = :memberId")
+    @Query("update Post p set p.memberId = null , p.eatenOn = null where p.memberId = :memberId")
     int detachMember(@Param("memberId") Long memberId);
 
     // 글쓴 회원이 공개와 나만 보기를 바꾼다 (JM-115, PostService.changeVisibility). 아직 그 회원의 살아 있는 글일 때만 바꾸고, 바꾼 줄 수를 돌려준다

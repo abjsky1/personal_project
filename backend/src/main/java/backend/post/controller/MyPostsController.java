@@ -22,6 +22,9 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class MyPostsController {
 
+    // 내 기록에서 볼 수 있는 가장 먼 날. 찍먹이 생기기(2026-11) 한참 전이라 실제 글의 먹은 날은 모두 이 뒤다
+    private static final LocalDate OLDEST_DAY = LocalDate.of(2000 , 1 , 1);
+
     private final PostService postService;
 
     // 쪽 번호는 피드와 같은 규칙이다 (24개씩, 범위를 넘으면 마지막 쪽)
@@ -43,10 +46,11 @@ public class MyPostsController {
         if(me == null){
             return "redirect:/login";
         }
-        LocalDate today = MealDay.today();
         LocalDate day = MealDay.parseDay(date);
-        if(day == null || day.isAfter(today)){
-            day = today;
+        // 날짜가 없거나 틀리거나, 앞날이거나 아주 먼 옛날이면 먹은 날로 치는 오늘 (새벽 5시 전이면 어제: 방금 올린 야식이 있는 날)
+        // 아주 먼 옛날(OLDEST_DAY 전)은 받지 않는다: LocalDate.MIN 같은 값은 전날을 셀 때 예외가 나서 500이 된다
+        if(day == null || day.isAfter(MealDay.today()) || day.isBefore(OLDEST_DAY)){
+            day = MealDay.currentDay();
         }
         model.addAttribute("day" , postService.getMyDay(me.id() , day));
         return "member/my-days";

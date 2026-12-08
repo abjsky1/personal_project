@@ -37,11 +37,15 @@ final class MealFields {
     }
 
     // 글 화면의 끼니와 날짜 고치기: 둘 다 있어야 한다. 맞으면 null, 틀리면 화면에 보일 문구
+    // 고를 수 있는 날인지는 글의 지금 날짜와 함께 PostService.changeMealDay가 본다 (1년이 지난 글의 날짜는 그대로 둘 수 있다)
     static String problemOf(String meal , String eatenOn){
         if(Meal.parse(meal) == null){
             return MEAL_MESSAGE;
         }
-        return dayProblemOf(eatenOn);
+        if(MealDay.parseDay(eatenOn) == null){
+            return DAY_MESSAGE;
+        }
+        return null;
     }
 
     private static String dayProblemOf(String eatenOn){

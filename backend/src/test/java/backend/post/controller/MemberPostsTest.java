@@ -351,6 +351,9 @@ class MemberPostsTest {
         Post openAfter = reload(open);
         assertThat(openAfter.getStatus()).isEqualTo(PostStatus.ACTIVE);
         assertThat(openAfter.getMemberId()).isNull();
+        // 먹은 날(그 회원만 보던 값)도 비우고, 공개였던 끼니는 남긴다 (JM-51)
+        assertThat(openAfter.getEatenOn()).isNull();
+        assertThat(openAfter.getMeal()).isNotNull();
         // 남는 공개 글은 탈퇴한 뒤에 아무도 지울 수 없어서 (동의를 거둘 길이 없어서) 위치를 같이 지운다. 남의 글 위치는 그대로
         assertThat(postLocationRepository.findById(open.getId())).isEmpty();
         assertThat(postLocationRepository.findById(guest.getId())).isPresent();

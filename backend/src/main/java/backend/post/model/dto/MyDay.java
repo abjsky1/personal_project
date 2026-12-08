@@ -55,7 +55,7 @@ public record MyDay(
             boolean privatePost) {
     }
 
-    // day: 보는 날, today: 한국 날짜의 오늘, posts: 그날의 내 글(올린 차례), analyses: 글 번호 → 분석 기록 (없는 글은 지도에 없다)
+    // day: 보는 날, today: 먹은 날로 치는 오늘 (MealDay.currentDay, 새벽 5시 전이면 어제), posts: 그날의 내 글(올린 차례), analyses: 글 번호 → 분석 기록 (없는 글은 지도에 없다)
     public static MyDay of(LocalDate day , LocalDate today , List<Post> posts , Map<Long,FoodAnalysis> analyses){
         BigDecimal kcal = BigDecimal.ZERO;
         BigDecimal carbs = BigDecimal.ZERO;

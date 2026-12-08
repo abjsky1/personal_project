@@ -188,6 +188,8 @@ public class PostController {
             // 끼니와 먹은 날 (JM-51): 틀린 값이면 그 칸 아래에 문구
             MealFields.rejectIfInvalid(form.getMeal() , form.getEatenOn() , bindingResult);
             addMealChoices(model);
+            // 검사에 걸려 다시 보여 줄 때: 칸에 회원이 보낸 끼니와 날짜가 있으니 화면의 script가 사진의 시각으로 바꾸지 않게 (posts/new.jsp)
+            model.addAttribute("mealKept" , true);
         }
 
         // 어긋난 칸이 있으면 저장하지 않고 글쓰기 화면을 다시 보여 준다. (입력한 닉네임, 메모는 그대로 남고, 각 칸 아래에 메시지가 나온다)
@@ -249,9 +251,12 @@ public class PostController {
         // 회원의 글은 글쓴 회원이면 같다 (JM-115)
         model.addAttribute("confirmTrusted" , owner || (post.passwordPost() && isUploader(request , id)));
         issueFormTokenIfMember(request , response);
-        if(post.privatePost()){
-            // 나만 보기 글: 댓글을 받지 않고 보여 주지도 않는다. 화면을 브라우저에 남기지 않는다 (함께 쓰는 PC에서 로그아웃한 뒤 뒤로 가기)
+        if(owner || post.privatePost()){
+            // 글쓴이가 보는 화면(먹은 날과 고치기 칸이 있다, JM-51)과 나만 보기 글은 브라우저에 남기지 않는다 (함께 쓰는 PC에서 로그아웃한 뒤 뒤로 가기)
             response.setHeader(HttpHeaders.CACHE_CONTROL , CacheControl.noStore().getHeaderValue());
+        }
+        if(post.privatePost()){
+            // 나만 보기 글: 댓글을 받지 않고 보여 주지도 않는다
             return "posts/detail";
         }
         model.addAttribute("comments" , commentService.getComments(id , commentCursor));
@@ -277,11 +282,14 @@ public class PostController {
             @RequestParam(required = false) String eatenOn , HttpServletRequest request , RedirectAttributes redirectAttributes){
         Long memberId = formMemberId(request);
         String problem = MealFields.problemOf(meal , eatenOn);
+        if(problem == null && !postService.changeMealDay(id , new MealDay(Meal.parse(meal) , MealDay.parseDay(eatenOn)) , memberId)){
+            problem = MealFields.DAY_RANGE_MESSAGE;
+        }
         if(problem != null){
             redirectAttributes.addFlashAttribute("mealError" , problem);
-            return "redirect:/posts/" + id;
+            // #post-meal: 돌아간 화면에서 끼니와 날짜 칸 자리로 바로 내려간다 (메모 수정의 #memo-edit처럼)
+            return "redirect:/posts/" + id + "#post-meal";
         }
-        postService.changeMealDay(id , new MealDay(Meal.parse(meal) , MealDay.parseDay(eatenOn)) , memberId);
         return "redirect:/posts/" + id;
     }
 

@@ -104,7 +104,11 @@
 									<label class="checkbox"><input type="radio" name="meal" value="${meal}"<c:if test="${post.meal == meal}"> checked</c:if>> ${meal.label}</label>
 								</c:forEach>
 							</fieldset>
-							<input type="date" name="eatenOn" value="${post.eatenOn}" min="${firstDay}" max="${today}" aria-label="먹은 날" required>
+							<%-- 가장 이른 날: 1년 전. 1년이 지난 글이면 그 글의 날짜 (날짜는 그대로 두고 끼니만 고칠 수 있게. 서버도 그 날짜는 받는다)
+							     날짜 글자("2026-12-09")는 글자끼리 비교해도 날짜 차례와 같다 --%>
+							<c:set var="mealMin" value="${firstDay}" />
+							<c:if test="${not empty post.eatenOn and post.eatenOn.toString() lt firstDay}"><c:set var="mealMin" value="${post.eatenOn}" /></c:if>
+							<input type="date" name="eatenOn" value="${post.eatenOn}" min="${mealMin}" max="${today}" aria-label="먹은 날" required>
 							<button type="submit">저장</button>
 							<p class="hint">끼니는 피드에도 보이고, 먹은 날은 마이페이지의 내 기록에만 써요.</p>
 							<c:if test="${not empty mealError}">

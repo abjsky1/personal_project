@@ -32,6 +32,11 @@ public record MealDay(Meal meal , LocalDate eatenOn) {
         return LocalDate.now(KOREA);
     }
 
+    // 먹은 날로 치는 오늘: guess와 같은 규칙이라 새벽 5시 전이면 어제다 (방금 올린 야식이 들어간 날). 내 기록이 처음 여는 날
+    public static LocalDate currentDay(){
+        return guess(Instant.now()).eatenOn();
+    }
+
     // 먹은 날로 고를 수 있는 날인지: 오늘부터 1년 전까지 (오늘 포함)
     public static boolean isAllowed(LocalDate day , LocalDate today){
         return !day.isAfter(today) && !day.isBefore(today.minusDays(MAX_DAYS_BACK));

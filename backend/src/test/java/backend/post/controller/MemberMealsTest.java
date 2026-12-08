@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -182,7 +183,8 @@ class MemberMealsTest {
                 .param("eatenOn" , twoDaysAgo.toString())).andExpect(status().isForbidden());
         mockMvc.perform(csrf(post("/posts/" + mine.getId() + "/meal")).cookie(login(owner)).param("meal" , "SNACK")
                 .param("eatenOn" , MealDay.today().minusDays(400).toString()))
-                .andExpect(flash().attribute("mealError" , MealFields.DAY_RANGE_MESSAGE));
+                .andExpect(flash().attribute("mealError" , MealFields.DAY_RANGE_MESSAGE))
+                .andExpect(redirectedUrl("/posts/" + mine.getId() + "#post-meal"));
         assertThat(reload(mine).getMeal()).isEqualTo(Meal.LUNCH);
         assertThat(reload(guest).getMeal()).isNull();
 
@@ -205,6 +207,60 @@ class MemberMealsTest {
 
         MvcResult own = mockMvc.perform(get("/posts/" + mine.getId()).cookie(login(owner))).andExpect(status().isOk()).andReturn();
         assertThat(own.getModelAndView().getModel()).containsKey("meals");
+        // 글쓴이의 화면에는 먹은 날이 있어서 브라우저에 남기지 않는다 (함께 쓰는 PC에서 로그아웃한 뒤 뒤로 가기). 남의 화면은 그대로
+        assertThat(own.getResponse().getHeader(HttpHeaders.CACHE_CONTROL)).contains("no-store");
+        String othersCache = others.getResponse().getHeader(HttpHeaders.CACHE_CONTROL);
+        assertThat(othersCache == null || !othersCache.contains("no-store")).isTrue();
+    }
+
+    @Test
+    void 끼니_고치기는_양식_토큰과_살아_있는_내_글이_있어야_하고_틀린_값은_문구로_돌려준다() throws Exception{
+        Member owner = saveMember("jmmeal11" , "끼니열하나");
+        Member other = saveMember("jmmeal11b" , "남의끼니열하나");
+        Post mine = saveMemberPost(owner , Meal.LUNCH , MealDay.today() , PostVisibility.PUBLIC);
+        Post othersPrivate = saveMemberPost(other , Meal.LUNCH , MealDay.today() , PostVisibility.PRIVATE);
+        Post deleted = saveMemberPost(owner , Meal.LUNCH , MealDay.today() , PostVisibility.PUBLIC);
+        deleted.deleteByAuthor();
+        postRepository.saveAndFlush(deleted);
+        String day = MealDay.today().toString();
+
+        // 로그인했어도 우리 화면의 양식 토큰(_csrf)이 없으면 403 (FORM_EXPIRED)
+        mockMvc.perform(post("/posts/" + mine.getId() + "/meal").cookie(login(owner)).param("meal" , "SNACK").param("eatenOn" , day))
+                .andExpect(status().isForbidden());
+        // 남의 나만 보기 글과 지운 글은 없는 글 (404)
+        mockMvc.perform(csrf(post("/posts/" + othersPrivate.getId() + "/meal")).cookie(login(owner)).param("meal" , "SNACK")
+                .param("eatenOn" , day)).andExpect(status().isNotFound());
+        mockMvc.perform(csrf(post("/posts/" + deleted.getId() + "/meal")).cookie(login(owner)).param("meal" , "SNACK")
+                .param("eatenOn" , day)).andExpect(status().isNotFound());
+        // 소문자 끼니와 없는 날짜(2월 30일)는 문구로 돌려준다
+        mockMvc.perform(csrf(post("/posts/" + mine.getId() + "/meal")).cookie(login(owner)).param("meal" , "snack").param("eatenOn" , day))
+                .andExpect(flash().attribute("mealError" , MealFields.MEAL_MESSAGE));
+        mockMvc.perform(csrf(post("/posts/" + mine.getId() + "/meal")).cookie(login(owner)).param("meal" , "SNACK")
+                .param("eatenOn" , "2026-02-30")).andExpect(flash().attribute("mealError" , MealFields.DAY_MESSAGE));
+
+        assertThat(reload(mine).getMeal()).isEqualTo(Meal.LUNCH);
+        assertThat(reload(othersPrivate).getMeal()).isEqualTo(Meal.LUNCH);
+    }
+
+    @Test
+    void 일년이_지난_글도_날짜를_그대로_두면_끼니를_고친다() throws Exception{
+        Member owner = saveMember("jmmeal12" , "끼니열둘");
+        Post old = saveMemberPost(owner , Meal.LUNCH , MealDay.today() , PostVisibility.PUBLIC);
+        LocalDate longAgo = MealDay.today().minusDays(400);
+        jdbcTemplate.update("update posts set eaten_on = ? where id = ?" , java.sql.Date.valueOf(longAgo) , old.getId());
+        entityManager.clear();
+
+        mockMvc.perform(csrf(post("/posts/" + old.getId() + "/meal")).cookie(login(owner)).param("meal" , "DINNER")
+                .param("eatenOn" , longAgo.toString())).andExpect(redirectedUrl("/posts/" + old.getId()));
+        Post changed = reload(old);
+        assertThat(changed.getMeal()).isEqualTo(Meal.DINNER);
+        assertThat(changed.getEatenOn()).isEqualTo(longAgo);
+
+        // 1년 밖의 다른 날로는 바꾸지 않는다
+        mockMvc.perform(csrf(post("/posts/" + old.getId() + "/meal")).cookie(login(owner)).param("meal" , "SNACK")
+                .param("eatenOn" , longAgo.minusDays(1).toString())).andExpect(flash().attribute("mealError" , MealFields.DAY_RANGE_MESSAGE));
+        assertThat(reload(old).getMeal()).isEqualTo(Meal.DINNER);
+        assertThat(reload(old).getEatenOn()).isEqualTo(longAgo);
     }
 
     @Test
@@ -263,13 +319,15 @@ class MemberMealsTest {
     void 내_기록의_날짜가_없거나_틀리거나_앞날이면_오늘이다() throws Exception{
         Member owner = saveMember("jmmeal09" , "끼니아홉");
 
-        for(String date : new String[] {null, "abc", MealDay.today().plusDays(5).toString()}){
+        // 아주 먼 옛날(LocalDate.MIN과 2000년 전)도 500이 아니라 오늘로
+        for(String date : new String[] {null, "abc", MealDay.today().plusDays(5).toString(), "-999999999-01-01", "1999-12-31"}){
             MockHttpServletRequestBuilder request = get("/me/days").cookie(login(owner));
             if(date != null){
                 request = request.param("date" , date);
             }
             MyDay myDay = (MyDay) mockMvc.perform(request).andExpect(status().isOk()).andReturn().getModelAndView().getModel().get("day");
-            assertThat(myDay.day()).isEqualTo(MealDay.today());
+            // 먹은 날로 치는 오늘: 새벽 5시 전이면 어제 (방금 올린 야식이 있는 날)
+            assertThat(myDay.day()).isEqualTo(MealDay.currentDay());
             assertThat(myDay.today()).isTrue();
             assertThat(myDay.nextDay()).isNull();
             assertThat(myDay.meals()).isEmpty();
@@ -292,6 +350,23 @@ class MemberMealsTest {
         assertThat(filled.getEatenOn()).isEqualTo(expected.eatenOn());
         assertThat(reload(guest).getMeal()).isNull();
         assertThat(reload(guest).getEatenOn()).isNull();
+    }
+
+    @Test
+    void 지난_글의_찍은_시각이_1년_밖이면_올린_시각으로_채운다(){
+        Member owner = saveMember("jmmeal13" , "끼니열셋");
+        Post old = saveMemberPost(owner , Meal.LUNCH , MealDay.today() , PostVisibility.PUBLIC);
+        // 찍은 시각은 1988년부터 받는다 (JM-112). 2020년에 찍은 사진을 올린 글
+        jdbcTemplate.update("update posts set meal = null, eaten_on = null, photo_taken_at = ? where id = ?" ,
+                java.sql.Timestamp.from(Instant.parse("2020-05-05T03:00:00Z")) , old.getId());
+        entityManager.clear();
+
+        new MemberMealFiller(postRepository).fill();
+
+        Post filled = reload(old);
+        MealDay expected = MealDay.guess(filled.getCreatedAt());
+        assertThat(filled.getMeal()).isEqualTo(expected.meal());
+        assertThat(filled.getEatenOn()).isEqualTo(expected.eatenOn());
     }
 
     private Member saveMember(String loginId , String nickname){
