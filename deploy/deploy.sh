@@ -257,6 +257,16 @@ FEEDBACK_ID=$(first_id /feedback /feedback)
 if [ -n "$POST_ID" ]; then warm "/posts/$POST_ID" || true; fi
 if [ -n "$NOTICE_ID" ]; then warm "/notice/$NOTICE_ID" || true; fi
 if [ -n "$FEEDBACK_ID" ]; then warm "/feedback/$FEEDBACK_ID" || true; fi
+# 회원 화면 (JM-114): 켜진 뒤 첫 배포(12-08)에서 데우지 않은 /signup의 첫 요청이 2.55초였다 (그 뒤 0.05 ~ 0.09초).
+# 회원 기능이 켜져 있을 때만 데운다: 켜져 있으면 첫 화면의 머리 메뉴에 로그인 링크가 있고, 꺼져 있으면 이 화면들은 404라 데울 것이 없다.
+# 첫 화면을 변수에 먼저 받는다 (wget | grep -q로 바로 이으면, grep이 먼저 끝날 때 wget이 실패로 끝나 pipefail에 걸릴 수 있다)
+# 코드를 넣는 화면과 마이페이지는 진행 중인 가입이나 로그인이 있어야 열려서 여기서는 데우지 못한다
+HOME_HTML=$(nginx_wget -O - -T 30 "http://$NEXT:8080/" || true)
+if grep -q 'href="/login"' <<< "$HOME_HTML"; then
+  for page in /login /signup /find/id /find/password; do
+    warm "$page" || true
+  done
+fi
 # 첫 화면의 사진 (JM-102): 켜진 뒤 S3를 처음 부를 때 준비에 0.7초쯤 걸려, 그때 피드를 연 사람의 사진 24장이 모두 1초쯤 걸렸다.
 # 한 장만 데운 배포에서는 바로 뒤의 24장이 아직 0.2 ~ 0.8초였다 (2026-12-03, PR #83). 그래서 사람이 여는 모양 그대로 한꺼번에, 두 번 부른다.
 # 사진을 저장해 두는 것이 아니다: S3 연결과 사진을 내주는 코드를 미리 여러 번 돌려 두는 것이다
