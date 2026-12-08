@@ -15,7 +15,6 @@ import backend.member.model.entity.Member;
 import backend.member.model.entity.PasswordReset;
 import backend.member.model.repository.MemberLoginRepository;
 import backend.member.model.repository.MemberRepository;
-import backend.member.model.repository.PasswordCodeTryRepository;
 import backend.member.model.repository.PasswordResetRepository;
 import backend.userevent.model.entity.UserEventType;
 import backend.userevent.model.vo.Requester;
@@ -28,10 +27,7 @@ import lombok.extern.slf4j.Slf4j;
 // 맞는 계정이 있으면 아이디나 코드를, 없으면 맞는 계정이 없다는 안내를 보낸다 (가입의 sendAlreadyMember와 같은 방식).
 // 없을 때 메일을 보내지 않으면 SES를 부르는 0.15초쯤만큼 답이 빨라져서, 걸리는 시간으로 가입 여부가 드러난다
 // 비밀번호 찾기의 코드 규칙(10분, 5번, 1분 뒤 다시 받기, 5통)은 가입과 같다 (SignupService의 값을 쓴다)
-// 그 위에 같은 이메일의 코드를 넣는 횟수를 하루로도 센다: IP마다 10번, 이메일 전체로 30번 (운영자 결정 12-08, PasswordCodeTry).
-// 코드 하나에 5번이어도 찾기를 새로 시작하면 새 코드라, 전에는 메일 한도(이메일마다 하루 10통)만큼 하루 50번을 넣어 볼 수 있었고
-// 그 한도는 앱 메모리에 있어 배포하면 50번이 더 생겼다. 지금은 DB에 세어 남이 한 계정의 코드를 맞힐 확률이 하루 30 / 100만 안쪽이다.
-// IP마다 따로 세는 까닭: 이메일 전체 한도 하나뿐이면 남이 그 한도를 다 써서 주인이 그날 코드를 넣지 못하게 할 수 있다
+// 그 위에 같은 이메일의 코드를 넣는 횟수를 하루로도 센다: IP마다 10번, 이메일 전체로 30번 (운영자 결정 12-08, EmailCodeTries. 가입 코드와 함께 센다)
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -40,16 +36,10 @@ public class FindAccountService {
     // 코드를 맞힌 뒤 새 비밀번호를 정할 수 있는 시간
     static final Duration VERIFIED_LIFE = Duration.ofMinutes(10);
 
-    // 같은 이메일의 코드를 하루에 넣는 횟수: IP마다, 이메일 전체로
-    public static final int CODE_TRIES_PER_EMAIL_IP_PER_DAY = 10;
-    public static final int CODE_TRIES_PER_EMAIL_PER_DAY = 30;
-    // 이메일 전체를 세는 줄의 ip 칸
-    private static final String ALL_IPS = "";
-
     private final MemberRepository memberRepository;
     private final MemberLoginRepository memberLoginRepository;
     private final PasswordResetRepository passwordResetRepository;
-    private final PasswordCodeTryRepository passwordCodeTryRepository;
+    private final EmailCodeTries emailCodeTries;
     private final PasswordEncoder passwordEncoder;
     private final MemberLimiter memberLimiter;
     private final ObjectProvider<MemberMailer> mailer;
@@ -148,7 +138,7 @@ public class FindAccountService {
             return new Confirm(ConfirmOutcome.USED_UP , 0 , null);
         }
         // 하루 횟수도 비교하기 전에 센다. 맞는 회원이 없는 찾기도 같이 센다 (걸리는지로 아이디와 이메일이 맞는지 드러나지 않게)
-        if(!takeDailyTry(reset.getEmail() , ip)){
+        if(!emailCodeTries.take(reset.getEmail() , ip)){
             log.warn("Password code tries limited");
             return new Confirm(ConfirmOutcome.LIMITED , 0 , null);
         }
@@ -245,20 +235,6 @@ public class FindAccountService {
     // 코드를 맞힌 지 10분이 지난 찾기를 지운다 (처음부터 다시 하게)
     public void forget(String ticket){
         find(ticket).ifPresent(reset -> passwordResetRepository.deleteOne(reset.getId()));
-    }
-
-    // 이 이메일의 코드를 오늘 한 번 더 넣어도 되는지. IP의 줄을 먼저 세고, 그 한도 안일 때만 이메일 전체의 줄을 센다
-    // (IP 한도에 걸린 사람이 이메일 전체 한도를 쓰지 못하게. MemberLimiter.tryMail과 같은 차례)
-    private boolean takeDailyTry(String email , String ip){
-        Instant now = Instant.now();
-        Instant dayAgo = now.minus(Duration.ofDays(1));
-        String from = ip == null ? "unknown" : ip;
-        passwordCodeTryRepository.count(email , from , now , dayAgo);
-        if(passwordCodeTryRepository.triesOf(email , from) > CODE_TRIES_PER_EMAIL_IP_PER_DAY){
-            return false;
-        }
-        passwordCodeTryRepository.count(email , ALL_IPS , now , dayAgo);
-        return passwordCodeTryRepository.triesOf(email , ALL_IPS) <= CODE_TRIES_PER_EMAIL_PER_DAY;
     }
 
     private void send(Long memberId , String email , String code){

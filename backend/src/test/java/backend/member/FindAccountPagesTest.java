@@ -35,7 +35,7 @@ import backend.mail.model.repository.MailEventRepository;
 import backend.member.model.entity.Member;
 import backend.member.model.repository.MemberLoginRepository;
 import backend.member.model.repository.MemberRepository;
-import backend.member.model.repository.PasswordCodeTryRepository;
+import backend.member.model.repository.EmailCodeTryRepository;
 import backend.member.model.repository.PasswordResetRepository;
 import backend.member.model.repository.PendingSignupRepository;
 import backend.member.service.FindAccountService;
@@ -76,7 +76,7 @@ class FindAccountPagesTest {
     private PasswordResetRepository passwordResetRepository;
 
     @Autowired
-    private PasswordCodeTryRepository passwordCodeTryRepository;
+    private EmailCodeTryRepository emailCodeTryRepository;
 
     @Autowired
     private MailEventRepository mailEventRepository;
@@ -192,7 +192,7 @@ class FindAccountPagesTest {
                 .andExpect(flash().attribute("codeError" , "오늘은 코드를 여러 번 넣어서 더 넣을 수 없어요. 내일 다시 해 주세요."));
 
         // 세기 시작한 지 하루가 지나면 다시 넣을 수 있다
-        jdbcTemplate.update("UPDATE password_code_tries SET window_start = window_start - INTERVAL 1 DAY WHERE email = ?" , email);
+        jdbcTemplate.update("UPDATE email_code_tries SET window_start = window_start - INTERVAL 1 DAY WHERE email = ?" , email);
         confirm("198.51.100.157" , fourth , "x").andExpect(flash().attribute("codeError" , "코드가 달라요. 앞으로 3번 더 넣을 수 있어요."));
         assertThat(triesOf(email , "")).isEqualTo(1);
     }
@@ -447,7 +447,7 @@ class FindAccountPagesTest {
         jdbcTemplate.update("UPDATE password_resets SET created_at = created_at - INTERVAL 1 DAY WHERE ticket_hash = ?" , MemberTokens.sha256(old));
 
         // 운영에서 한 시간마다 도는 지우기를 직접 부른다 (테스트에서는 일정이 꺼져 있다)
-        new MemberCleaner(pendingSignupRepository , passwordResetRepository , passwordCodeTryRepository , memberLoginRepository ,
+        new MemberCleaner(pendingSignupRepository , passwordResetRepository , emailCodeTryRepository , memberLoginRepository ,
                 mailEventRepository)
                 .clean();
 
@@ -457,15 +457,17 @@ class FindAccountPagesTest {
 
     @Test
     void 하루가_지난_코드_횟수는_지운다(){
-        jdbcTemplate.update("INSERT INTO password_code_tries (email, ip, window_start, tries) VALUES (?, '', UTC_TIMESTAMP(6) - INTERVAL 1 DAY, 3)" ,
+        // 하루 전 줄은 1분 더 앞으로 넣는다: 넣는 시각은 DB 시계, 지우는 기준은 앱 시계라 둘이 몇 ms만 어긋나도 경계에 걸린다
+        // (12-08 전체 시험에서 한 번 실패, 두 시계의 어긋남으로 본다. 앱은 시각을 모두 앱 시계로 정해서 이 어긋남과 상관없다)
+        jdbcTemplate.update("INSERT INTO email_code_tries (email, ip, window_start, tries) VALUES (?, '', UTC_TIMESTAMP(6) - INTERVAL 1 DAY - INTERVAL 1 MINUTE, 3)" ,
                 "jmtest54a@example.com");
-        jdbcTemplate.update("INSERT INTO password_code_tries (email, ip, window_start, tries) VALUES (?, '', UTC_TIMESTAMP(6), 3)" ,
+        jdbcTemplate.update("INSERT INTO email_code_tries (email, ip, window_start, tries) VALUES (?, '', UTC_TIMESTAMP(6), 3)" ,
                 "jmtest54b@example.com");
 
-        new MemberCleaner(pendingSignupRepository , passwordResetRepository , passwordCodeTryRepository , memberLoginRepository ,
+        new MemberCleaner(pendingSignupRepository , passwordResetRepository , emailCodeTryRepository , memberLoginRepository ,
                 mailEventRepository).clean();
 
-        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM password_code_tries WHERE email = ?" , Integer.class , "jmtest54a@example.com"))
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM email_code_tries WHERE email = ?" , Integer.class , "jmtest54a@example.com"))
                 .isZero();
         assertThat(triesOf("jmtest54b@example.com" , "")).isEqualTo(3);
     }
@@ -491,7 +493,7 @@ class FindAccountPagesTest {
 
     // 이 이메일과 IP의 코드를 넣어 본 횟수 (ip가 빈 값이면 이메일 전체)
     private int triesOf(String email , String ip){
-        return jdbcTemplate.queryForObject("SELECT tries FROM password_code_tries WHERE email = ? AND ip = ?" , Integer.class , email , ip);
+        return jdbcTemplate.queryForObject("SELECT tries FROM email_code_tries WHERE email = ? AND ip = ?" , Integer.class , email , ip);
     }
 
     // 코드를 맞히고 새로 받은 찾기표 쿠키를 돌려준다

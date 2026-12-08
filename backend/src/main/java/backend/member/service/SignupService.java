@@ -42,6 +42,7 @@ public class SignupService {
     private final ObjectProvider<MemberMailer> mailer;
     private final TransactionTemplate transactionTemplate;
     private final UserEventRecorder userEventRecorder;
+    private final EmailCodeTries emailCodeTries;
 
     // STARTED: 코드를 보냈다 / TAKEN_ID, TAKEN_NICKNAME: 다른 회원이 쓰고 있다 / TOO_MANY: 메일 횟수 제한
     public enum StartOutcome { STARTED, TAKEN_ID, TAKEN_NICKNAME, TOO_MANY }
@@ -51,8 +52,9 @@ public class SignupService {
     }
 
     // DONE: 가입이 끝났다 / WRONG: 코드가 다르다 / USED_UP: 5번 틀렸거나 10분이 지났다(다시 받으면 된다)
+    // LIMITED: 이 이메일의 코드를 오늘 넣을 수 있는 횟수를 다 썼다 (EmailCodeTries)
     // TAKEN: 그사이 다른 사람이 같은 아이디나 닉네임이나 이메일로 가입했다 / NONE: 이 브라우저에 진행 중인 가입이 없다
-    public enum ConfirmOutcome { DONE, WRONG, USED_UP, TAKEN, NONE }
+    public enum ConfirmOutcome { DONE, WRONG, USED_UP, LIMITED, TAKEN, NONE }
 
     public record Confirm(ConfirmOutcome outcome , Long memberId , int triesLeft) {
     }
@@ -101,6 +103,12 @@ public class SignupService {
         // 대 보는 횟수를 먼저 쓰고 나서 비교한다 (LoginService의 takeAttempt와 같다)
         if(pendingSignupRepository.takeAttempt(pending.getId() , pending.getCodeHash() , MAX_ATTEMPTS , Instant.now()) == 0){
             return new Confirm(ConfirmOutcome.USED_UP , null , 0);
+        }
+        // 이 이메일의 코드를 오늘 넣은 횟수도 비교하기 전에 센다 (비밀번호 찾기 코드와 함께, EmailCodeTries).
+        // 이미 가입한 이메일의 가입도 같이 센다 (걸리는지로 가입 여부가 드러나지 않게)
+        if(!emailCodeTries.take(pending.getEmail() , requester.ip())){
+            log.warn("Signup code tries limited");
+            return new Confirm(ConfirmOutcome.LIMITED , null , 0);
         }
         String given = code == null ? "" : code.strip();
         // 이미 가입한 이메일에는 코드를 보내지 않았으므로, 맞는 코드를 대는 일이 없다 (맞혀도 아래에서 members의 유일 조건이 막는다)

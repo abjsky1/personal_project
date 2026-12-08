@@ -47,8 +47,9 @@ class NicknameCharactersTest {
 
     // 회원 닉네임 Mukbang의 첫 글자를 키릴 문자 М(U+041C)으로 바꾼 것. 화면에서는 똑같아 보인다 (12-08 전에는 저장됐다)
     private static final String LOOKALIKE = "Мukbang";
-    // 그 밖에 막히는 것: 끝에 줄바꿈 없는 공백(U+00A0), 한글 채움 문자(U+3164, 보이지 않는 글자), 전각 영문 М, 그림 문자
-    private static final String[] NOT_ALLOWED = {LOOKALIKE, "Mukbang ", "ㅤ", "Ｍukbang", "먹방😀"};
+    // 그 밖에 막히는 것: 끝에 줄바꿈 없는 공백(U+00A0), 한글 채움 문자(U+3164, 보이지 않는 글자), 전각 영문 М, 그림 문자,
+    // 두 칸 띄어쓰기 (화면에서는 한 칸으로 보인다)
+    private static final String[] NOT_ALLOWED = {LOOKALIKE, "Mukbang ", "ㅤ", "Ｍukbang", "먹방😀", "Muk  bang"};
 
     @Autowired
     private MockMvc mockMvc;
@@ -111,7 +112,7 @@ class NicknameCharactersTest {
         assertThat(memberRepository.findById(member.getId()).orElseThrow().getNickname()).isEqualTo("Mukbang");
     }
 
-    // 한글 낱자, 띄어쓰기, 받는 기호는 모두 쓸 수 있다 (12-08 운영의 닉네임 192개가 모두 이 안이었다)
+    // 한글 낱자, 띄어쓰기, 받는 기호는 모두 쓸 수 있다 (12-08 운영의 공개 글과 댓글의 닉네임 192개가 모두 이 안이었다)
     @Test
     void 한글_영문_숫자_띄어쓰기와_받는_기호는_쓸_수_있다() throws Exception{
         Post post = postRepository.save(new Post("테스터" , passwordEncoder.encode("1234") , null , "test.jpg" , "test-thumb.jpg" , null));

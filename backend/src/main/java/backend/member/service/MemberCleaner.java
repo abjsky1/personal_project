@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 import backend.common.logging.TraceIdFilter;
 import backend.mail.model.repository.MailEventRepository;
 import backend.member.model.repository.MemberLoginRepository;
-import backend.member.model.repository.PasswordCodeTryRepository;
+import backend.member.model.repository.EmailCodeTryRepository;
 import backend.member.model.repository.PasswordResetRepository;
 import backend.member.model.repository.PendingSignupRepository;
 import lombok.RequiredArgsConstructor;
@@ -33,7 +33,7 @@ public class MemberCleaner {
 
     private final PendingSignupRepository pendingSignupRepository;
     private final PasswordResetRepository passwordResetRepository;
-    private final PasswordCodeTryRepository passwordCodeTryRepository;
+    private final EmailCodeTryRepository emailCodeTryRepository;
     private final MemberLoginRepository memberLoginRepository;
     private final MailEventRepository mailEventRepository;
 
@@ -45,7 +45,7 @@ public class MemberCleaner {
             int signups = pendingSignupRepository.deleteCreatedBefore(now.minus(PENDING_LIFE));
             int resets = passwordResetRepository.deleteCreatedBefore(now.minus(PENDING_LIFE));
             // 코드를 넣어 본 횟수는 하루가 지나면 다시 1부터 세므로 그 뒤에는 필요 없다
-            int tries = passwordCodeTryRepository.deleteWindowBefore(now.minus(PENDING_LIFE));
+            int tries = emailCodeTryRepository.deleteWindowBefore(now.minus(PENDING_LIFE));
             int logins = memberLoginRepository.deleteExpired(now);
             int mails = mailEventRepository.deleteCreatedBefore(now.minus(MAIL_EVENT_LIFE));
             if(signups + resets + tries + logins + mails > 0){

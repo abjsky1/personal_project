@@ -74,7 +74,7 @@ class MemberRaceTest {
         jdbcTemplate.update("DELETE FROM members WHERE login_id LIKE 'jmrace%'");
         jdbcTemplate.update("DELETE FROM pending_signups WHERE login_id LIKE 'jmrace%'");
         jdbcTemplate.update("DELETE FROM password_resets WHERE email LIKE 'jmrace%'");
-        jdbcTemplate.update("DELETE FROM password_code_tries WHERE email LIKE 'jmrace%'");
+        jdbcTemplate.update("DELETE FROM email_code_tries WHERE email LIKE 'jmrace%'");
     }
 
     // 비밀번호를 본 뒤에 세면 서른 번이 모두 비밀번호를 대 볼 수 있다
