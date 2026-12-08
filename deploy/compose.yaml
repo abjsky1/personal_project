@@ -77,6 +77,10 @@ x-app: &app
     APP_ADMIN_TOKEN: ${APP_ADMIN_TOKEN:-}
     # 관리자 화면 비밀번호 (JM-82). 비어 있으면 관리자 화면이 꺼진다
     APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:-}
+    # 회원 기능 켜기 (JM-114). true면 가입, 로그인, 마이페이지가 열리고, 비어 있거나 false면 회원 화면은 모두 404.
+    # .env에 적기만 하면 컨테이너로 넘어가지 않는다: .env는 이 파일의 ${...}를 채우는 데만 쓰이므로, app에 줄 값은 여기에 하나씩 적는다.
+    # 바꾼 뒤에는 deploy 폴더에서 bash deploy.sh current (끊기지 않는다)
+    APP_MEMBER_ENABLED: ${APP_MEMBER_ENABLED:-false}
     # JVM 옵션: 자바가 쓸 메모리(힙)를 최대 512MB로 묶는다.
     # 서버 메모리 2GB를 Nginx, 운영체제와 나눠 쓰므로(DB는 서버 밖 RDS), 자바가 메모리를 끝없이 늘리지 않게 한다.
     # 배포하는 1분 안쪽은 app 둘이 같이 뜬다: 2026-11-23 서버 가용 908MB, app 하나 약 380 ~ 584MiB로 계산해 남는다 (JM-62)
