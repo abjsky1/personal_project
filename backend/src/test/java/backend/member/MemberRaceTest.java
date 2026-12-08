@@ -74,6 +74,7 @@ class MemberRaceTest {
         jdbcTemplate.update("DELETE FROM members WHERE login_id LIKE 'jmrace%'");
         jdbcTemplate.update("DELETE FROM pending_signups WHERE login_id LIKE 'jmrace%'");
         jdbcTemplate.update("DELETE FROM password_resets WHERE email LIKE 'jmrace%'");
+        jdbcTemplate.update("DELETE FROM email_code_tries WHERE email LIKE 'jmrace%'");
     }
 
     // 비밀번호를 본 뒤에 세면 서른 번이 모두 비밀번호를 대 볼 수 있다
@@ -133,7 +134,7 @@ class MemberRaceTest {
         String ticket = findAccountService.startPasswordFind("jmrace4" , "jmrace4@example.com" , REQUESTER).ticket();
         ArgumentCaptor<String> code = ArgumentCaptor.forClass(String.class);
         verify(mailer).sendPasswordCode(eq("jmrace4@example.com") , code.capture());
-        String verified = findAccountService.confirm(ticket , code.getValue()).ticket();
+        String verified = findAccountService.confirm(ticket , code.getValue() , REQUESTER.ip()).ticket();
 
         List<Boolean> done = together(2 , () -> findAccountService.reset(verified , "jjikmuk-5678" , REQUESTER).isPresent());
 
@@ -152,8 +153,8 @@ class MemberRaceTest {
         String second = findAccountService.startPasswordFind("jmrace5" , "jmrace5@example.com" , REQUESTER).ticket();
         ArgumentCaptor<String> codes = ArgumentCaptor.forClass(String.class);
         verify(mailer , times(2)).sendPasswordCode(eq("jmrace5@example.com") , codes.capture());
-        List<String> verified = List.of(findAccountService.confirm(first , codes.getAllValues().get(0)).ticket() ,
-                findAccountService.confirm(second , codes.getAllValues().get(1)).ticket());
+        List<String> verified = List.of(findAccountService.confirm(first , codes.getAllValues().get(0) , REQUESTER.ip()).ticket() ,
+                findAccountService.confirm(second , codes.getAllValues().get(1) , REQUESTER.ip()).ticket());
         AtomicInteger next = new AtomicInteger();
 
         // 찾기마다 다른 비밀번호를 정한다 (0번 찾기는 jjikmuk-pass0)
@@ -222,7 +223,7 @@ class MemberRaceTest {
         String ticket = findAccountService.startPasswordFind(loginId , loginId + "@example.com" , REQUESTER).ticket();
         ArgumentCaptor<String> code = ArgumentCaptor.forClass(String.class);
         verify(mailer , atLeastOnce()).sendPasswordCode(eq(loginId + "@example.com") , code.capture());
-        return findAccountService.confirm(ticket , code.getValue()).ticket();
+        return findAccountService.confirm(ticket , code.getValue() , REQUESTER.ip()).ticket();
     }
 
     private String lastCode(){

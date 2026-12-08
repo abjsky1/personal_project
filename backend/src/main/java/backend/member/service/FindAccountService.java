@@ -27,6 +27,7 @@ import lombok.extern.slf4j.Slf4j;
 // 맞는 계정이 있으면 아이디나 코드를, 없으면 맞는 계정이 없다는 안내를 보낸다 (가입의 sendAlreadyMember와 같은 방식).
 // 없을 때 메일을 보내지 않으면 SES를 부르는 0.15초쯤만큼 답이 빨라져서, 걸리는 시간으로 가입 여부가 드러난다
 // 비밀번호 찾기의 코드 규칙(10분, 5번, 1분 뒤 다시 받기, 5통)은 가입과 같다 (SignupService의 값을 쓴다)
+// 그 위에 같은 이메일의 코드를 넣는 횟수를 하루로도 센다: IP마다 10번, 이메일 전체로 30번 (운영자 결정 12-08, EmailCodeTries. 가입 코드와 함께 센다)
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -38,6 +39,7 @@ public class FindAccountService {
     private final MemberRepository memberRepository;
     private final MemberLoginRepository memberLoginRepository;
     private final PasswordResetRepository passwordResetRepository;
+    private final EmailCodeTries emailCodeTries;
     private final PasswordEncoder passwordEncoder;
     private final MemberLimiter memberLimiter;
     private final ObjectProvider<MemberMailer> mailer;
@@ -111,15 +113,17 @@ public class FindAccountService {
         return reset.getVerifiedAt().plus(VERIFIED_LIFE).isAfter(Instant.now()) ? Step.NEW_PASSWORD : Step.EXPIRED;
     }
 
-    // DONE: 코드를 맞혔다 (새 비밀번호 화면으로) / WRONG: 코드가 다르다 / USED_UP: 5번 틀렸거나 10분이 지났다 / NONE: 진행 중인 찾기가 없다
-    public enum ConfirmOutcome { DONE, WRONG, USED_UP, NONE }
+    // DONE: 코드를 맞혔다 (새 비밀번호 화면으로) / WRONG: 코드가 다르다 / USED_UP: 5번 틀렸거나 10분이 지났다
+    // LIMITED: 이 이메일의 코드를 오늘 넣을 수 있는 횟수를 다 썼다 / NONE: 진행 중인 찾기가 없다
+    public enum ConfirmOutcome { DONE, WRONG, USED_UP, LIMITED, NONE }
 
     // ticket: 코드를 맞혀서 찾기표를 새로 바꿨을 때만. 부른 쪽이 쿠키(jm_reset)를 이 값으로 바꾼다
     public record Confirm(ConfirmOutcome outcome , int triesLeft , String ticket) {
     }
 
     // 코드를 확인한다. 맞으면 새 비밀번호를 정할 수 있게 표시만 하고, 비밀번호는 둘째 화면에서 바꾼다
-    public Confirm confirm(String ticket , String code){
+    // ip: 코드를 넣은 곳 (하루 횟수를 IP마다 센다)
+    public Confirm confirm(String ticket , String code , String ip){
         Optional<PasswordReset> found = find(ticket);
         if(found.isEmpty()){
             return new Confirm(ConfirmOutcome.NONE , 0 , null);
@@ -132,6 +136,11 @@ public class FindAccountService {
         // 대 보는 횟수를 먼저 쓰고 나서 비교한다 (SignupService.confirm과 같다)
         if(passwordResetRepository.takeAttempt(reset.getId() , reset.getCodeHash() , SignupService.MAX_ATTEMPTS , Instant.now()) == 0){
             return new Confirm(ConfirmOutcome.USED_UP , 0 , null);
+        }
+        // 하루 횟수도 비교하기 전에 센다. 맞는 회원이 없는 찾기도 같이 센다 (걸리는지로 아이디와 이메일이 맞는지 드러나지 않게)
+        if(!emailCodeTries.take(reset.getEmail() , ip)){
+            log.warn("Password code tries limited");
+            return new Confirm(ConfirmOutcome.LIMITED , 0 , null);
         }
         String given = code == null ? "" : code.strip();
         boolean right = MemberTokens.same(codeHash(ticket , given) , reset.getCodeHash());

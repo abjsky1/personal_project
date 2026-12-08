@@ -3,8 +3,10 @@ package backend.post.model.dto;
 import org.springframework.web.multipart.MultipartFile;
 
 import backend.analysis.model.entity.ConfirmMode;
+import backend.member.web.MemberNicknames;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 // 글쓰기 화면의 form에서 보낸 값을 받는 클래스
@@ -17,6 +19,7 @@ public class PostCreateForm {
     // @NotBlank: null, 빈 문자열, 공백만 있는 값을 거절한다.
     @NotBlank(message = "닉네임을 입력해 주세요.")
     @Size(max = 20 , message = "닉네임은 20자까지 쓸 수 있어요.")
+    @Pattern(regexp = MemberNicknames.ALLOWED , message = MemberNicknames.ALLOWED_MESSAGE)
     private String nickname;
 
     // @Size(min, max): 글자 수 범위. 빈 값("")도 4자 미만이라 여기서 걸린다.
