@@ -33,6 +33,8 @@ public enum Screen {
     ACCOUNT_LOGINS("/me/account/logins"),
     ACCOUNT_WITHDRAW("/me/account/withdraw"),
     WITHDRAWN("/me/account/withdrawn"),
+    // 마이페이지의 내 글 (JM-115)
+    MY_POSTS("/me/posts"),
     PRIVACY("/privacy"),
     TERMS("/terms");
 

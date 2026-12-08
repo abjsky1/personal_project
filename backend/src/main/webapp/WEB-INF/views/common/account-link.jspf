@@ -1,9 +1,10 @@
 <%-- 머리의 "로그인" 또는 "마이페이지" 링크 (JM-114). 피드, 공지, 피드백 목록의 머리에 끼워 넣는다.
+     마이페이지는 첫 탭인 내 글로 간다 (JM-115)
      회원 기능이 꺼져 있으면(memberOn이 없으면) 아무것도 나오지 않는다 (LoginMemberInterceptor가 넣는다) --%>
 <%@ page pageEncoding="UTF-8" %>
 <c:if test="${memberOn}">
 	<c:choose>
-		<c:when test="${not empty loginMember}"><a class="account-link" href="/me/account">마이페이지</a></c:when>
+		<c:when test="${not empty loginMember}"><a class="account-link" href="/me/posts">마이페이지</a></c:when>
 		<c:otherwise><a class="account-link" href="/login">로그인</a></c:otherwise>
 	</c:choose>
 </c:if>

@@ -303,7 +303,7 @@ class PostApiTest {
 
         assertThat(detail).containsEntry("likeCount" , 2).containsEntry("viewCount" , 1);
         // 웹 상세 화면이 쓰는 값과 같다 (조회수는 올리지 않고 읽기만)
-        assertThat(detail).containsEntry("likeCount" , postService.getDetail(post.getId() , false).likeCount());
+        assertThat(detail).containsEntry("likeCount" , postService.getDetail(post.getId() , false , null).likeCount());
 
         // 앱도 웹과 같은 API로 누른다 (JM-59): 누른 뒤의 수를 답하고, 다시 받은 상세도 그 수다
         mockMvc.perform(post("/api/posts/" + post.getId() + "/like"))

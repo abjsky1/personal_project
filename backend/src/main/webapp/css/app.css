@@ -110,6 +110,8 @@ button {
 
 .card {
 	display: block;
+	/* relative: 나만 보기 표시(.card-private)를 사진 위에 얹는 기준 (JM-115) */
+	position: relative;
 	color: inherit;
 	text-decoration: none;
 	/* min-width: 0 — 격자 칸은 기본적으로 "안의 내용보다 좁아질 수 없다". 한 줄로 자르는(nowrap) 긴 닉네임, 메모가 있으면
@@ -281,8 +283,10 @@ button {
 	margin: 0;
 }
 
-/* 저장 버튼은 form button의 "가득 채우기" 규칙 대신 작게 */
+/* 저장 버튼은 form button의 "가득 채우기" 규칙 대신 작게.
+   start: 회원의 글(JM-115)은 비밀번호 칸이 없어서 버튼이 첫 칸에 온다. 그때도 칸을 다 채우지 않게 */
 .memo-edit-form button {
+	justify-self: start;
 	width: auto;
 	margin-top: 0;
 	padding: 8px 16px;
@@ -762,6 +766,41 @@ button.danger {
 	margin: 0;
 }
 
+/* 공개 바꾸기 (JM-115): 작은 버튼 하나와 그 아래 안내 (글 삭제와 같은 크기) */
+.post-visibility-form {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+	margin-top: 8px;
+}
+
+.post-visibility-form button {
+	width: auto;
+	margin-top: 0;
+	padding: 6px 12px;
+	font-size: 0.85rem;
+}
+
+.post-visibility-form .hint {
+	width: 100%;
+	margin: 0;
+}
+
+/* 글 화면 정보 줄의 "나만 보기" (JM-115) */
+.private-tag {
+	padding: 1px 8px;
+	border-radius: 10px;
+	background: #eee;
+	color: #555;
+	font-size: 0.8rem;
+}
+
+/* 글쓰기의 "OO 님의 글로 올려요" (JM-115, 회원) */
+.post-as {
+	margin: 16px 0 0;
+}
+
 .comment-form {
 	margin-top: 24px;
 }
@@ -1077,6 +1116,40 @@ form .plain-button {
 
 .account-links li + li {
 	border-top: 1px solid #f2f2f2;
+}
+
+/* ---- 마이페이지의 탭 (JM-115): 내 글 | 계정. 지금 탭은 초록 굵은 글자와 밑줄 (피드 머리의 메뉴 링크와 같은 초록) ---- */
+.me-tabs {
+	display: flex;
+	gap: 24px;
+	margin: 0 0 20px;
+	border-bottom: 1px solid #eee;
+}
+
+.me-tabs a {
+	margin-bottom: -1px;
+	padding: 10px 2px;
+	border-bottom: 2px solid transparent;
+	color: #666;
+	text-decoration: none;
+}
+
+.me-tabs a.active {
+	border-bottom-color: #2f7d32;
+	color: #2f7d32;
+	font-weight: 700;
+}
+
+/* 나만 보기 글 (JM-115): 내 글 격자의 사진 왼쪽 위에 작은 표시 */
+.card-private {
+	position: absolute;
+	top: 6px;
+	left: 6px;
+	padding: 2px 8px;
+	border-radius: 10px;
+	background: rgba(0, 0, 0, 0.6);
+	color: #fff;
+	font-size: 0.75rem;
 }
 
 /* 탈퇴처럼 눈에 덜 띄게 두는 링크 */

@@ -13,11 +13,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import backend.location.model.repository.PostLocationRepository;
 import backend.member.model.entity.Member;
 import backend.member.model.entity.MemberLogin;
 import backend.member.model.repository.MemberLoginRepository;
 import backend.member.model.repository.MemberRepository;
 import backend.member.model.repository.PasswordResetRepository;
+import backend.post.model.entity.PostStatus;
+import backend.post.model.repository.PostRepository;
 import backend.userevent.model.entity.UserEvent;
 import backend.userevent.model.entity.UserEventType;
 import backend.userevent.model.repository.UserEventRepository;
@@ -43,6 +46,9 @@ public class AccountService {
     private final MemberLoginRepository memberLoginRepository;
     private final PasswordResetRepository passwordResetRepository;
     private final UserEventRepository userEventRepository;
+    // 회원의 글 (JM-115): 닉네임을 바꾸거나 탈퇴할 때 함께 고친다
+    private final PostRepository postRepository;
+    private final PostLocationRepository postLocationRepository;
     private final LoginService loginService;
     private final PasswordEncoder passwordEncoder;
     private final TransactionTemplate transactionTemplate;
@@ -81,7 +87,16 @@ public class AccountService {
         }
         Instant now = Instant.now();
         try{
-            if(memberRepository.changeNickname(memberId , name , now , now.minus(NICKNAME_EVERY)) == 0){
+            // 회원 줄과 그 회원의 글에 보이는 닉네임을 한 트랜잭션에서 바꾼다 (JM-115). 글은 올릴 때의 닉네임을 따로 적어 두어서 함께 고친다
+            // 바꾸지 않으면 앞의 닉네임을 다른 회원이 가져갔을 때 내 글이 그 사람의 글처럼 보인다
+            Integer changed = transactionTemplate.execute(status -> {
+                int rows = memberRepository.changeNickname(memberId , name , now , now.minus(NICKNAME_EVERY));
+                if(rows == 1){
+                    postRepository.renameMember(memberId , name);
+                }
+                return rows;
+            });
+            if(changed == null || changed == 0){
                 return NicknameOutcome.TOO_SOON;
             }
         }catch(DataIntegrityViolationException e){
@@ -163,7 +178,7 @@ public class AccountService {
     }
 
     // 지금 비밀번호를 넣고 탈퇴한다. 회원 줄, 로그인, 비밀번호 찾기를 DB에서 바로 지운다 (5.1절의 예외, 기획서 20.6)
-    // 기록(user_events)은 회원 번호와 함께 남는다 (운영자 결정 12-07). 글은 아직 회원과 이어지지 않아서(JM-115) 건드리지 않는다
+    // 기록(user_events)은 회원 번호와 함께 남는다 (운영자 결정 12-07). 글은 deleteMember에서 (JM-115)
     public Checked withdraw(Long memberId , String password , Requester requester){
         LoginService.Result checked = loginService.checkPassword(memberId , password , requester);
         if(checked.outcome() != LoginService.Outcome.OK){
@@ -185,6 +200,13 @@ public class AccountService {
         }
         passwordResetRepository.deleteByMemberId(memberId);
         memberLoginRepository.deleteByMemberId(memberId);
+        // 글 (JM-115, 기획서 20.6): 회원 번호를 비우기 전에 그 회원의 글 위치를 모두 지운다 (PostLocationRepository).
+        // 나만 보기 글은 작성자가 지운 글로 바꾼다 (주인이 없어지면 아무도 볼 수 없는 글이라서).
+        // 남는 공개 글은 회원 번호를 비운다 (닉네임은 올린 때의 것이 남는다). 그 글은 이제 아무도 고치거나 지울 수 없다 (운영자는 지운다)
+        postLocationRepository.deleteAllOfMember(memberId);
+        int deleted = postRepository.deletePrivateByMember(memberId , PostStatus.ACTIVE , PostStatus.DELETED_BY_AUTHOR , Instant.now());
+        int detached = postRepository.detachMember(memberId);
+        log.info("Member posts on withdraw: memberId={}, privateDeleted={}, detached={}" , memberId , deleted , detached);
         return true;
     }
 

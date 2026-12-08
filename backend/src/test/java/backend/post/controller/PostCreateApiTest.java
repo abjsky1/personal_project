@@ -383,7 +383,7 @@ class PostCreateApiTest {
         MockMultipartHttpServletRequestBuilder first = upload(photo , "앱러" , PASSWORD);
         first.param("uploadKey" , uploadKey);
         long firstId = ((Number) json(mockMvc.perform(first).andExpect(status().isCreated())).read("$.id")).longValue();
-        postService.deleteByAuthor(firstId , PASSWORD);
+        postService.deleteByAuthor(firstId , PASSWORD , null);
         long before = postRepository.count();
 
         MockMultipartHttpServletRequestBuilder again = upload(photo , "앱러" , PASSWORD);

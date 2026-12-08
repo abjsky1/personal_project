@@ -16,6 +16,7 @@ import backend.analysis.model.entity.AnalysisStatus;
 import backend.post.model.dto.SmallThumbnailTarget;
 import backend.post.model.entity.Post;
 import backend.post.model.entity.PostStatus;
+import backend.post.model.entity.PostVisibility;
 
 // 게시글을 DB에서 읽고 쓰는 Repository
 // JpaRepository<엔티티, 기본 키 타입>를 상속하면 save(), findById() 같은 기본 메서드를 Spring이 자동으로 만들어 준다.
@@ -29,6 +30,36 @@ public interface PostRepository extends JpaRepository<Post,Long> {
     // Page로 받으면 전체 글 수(COUNT 쿼리 한 번 더)도 같이 와서 전체 쪽 수를 알 수 있다.
     // 처음엔 "더 보기" 커서 방식(id < 마지막 번호)이었는데, 화면에 "이전"이 없어 앞 쪽으로 돌아가기 어렵다는 의견으로 바꿨다.
     Page<Post> findByStatus(PostStatus status , Pageable pageable);
+
+    // 피드 (JM-115): 지우지 않은 글 중 공개 글만. 나만 보기 글은 글쓴 회원의 "내 글"에만 나온다
+    // 관리자 화면의 목록은 나만 보기 글도 보므로 위의 findByStatus를 그대로 쓴다
+    Page<Post> findByStatusAndVisibility(PostStatus status , PostVisibility visibility , Pageable pageable);
+
+    // 내 글 (JM-115): 한 회원의 지우지 않은 글, 공개와 나만 보기 모두. 색인 (member_id, id)
+    Page<Post> findByMemberIdAndStatus(Long memberId , PostStatus status , Pageable pageable);
+
+    // 탈퇴 (JM-115, 기획서 20.6): 나만 보기 글은 글쓴이가 지운 것으로, 남는 공개 글은 회원 번호를 비운다 (그 회원의 글이라는 연결을 끊는다)
+    // 둘 다 AccountService가 회원을 지우는 트랜잭션 안에서 부른다
+    @Modifying(clearAutomatically = true)
+    @Query("update Post p set p.status = :deleted , p.deletedAt = :now where p.memberId = :memberId and p.status = :active"
+            + " and p.visibility = backend.post.model.entity.PostVisibility.PRIVATE")
+    int deletePrivateByMember(@Param("memberId") Long memberId , @Param("active") PostStatus active , @Param("deleted") PostStatus deleted ,
+            @Param("now") Instant now);
+
+    @Modifying(clearAutomatically = true)
+    @Query("update Post p set p.memberId = null where p.memberId = :memberId")
+    int detachMember(@Param("memberId") Long memberId);
+
+    // 글쓴 회원이 공개와 나만 보기를 바꾼다 (JM-115, PostService.changeVisibility). 아직 그 회원의 살아 있는 글일 때만 바꾸고, 바꾼 줄 수를 돌려준다
+    @Modifying(clearAutomatically = true)
+    @Query("update Post p set p.visibility = :visibility where p.id = :id and p.memberId = :memberId and p.status = :active")
+    int changeVisibility(@Param("id") Long id , @Param("memberId") Long memberId , @Param("visibility") PostVisibility visibility ,
+            @Param("active") PostStatus active);
+
+    // 회원이 닉네임을 바꾸면 그 회원의 글에 보이는 닉네임도 바꾼다 (JM-115). 글은 올릴 때의 닉네임을 따로 적어 두므로 함께 고친다
+    @Modifying(clearAutomatically = true)
+    @Query("update Post p set p.nickname = :nickname where p.memberId = :memberId")
+    int renameMember(@Param("memberId") Long memberId , @Param("nickname") String nickname);
 
     // ---- 검색 (JM-52): 닉네임이나 음식 이름에 검색어가 들어 있는 글 ----
     // 피드백 6번과 11번의 요청. 메모는 찾지 않는다 (운영자 결정, 11-23).
@@ -60,7 +91,8 @@ public interface PostRepository extends JpaRepository<Post,Long> {
                      where a.post_id = p.id and replace(f.name, ' ', '') like :pattern escape '!'))
             """;
 
-    String SEARCH_WHERE = "from posts p where p.status = :status and " + SEARCH_MATCH;
+    // 공개 글만 찾는다 (JM-115). 나만 보기 글은 검색에도 나오지 않는다
+    String SEARCH_WHERE = "from posts p where p.status = :status and p.visibility = 'PUBLIC' and " + SEARCH_MATCH;
 
     // 최신 글(번호 큰 순)부터 한 쪽. countQuery: 전체 쪽 수를 알려고 같은 조건으로 한 번 더 센다 (피드의 findByStatus와 같다)
     // 정렬은 SQL에 직접 적는다 (네이티브 쿼리에 Pageable의 정렬을 맡기지 않는다). 넘기는 Pageable에는 쪽 번호와 크기만 담는다
@@ -77,6 +109,9 @@ public interface PostRepository extends JpaRepository<Post,Long> {
     // Optional: 결과가 없을 수도 있다는 표시. 없으면 비어 있는 Optional이 돌아온다 (null 대신)
     // 삭제된 글을 실수로 보여 주지 않도록, 상세, 삭제는 항상 이 메서드로 ACTIVE인 글만 찾는다.
     Optional<Post> findByIdAndStatus(Long id , PostStatus status);
+
+    // 번호, 상태, 공개 여부가 모두 맞는 글이 있는지 (JM-115). 댓글은 지우지 않은 공개 글에만 단다 (CommentService)
+    boolean existsByIdAndStatusAndVisibility(Long id , PostStatus status , PostVisibility visibility);
 
     // 올리기 열쇠(JM-131)로 그 글의 번호만 찾는다 → SELECT p.id FROM posts p WHERE p.upload_key = ?
     // 앱이 답을 받지 못해 같은 올리기를 다시 보냈을 때, 이미 만든 글이 있는지 본다 (PostService.create)
@@ -106,12 +141,15 @@ public interface PostRepository extends JpaRepository<Post,Long> {
     // UPDATE 한 번으로 DB가 직접 더하게 하면 잃지 않는다. (공지 조회수 NoticeViewRepository와 같은 방식)
     // @Modifying: 조회가 아니라 값을 바꾸는 쿼리라는 표시. 돌려주는 값은 바뀐 행 수 (글이 없거나 삭제됐으면 0)
     // clearAutomatically: 실행 뒤 JPA가 기억하고 있던 글을 잊게 한다 → 바로 다시 읽으면 올라간 숫자가 나온다
+    // 공개 글만 센다 (JM-115): 나만 보기 글은 글쓴이 혼자 보므로 조회수를 세지 않는다
     @Modifying(clearAutomatically = true)
-    @Query("update Post p set p.viewCount = p.viewCount + 1 where p.id = :id and p.status = :status")
+    @Query("update Post p set p.viewCount = p.viewCount + 1 where p.id = :id and p.status = :status"
+            + " and p.visibility = backend.post.model.entity.PostVisibility.PUBLIC")
     int incrementViewCount(@Param("id") Long id , @Param("status") PostStatus status);
 
-    // 좋아요 1 올리기 (JM-59). 조회수와 같은 방식
+    // 좋아요 1 올리기 (JM-59). 조회수와 같은 방식. 나만 보기 글에는 좋아요가 없다 (JM-115, 0이면 없는 글처럼 404)
     @Modifying(clearAutomatically = true)
-    @Query("update Post p set p.likeCount = p.likeCount + 1 where p.id = :id and p.status = :status")
+    @Query("update Post p set p.likeCount = p.likeCount + 1 where p.id = :id and p.status = :status"
+            + " and p.visibility = backend.post.model.entity.PostVisibility.PUBLIC")
     int incrementLikeCount(@Param("id") Long id , @Param("status") PostStatus status);
 }

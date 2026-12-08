@@ -27,6 +27,8 @@ import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.common.web.AppAgent;
 import backend.common.web.PageNav;
+import backend.member.model.dto.LoginMember;
+import backend.member.model.repository.MemberRepository;
 import backend.image.ImageProcessor;
 import backend.image.ImageStorage;
 import backend.image.PhotoMetadata;
@@ -45,6 +47,7 @@ import backend.post.model.dto.SearchResult;
 import backend.post.model.entity.AppPostView;
 import backend.post.model.entity.Post;
 import backend.post.model.entity.PostStatus;
+import backend.post.model.entity.PostVisibility;
 import backend.post.model.repository.AppPostViewRepository;
 import backend.post.model.repository.PostFilterQuery;
 import backend.post.model.repository.PostRepository;
@@ -85,12 +88,20 @@ public class PostService {
     private final PasswordEncoder passwordEncoder;
     // 코드로 트랜잭션 범위를 정하는 도구 (Spring Boot가 자동으로 만들어 둔다)
     private final TransactionTemplate transactionTemplate;
+    // 회원의 글을 저장할 때 회원 줄을 잠그고 지금 닉네임을 읽는다 (JM-115)
+    private final MemberRepository memberRepository;
+
+    // 비회원의 글 저장 (앱의 글 올리기 API도 이것을 쓴다)
+    public Long create(PostCreateForm form){
+        return create(form , null);
+    }
 
     // 글 저장. 저장된 글 번호를 돌려준다.
+    // member: 로그인한 회원 (JM-115). 비회원이면 null
     // 이 메서드에는 @Transactional을 붙이지 않는다.
     // 사진 처리는 수백 ms가 걸리는데, 트랜잭션 안에서 하면 그동안 DB 연결을 붙잡고 있게 된다. (기획서 9.2절, LLM 호출과 같은 이유)
     // 그래서 사진 처리를 먼저 끝내고, DB에 저장하는 부분만 트랜잭션으로 묶는다(아래 transactionTemplate).
-    public Long create(PostCreateForm form){
+    public Long create(PostCreateForm form , LoginMember member){
         // 같은 올리기가 다시 왔는지 먼저 본다 (JM-131). 앱이 답을 받지 못해 다시 보냈거나, 늦게 닿은 첫 요청이다.
         // 그 열쇠로 만든 글이 이미 있으면 사진을 다시 만들지 않고 그 글의 번호를 준다 (처음 올렸을 때와 같은 답)
         String uploadKey = form.getUploadKey();
@@ -113,17 +124,21 @@ public class PostService {
         boolean consent = form.isLocationConsent();
         PhotoMetadata metadata = consent ? image.metadata() : PhotoMetadata.EMPTY;
 
-        // encode(): 비밀번호를 BCrypt 해시로 바꾼다. 같은 비밀번호도 매번 다른 해시가 나온다(salt).
-        // 나중에 삭제할 때는 matches(입력한 비밀번호, 저장된 해시)로 맞는지만 확인한다.
-        Post post = new Post(
-                form.getNickname().strip() ,
-                passwordEncoder.encode(form.getPassword()) ,
-                normalizeMemo(form.getMemo()) ,
-                imageKey ,
-                thumbnailKey ,
-                metadata.takenAt());
-        post.addSmallThumbnail(smallThumbnailKey);
-        post.addUploadKey(uploadKey);
+        // 비회원의 글은 여기서 만든다. 회원의 글은 트랜잭션 안에서 회원 줄을 잠그고 만든다 (아래 memberPost)
+        Post guestPost = null;
+        if(member == null){
+            // encode(): 비밀번호를 BCrypt 해시로 바꾼다. 같은 비밀번호도 매번 다른 해시가 나온다(salt).
+            // 나중에 삭제할 때는 matches(입력한 비밀번호, 저장된 해시)로 맞는지만 확인한다.
+            // 비회원의 글은 언제나 공개다 (나만 보기는 회원만, 기획서 20.6)
+            guestPost = new Post(
+                    form.getNickname().strip() ,
+                    passwordEncoder.encode(form.getPassword()) ,
+                    normalizeMemo(form.getMemo()) ,
+                    imageKey ,
+                    thumbnailKey ,
+                    metadata.takenAt());
+        }
+        Post readyGuestPost = guestPost;
 
         // 칼로리 확정 방식 (JM-74). 고르지 않고 온 요청(직접 만든 요청 등)은 처음부터 있던 방식으로 본다.
         ConfirmMode confirmMode = form.getConfirmMode() == null ? ConfirmMode.AUTO : form.getConfirmMode();
@@ -135,6 +150,11 @@ public class PostService {
         Long postId;
         try{
             postId = transactionTemplate.execute(status -> {
+                Post post = (readyGuestPost != null)
+                        ? readyGuestPost
+                        : memberPost(member , form , imageKey , thumbnailKey , metadata);
+                post.addSmallThumbnail(smallThumbnailKey);
+                post.addUploadKey(uploadKey);
                 Post saved = postRepository.save(post);
                 saveLocation(saved , consent , metadata);
                 foodAnalysisRepository.save(new FoodAnalysis(saved , confirmMode));
@@ -159,6 +179,20 @@ public class PostService {
         // 분석은 트랜잭션이 끝난(DB에 확정된) 뒤에 시작한다. 먼저 시작하면 일꾼이 아직 확정되지 않은 글을 찾지 못한다.
         startAnalysis(postId , imageKey);
         return postId;
+    }
+
+    // 회원의 글 (JM-115): 닉네임은 회원의 지금 닉네임이고 비밀번호는 없다. 공개와 나만 보기는 고른 대로 (고르지 않았으면 공개).
+    // 로그인은 요청을 받을 때 읽은 것이라, 사진을 처리하는 몇 초 사이에 다른 기기에서 탈퇴하거나 닉네임을 바꿀 수 있다 (PR 전 검토).
+    // 그래서 저장하는 트랜잭션 안에서 회원 줄을 잠그고 다시 읽는다: 탈퇴했으면 저장하지 않고 (아무도 볼 수 없는 글이 남지 않게),
+    // 닉네임은 그 줄의 것을 쓴다 (옛 닉네임이 남아 남이 그 닉네임을 가져가지 않게)
+    private Post memberPost(LoginMember member , PostCreateForm form , String imageKey , String thumbnailKey , PhotoMetadata metadata){
+        String nickname = memberRepository.findNicknameForShare(member.id()).orElseThrow(() -> {
+            log.warn("Member gone while posting: memberId={}" , member.id());
+            return new BusinessException(ErrorCode.FORM_EXPIRED);
+        });
+        PostVisibility visibility = form.getVisibility() == null ? PostVisibility.PUBLIC : form.getVisibility();
+        return Post.byMember(member.id() , nickname , visibility , normalizeMemo(form.getMemo()) , imageKey , thumbnailKey ,
+                metadata.takenAt());
     }
 
     // 이 올리기 열쇠로 이미 만든 글의 번호 (JM-131). 열쇠가 없거나(웹 글쓰기, 예전 앱) 그런 글이 없으면 null
@@ -208,13 +242,33 @@ public class PostService {
     // 처음엔 "더 보기"(커서) 방식이었는데 화면에 "이전"이 없어 앞 쪽으로 돌아가기 어렵다는 의견으로 바꿨다 (기획서 18절).
     // 댓글의 "더 보기"는 그대로 커서 방식이다.
     // readOnly = true: 읽기만 하는 작업이라고 알려서 불필요한 변경 확인을 건너뛴다.
+    // 피드에는 공개 글만 나온다 (JM-115)
     @Transactional(readOnly = true)
     public FeedPage getFeed(int requestedPage){
+        return feedOf(requestedPage , pageNumber -> loadPage(pageNumber));
+    }
+
+    // 관리자 화면의 글 목록 (JM-115): 피드와 같은 순서, 같은 쪽 크기이고 나만 보기 글도 넣는다 (운영자는 모든 글을 본다, 기획서 20.6)
+    @Transactional(readOnly = true)
+    public FeedPage getAdminFeed(int requestedPage){
+        return feedOf(requestedPage , pageNumber -> postRepository.findByStatus(PostStatus.ACTIVE , newestFirst(pageNumber)));
+    }
+
+    // 마이페이지의 내 글 (JM-115): 이 회원이 올린 지우지 않은 글, 공개와 나만 보기 모두, 최신순. 쪽 번호는 피드와 같은 규칙이다
+    @Transactional(readOnly = true)
+    public FeedPage getMemberPosts(Long memberId , int requestedPage){
+        return feedOf(requestedPage , pageNumber -> postRepository.findByMemberIdAndStatus(memberId , PostStatus.ACTIVE , newestFirst(pageNumber)));
+    }
+
+    // 쪽 번호로 한 쪽을 읽어 화면용으로 바꾼다 (피드, 관리자 목록, 내 글이 같이 쓴다)
+    // loader: 쪽 번호(1부터)를 받아 그 쪽을 읽는 방법. 셋은 읽는 쿼리만 다르다
+    // Function<Integer,Page<Post>>: "숫자 하나를 받아 Page를 돌려주는 일"을 값처럼 넘긴다
+    private FeedPage feedOf(int requestedPage , Function<Integer,Page<Post>> loader){
         // 0이나 음수가 오면 1쪽으로, 아주 큰 쪽 번호는 DB가 읽을 수 있는 가장 큰 쪽으로 (JM-107)
-        Page<Post> page = loadPage(PageNav.readablePage(requestedPage , PAGE_SIZE));
+        Page<Post> page = loader.apply(PageNav.readablePage(requestedPage , PAGE_SIZE));
         // 범위를 넘는 쪽(글이 2쪽뿐인데 ?page=9)을 부르면 마지막 쪽을 다시 읽는다
         if(!page.hasContent() && page.getTotalPages() > 0){
-            page = loadPage(page.getTotalPages());
+            page = loader.apply(page.getTotalPages());
         }
         // 화면의 쪽 번호는 1부터, Spring Data의 getNumber()는 0부터 세므로 1을 더한다
         return new FeedPage(summariesOf(page.getContent()) , PageNav.of(page.getNumber() + 1 , page.getTotalPages()));
@@ -307,23 +361,29 @@ public class PostService {
                 .collect(Collectors.toMap(FoodAnalysis::getPostId , Function.identity()));
     }
 
-    // 최신 글(번호 큰 순)부터 PAGE_SIZE개. Page로 받으면 전체 글 수도 세어 와서 전체 쪽 수를 알 수 있다 (쿼리 2번: 목록 + 개수)
+    // 최신 공개 글(번호 큰 순)부터 PAGE_SIZE개. Page로 받으면 전체 글 수도 세어 와서 전체 쪽 수를 알 수 있다 (쿼리 2번: 목록 + 개수)
     private Page<Post> loadPage(int pageNumber){
-        return postRepository.findByStatus(PostStatus.ACTIVE ,
-                PageRequest.of(pageNumber - 1 , PAGE_SIZE , Sort.by(Sort.Direction.DESC , "id")));
+        return postRepository.findByStatusAndVisibility(PostStatus.ACTIVE , PostVisibility.PUBLIC , newestFirst(pageNumber));
+    }
+
+    // 쪽 번호(1부터)의 한 쪽, 번호 큰 순
+    private static PageRequest newestFirst(int pageNumber){
+        return PageRequest.of(pageNumber - 1 , PAGE_SIZE , Sort.by(Sort.Direction.DESC , "id"));
     }
 
     // 상세 조회. 없거나 삭제된 글이면 POST_NOT_FOUND 예외를 던진다 → 에러 화면(404)이 나온다.
     // 글 내용은 목록과 같은 값이라 PostSummary를 함께 쓴다. (분석 결과와 댓글은 Controller가 각 Service에서 따로 받는다)
     // countView: 조회수로 셀 방문이면 true (사람이 연 것인지는 Controller가 정한다, JM-72).
     // 먼저 1 올린 뒤에 읽어서, 화면에 보이는 숫자에 이번 방문이 들어가게 한다. 읽기만 하던 메서드가 쓰기도 하게 돼서 readOnly를 뺐다.
+    // viewerId: 보는 사람의 회원 번호 (로그인하지 않았으면 null). 나만 보기 글은 글쓴 회원에게만 보인다 (JM-115)
+    // 조회수는 공개 글만 센다 (incrementViewCount가 공개 글만 올린다)
     @Transactional
-    public PostSummary getDetail(Long id , boolean countView){
+    public PostSummary getDetail(Long id , boolean countView , Long viewerId){
         if(countView){
             postRepository.incrementViewCount(id , PostStatus.ACTIVE);
         }
         // 분석 기록도 넘겨서 사진을 가릴 글인지(JM-80) 정한다. 화면의 분석 결과 칸은 Controller가 따로 받는다
-        return PostSummary.from(findActivePost(id) , foodAnalysisRepository.findById(id).orElse(null) , 0);
+        return PostSummary.from(findVisiblePost(id , viewerId) , foodAnalysisRepository.findById(id).orElse(null) , 0);
     }
 
     // ---- 앱 (JM-90, 기획서 19.2, 19.3) ----
@@ -365,9 +425,10 @@ public class PostService {
 
     // 앱의 글 상세: 웹 상세 화면과 같은 글(ACTIVE만)과 같은 분석 결과. 없거나 지운 글이면 POST_NOT_FOUND (404)
     // 웹 조회수는 올리지 않는다. 앱에서 연 것은 앱이 따로 recordAppView를 불러 센다 (기획서 19.3)
+    // 앱에는 아직 로그인이 없어서 공개 글만 준다 (JM-115)
     @Transactional(readOnly = true)
     public AppPostDetail getAppDetail(Long id){
-        return AppPostDetail.from(findActivePost(id) , foodAnalysisService.getView(id));
+        return AppPostDetail.from(findVisiblePost(id , null) , foodAnalysisService.getView(id));
     }
 
     // 앱에서 글 상세를 한 번 연 기록을 한 줄 남긴다 (app_post_views). 없거나 지운 글이면 POST_NOT_FOUND (404)
@@ -375,14 +436,14 @@ public class PostService {
     // agent: 앱 이름표에서 읽은 플랫폼, 빌드, 앱 버전 (모양은 Controller가 먼저 확인한다)
     @Transactional
     public void recordAppView(Long id , AppAgent agent){
-        findActivePost(id);
+        findVisiblePost(id , null);
         if(appViewDailyLimit.tryCount()){
             appPostViewRepository.save(new AppPostView(id , agent));
         }
     }
 
     // 좋아요 1 올리고, 올린 뒤의 수를 돌려준다 (JM-59).
-    // UPDATE가 바꾼 행 수가 0이면 그 번호의 ACTIVE 글이 없다는 뜻이다 → POST_NOT_FOUND (없는 글, 삭제된 글)
+    // UPDATE가 바꾼 행 수가 0이면 그 번호의 ACTIVE 공개 글이 없다는 뜻이다 → POST_NOT_FOUND (없는 글, 삭제된 글, 나만 보기 글)
     @Transactional
     public int like(Long id){
         if(postRepository.incrementLikeCount(id , PostStatus.ACTIVE) == 0){
@@ -391,13 +452,14 @@ public class PostService {
         return findActivePost(id).getLikeCount();
     }
 
-    // 메모 수정 (JM-53, 지인 피드백 7번): 비밀번호가 맞으면 메모만 바꾼다. 사진, 닉네임, 분석 결과, 작성 시각은 그대로다.
+    // 메모 수정 (JM-53, 지인 피드백 7번): 글쓴이가 맞으면 메모만 바꾼다. 사진, 닉네임, 분석 결과, 작성 시각은 그대로다.
     // 메모는 AI 분석에 쓰이지 않으므로 다시 분석하지 않는다.
     // 고친 시각이나 예전 메모는 따로 저장하지 않는다 (저장하는 항목을 늘리지 않는다). 고쳤다는 사실만 로그에 남는다.
+    // 글쓴이 확인은 checkAuthor: 회원의 글은 로그인한 그 회원(viewerId), 비회원의 글은 비밀번호 (JM-115)
     @Transactional
-    public void updateMemo(Long id , String memo , String password){
-        Post post = findActivePost(id);
-        checkPassword(post , password);
+    public void updateMemo(Long id , String memo , String password , Long viewerId){
+        Post post = findVisiblePost(id , viewerId);
+        checkAuthor(post , password , viewerId);
 
         // 값만 바꾸면 메서드가 끝날 때(트랜잭션 종료) JPA가 UPDATE를 실행한다 (변경 감지). 비어 있는 메모는 null로 저장한다.
         post.changeMemo(normalizeMemo(memo));
@@ -405,7 +467,8 @@ public class PostService {
     }
 
     // AI 분석을 고쳐서 확정한다 (JM-74, 고쳐 쓰는 AI). 글마다 한 번만 할 수 있다.
-    // 글쓴이인지 확인하는 방법이 둘이다.
+    // 글쓴이인지 확인하는 방법이 셋이다.
+    // - 회원의 글 (JM-115): 로그인한 그 회원이어야 한다 (viewerId). 비밀번호와 uploader는 보지 않는다
     // - uploader가 true: 이 글을 방금 올린 브라우저가 보낸 요청이다 (Controller가 세션으로 안다). 비밀번호를 다시 묻지 않는다.
     //   올리자마자 확정하는데 방금 넣은 비밀번호를 또 넣게 하면 번거롭다는 운영자 검토로 넣었다.
     // - 그 밖의 경우(다른 기기, 시간이 지난 뒤): 글을 올릴 때 넣은 비밀번호가 맞아야 한다 (메모 수정, 삭제와 같은 확인)
@@ -415,19 +478,21 @@ public class PostService {
     // 이 메서드에는 @Transactional을 붙이지 않는다: 직접 적은 음식이 있으면 AI의 답을 몇 초 기다리는데,
     // 트랜잭션 안에서 기다리면 그동안 DB 연결을 붙잡고 있게 된다 (create에서 사진 처리를 트랜잭션 밖에 둔 것과 같은 이유).
     // 사진 파일 이름(imageKey)을 넘기는 이유: 직접 적은 음식은 AI가 사진과 이름을 함께 보고 계산한다.
-    public void confirmAnalysis(Long id , String password , List<String> picks , List<String> amounts , List<String> names , boolean uploader){
-        Post post = findActivePost(id);
-        if(!uploader){
-            checkPassword(post , password);
+    public void confirmAnalysis(Long id , String password , List<String> picks , List<String> amounts , List<String> names , boolean uploader ,
+            Long viewerId){
+        Post post = findVisiblePost(id , viewerId);
+        if(post.isByMember() || !uploader){
+            checkAuthor(post , password , viewerId);
         }
         foodAnalysisService.confirm(id , post.getImageKey() , picks , amounts , names);
     }
 
-    // 작성자 삭제: 비밀번호가 맞으면 상태를 DELETED_BY_AUTHOR로 바꾼다. (DB에서 지우지 않는다)
+    // 작성자 삭제: 글쓴이가 맞으면 상태를 DELETED_BY_AUTHOR로 바꾼다. (DB에서 지우지 않는다)
+    // 지운 글이 회원의 글이었는지 돌려준다 (JM-115: 지운 뒤 돌아갈 화면을 고른다)
     @Transactional
-    public void deleteByAuthor(Long id , String password){
-        Post post = findActivePost(id);
-        checkPassword(post , password);
+    public boolean deleteByAuthor(Long id , String password , Long viewerId){
+        Post post = findVisiblePost(id , viewerId);
+        checkAuthor(post , password , viewerId);
 
         // 상태만 바꾸면 메서드가 끝날 때(트랜잭션 종료) JPA가 UPDATE를 실행한다.
         post.deleteByAuthor();
@@ -435,6 +500,24 @@ public class PostService {
         // 위치가 없는 글이면 아무 일도 하지 않는다.
         postLocationRepository.deleteById(id);
         log.info("Post deleted by author: postId={}" , id);
+        return post.isByMember();
+    }
+
+    // 공개와 나만 보기 바꾸기 (JM-115): 글쓴 회원만. 비회원의 글은 바꿀 수 없다 (언제나 공개)
+    // 공개로 바꾸면 피드에서는 올린 때의 자리(글 번호 순)에 나온다. 나만 보기였던 동안의 좋아요, 댓글, 조회수는 없다 (받지 않았다)
+    @Transactional
+    public void changeVisibility(Long id , PostVisibility visibility , Long viewerId){
+        Post post = findVisiblePost(id , viewerId);
+        if(!post.isOwnedBy(viewerId)){
+            log.warn("Not post owner: postId={}" , id);
+            throw new BusinessException(ErrorCode.NOT_POST_OWNER);
+        }
+        // 읽은 뒤 바꾸기 전에 다른 기기에서 탈퇴하면 글이 정리된다 (나만 보기 글은 지움, 공개 글은 회원 번호를 비움).
+        // 그 뒤에 나만 보기로 바꾸면 아무도 볼 수 없는 글이 남으므로, 아직 이 회원의 살아 있는 글일 때만 바꾸는 UPDATE 한 문장으로 쓴다 (PR 전 검토)
+        if(post.getVisibility() != visibility
+                && postRepository.changeVisibility(id , viewerId , visibility , PostStatus.ACTIVE) == 1){
+            log.info("Post visibility changed: postId={}, visibility={}" , id , visibility);
+        }
     }
 
     // 운영자 삭제 (관리자 API). 비밀번호 확인 없이 상태를 DELETED_BY_ADMIN으로 바꾸고, 위치 정보는 작성자 삭제 때와 같이 완전히 지운다.
@@ -467,10 +550,35 @@ public class PostService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.POST_NOT_FOUND));
     }
 
+    // 지우지 않은 글 중 이 사람에게 보이는 글 (JM-115). 나만 보기 글을 남이 열면 없는 글처럼 POST_NOT_FOUND (있다는 것도 알리지 않는다)
+    // viewerId: 보는 사람의 회원 번호. 로그인하지 않았거나 회원을 볼 수 없는 곳(앱)이면 null → 공개 글만
+    private Post findVisiblePost(Long id , Long viewerId){
+        Post post = findActivePost(id);
+        if(!post.isVisibleTo(viewerId)){
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
+        return post;
+    }
+
+    // 글쓴이인지 확인한다 (메모 수정, 확정, 삭제, JM-115)
+    // - 회원의 글: 로그인한 그 회원이어야 한다. 아니면 NOT_POST_OWNER. 비밀번호는 보지 않는다 (회원의 글에는 비밀번호가 없다)
+    // - 비회원의 글: 글을 올릴 때 넣은 비밀번호 (checkPassword)
+    private void checkAuthor(Post post , String password , Long viewerId){
+        if(post.isByMember()){
+            if(!post.isOwnedBy(viewerId)){
+                log.warn("Not post owner: postId={}" , post.getId());
+                throw new BusinessException(ErrorCode.NOT_POST_OWNER);
+            }
+            return;
+        }
+        checkPassword(post , password);
+    }
+
     // 글을 올릴 때 넣은 비밀번호와 맞는지 확인한다 (삭제와 메모 수정이 함께 쓴다). 틀리면 INVALID_PASSWORD 예외
     // matches(입력한 비밀번호, 저장된 해시): 입력값을 같은 방식으로 해시해서 저장된 해시와 같은지 비교한다.
+    // 비밀번호가 없는 글(회원이 탈퇴하고 남은 공개 글, JM-115)은 어떤 비밀번호와도 맞지 않는다. BCrypt 해시가 아니라서 맞춰 보지 않고 돌려보낸다
     private void checkPassword(Post post , String password){
-        if(!passwordEncoder.matches(password , post.getPasswordHash())){
+        if(password == null || !post.hasPassword() || !passwordEncoder.matches(password , post.getPasswordHash())){
             // 비밀번호 실패는 로그로 남긴다 (기획서 5절). 입력한 비밀번호 자체는 절대 로그에 남기지 않는다.
             log.warn("Password mismatch: postId={}" , post.getId());
             throw new BusinessException(ErrorCode.INVALID_PASSWORD);

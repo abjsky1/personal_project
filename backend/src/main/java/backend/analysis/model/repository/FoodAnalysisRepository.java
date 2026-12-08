@@ -18,12 +18,19 @@ import backend.analysis.model.dto.UntaggedPost;
 import backend.analysis.model.entity.AnalysisStatus;
 import backend.analysis.model.entity.FoodAnalysis;
 import backend.post.model.entity.PostStatus;
+import backend.post.model.entity.PostVisibility;
 
 public interface FoodAnalysisRepository extends JpaRepository<FoodAnalysis,Long> {
 
     // 메서드 이름으로 쿼리가 만들어진다: post_id가 같고, 연결된 글(post)의 상태(status)가 같은 분석 기록
     // → 삭제된 글의 분석 상태는 찾지 못하게 한다.
     Optional<FoodAnalysis> findByPostIdAndPostStatus(Long postId , PostStatus status);
+
+    // 위와 같고, 글의 공개 여부까지 맞는 분석 기록 (JM-115). 분석 상태 API는 공개 글이면 이것 하나로 끝난다
+    Optional<FoodAnalysis> findByPostIdAndPostStatusAndPostVisibility(Long postId , PostStatus status , PostVisibility visibility);
+
+    // 위와 같고, 이 회원이 쓴 글의 분석 기록 (JM-115). 나만 보기 글은 글쓴 회원에게만 알려 준다
+    Optional<FoodAnalysis> findByPostIdAndPostStatusAndPostMemberId(Long postId , PostStatus status , Long memberId);
 
     // since 이후에 AI 호출이 끝난 건수
     long countByCompletedAtGreaterThanEqual(Instant since);

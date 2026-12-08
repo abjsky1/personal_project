@@ -138,14 +138,14 @@ class AppSearchApiTest {
         assertThat(total(blank)).isEqualTo(total(feed));
     }
 
-    // 조건이 없을 때 total은 피드의 글 수 (지운 글은 빼고 센다)
+    // 조건이 없을 때 total은 피드의 글 수 (지운 글과 나만 보기 글(JM-115)은 빼고 센다)
     @Test
     void 조건이_없으면_total은_지우지_않은_글의_수다() throws Exception{
         Post deleted = postRepository.findById(saveTagged("음식" , 500)).orElseThrow();
         deleted.deleteByAuthor();
         postRepository.saveAndFlush(deleted);
 
-        Long active = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM posts WHERE status = 'ACTIVE'" , Long.class);
+        Long active = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM posts WHERE status = 'ACTIVE' AND visibility = 'PUBLIC'" , Long.class);
         assertThat(total(json(get("/api/posts")))).isEqualTo(active);
     }
 
