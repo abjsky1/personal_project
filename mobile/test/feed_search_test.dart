@@ -8,6 +8,7 @@ import 'package:jjikmuk/filter_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'fake_picker.dart';
 import 'fake_server.dart';
 
 // 가짜 서버로 검색 칸, 결과 줄, 필터 판, 필터 단추의 수를 본다 (JM-123)
@@ -34,7 +35,11 @@ void main() {
 
   Future<void> showFeed(WidgetTester tester, FakeServer server) async {
     final api = ApiClient(baseUrl: 'https://test', client: server.client());
-    await tester.pumpWidget(MaterialApp(home: FeedPage(api: api)));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FeedPage(api: api, picker: FakePicker()),
+      ),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -416,7 +421,11 @@ void main() {
     final firstPage = Completer<http.Response>();
     server.held['GET /api/posts?page=1'] = firstPage.future;
     final api = ApiClient(baseUrl: 'https://test', client: server.client());
-    await tester.pumpWidget(MaterialApp(home: FeedPage(api: api)));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FeedPage(api: api, picker: FakePicker()),
+      ),
+    );
     await tester.pump();
     await tester.tap(find.byTooltip('검색'));
     await tester.pump();

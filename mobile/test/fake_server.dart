@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -13,9 +14,19 @@ class FakeServer {
   // 받은 요청의 열쇠 (받은 순서)
   final List<String> received = [];
   // 받은 요청의 본문 (received와 같은 순서, 본문이 없으면 빈 글자). 댓글 쓰기가 보낸 JSON을 본다 (JM-129)
+  // 사진을 올리는 요청(JM-130)은 본문에 사진 바이트가 들어 있어 UTF-8이 아닌 바이트는 바꿔 적는다 (글자 칸은 그대로 읽힌다)
   final List<String> bodies = [];
+  // 받은 요청 그대로 (received와 같은 순서). 사진 올리기의 업로드 본문을 칸마다 나눠 본다 (JM-130, multipartParts)
+  final List<http.Request> requests = [];
   // 붙잡아 둔 답 (테스트가 Completer로 원하는 때에 돌려준다). 한 번 쓰면 지워서, 같은 열쇠의 다음 요청은 answers로 답한다
   final Map<String, Future<http.Response>> held = {};
+  // 다음 요청은 본문을 이만큼(바이트) 받은 뒤에 연결이 끊긴다 (JM-130 검토). 0이면 연결부터 안 된다 (인터넷이 꺼짐)
+  // 서버에 닿지 않은 요청이라 received에는 적지 않는다. 한 번 쓰면 지운다
+  int? cutAfterBytes;
+  // cutAfterBytes와 함께 true면, 끊기는 대신 그 자리에서 멈춘다 (아주 느린 연결). 앱이 정한 시간에 끊으면(abortTrigger) 그때 끝난다
+  bool stallInsteadOfCut = false;
+  // 앱이 보내다 끊은(abortTrigger) 요청의 열쇠
+  final List<String> aborted = [];
 
   void answerJson(String key, Object json, {int status = 200}) {
     answers[key] = jsonResponse(json, status: status);
@@ -23,20 +34,88 @@ class FakeServer {
 
   // ApiClient에 넣을 http 연결. 요청을 적고, 정해 둔 답을 돌려준다
   // 열쇠의 주소 뒤 값은 사람이 읽는 글자로 바꿔 적는다: GET /api/posts?page=1&q=치킨&tag=KOREAN
-  MockClient client() {
+  http.Client client() {
+    return _FakeConnection(this, _server());
+  }
+
+  // 요청 줄의 열쇠 (예: POST /api/posts)
+  static String keyOf(http.BaseRequest request) {
+    final query = request.url.hasQuery
+        ? '?${Uri.decodeQueryComponent(request.url.query)}'
+        : '';
+    return '${request.method} ${request.url.path}$query';
+  }
+
+  // 서버에 닿은 요청에 답한다 (본문을 다 받은 뒤)
+  MockClient _server() {
     return MockClient((request) async {
-      final query = request.url.hasQuery
-          ? '?${Uri.decodeQueryComponent(request.url.query)}'
-          : '';
-      final key = '${request.method} ${request.url.path}$query';
+      final key = keyOf(request);
       received.add(key);
-      bodies.add(request.body);
+      bodies.add(utf8.decode(request.bodyBytes, allowMalformed: true));
+      requests.add(request);
       final waiting = held.remove(key);
       if (waiting != null) {
         return waiting;
       }
       return answers[key] ?? http.Response('', 404);
     });
+  }
+}
+
+// 앱과 가짜 서버 사이의 연결 (JM-130 검토). 보통은 그대로 서버에 넘기고,
+// cutAfterBytes가 있으면 본문을 그만큼만 받아 간 뒤 끊기거나(ClientException) 멈춘다 (진짜 연결처럼 앱의 abortTrigger로 끝난다)
+class _FakeConnection extends http.BaseClient {
+  _FakeConnection(this._fake, this._server);
+
+  final FakeServer _fake;
+  final MockClient _server;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final cut = _fake.cutAfterBytes;
+    if (cut == null) {
+      return _server.send(request);
+    }
+    _fake.cutAfterBytes = null;
+    // 1. 본문을 cut 바이트까지 받아 간다 (진짜 연결도 보내기 직전에 finalize로 본문을 받는다)
+    //    받던 흐름은 취소하지 않고 멈춰 둔다. 취소하면 본문을 만드는 쪽이 정리를 마치기를 기다리는데,
+    //    테스트의 가짜 시간에서는 그 기다림이 끝나지 않는다 (await for의 break가 그렇다)
+    final body = request.finalize();
+    if (cut > 0) {
+      final enough = Completer<void>();
+      var got = 0;
+      late final StreamSubscription<List<int>> reading;
+      reading = body.listen(
+        (chunk) {
+          got += chunk.length;
+          if (got >= cut && !enough.isCompleted) {
+            reading.pause();
+            enough.complete();
+          }
+        },
+        onDone: () {
+          if (!enough.isCompleted) {
+            enough.complete();
+          }
+        },
+      );
+      await enough.future;
+    }
+    // 2. 멈춘다: 앱이 끊으면 진짜 연결(IOClient)처럼 RequestAbortedException으로 끝난다
+    if (_fake.stallInsteadOfCut) {
+      _fake.stallInsteadOfCut = false;
+      if (request case http.Abortable(:final abortTrigger?)) {
+        await abortTrigger;
+        _fake.aborted.add(FakeServer.keyOf(request));
+        throw http.RequestAbortedException(request.url);
+      }
+      return Completer<http.StreamedResponse>().future;
+    }
+    // 3. 끊긴다
+    throw http.ClientException(
+      cut == 0 ? 'Failed host lookup' : 'Connection reset by peer',
+      request.url,
+    );
   }
 }
 
@@ -47,6 +126,38 @@ Object? lastJsonBody(FakeServer server, String key) {
     return null;
   }
   return jsonDecode(server.bodies[index]);
+}
+
+// 업로드 본문(multipart)의 칸 하나: 칸의 머리글과 내용 바이트 (JM-130)
+class SentPart {
+  SentPart(this.headers, this.bytes);
+
+  // 예: content-disposition: form-data; name="nickname" 과 content-type 줄
+  final String headers;
+  final List<int> bytes;
+
+  // 내용을 UTF-8 글자로
+  String get text => utf8.decode(bytes);
+}
+
+// 업로드 본문을 칸 이름마다 나눈다 (JM-130). 머리글의 boundary로 자르고, 바이트는 latin1로 하나씩 그대로 옮긴다
+Map<String, SentPart> multipartParts(http.Request request) {
+  final boundary = request.headers['content-type']!.split('boundary=').last;
+  final body = latin1.decode(request.bodyBytes);
+  final parts = <String, SentPart>{};
+  for (final chunk in body.split('--$boundary')) {
+    // 맨 앞의 빈 조각과 맨 끝 표시(--)는 칸이 아니다
+    if (chunk.isEmpty || chunk.startsWith('--')) {
+      continue;
+    }
+    // 조각: \r\n머리글\r\n\r\n내용\r\n
+    final headerEnd = chunk.indexOf('\r\n\r\n');
+    final headers = chunk.substring(2, headerEnd);
+    final content = chunk.substring(headerEnd + 4, chunk.length - 2);
+    final name = RegExp(r'name="([^"]*)"').firstMatch(headers)!.group(1)!;
+    parts[name] = SentPart(headers, latin1.encode(content));
+  }
+  return parts;
 }
 
 // 서버처럼 Content-Type에 charset 없이 UTF-8 바이트로 보낸다 (기획서 19.2절)

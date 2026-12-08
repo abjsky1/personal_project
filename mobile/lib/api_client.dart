@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -19,6 +20,9 @@ class ApiClient {
 
   // 서버가 이 시간 안에 답하지 않으면 실패로 본다
   static const Duration _timeout = Duration(seconds: 15);
+  // 글 올리기는 사진(몇 MB)을 보내고 서버가 줄여 저장하기까지 기다리므로 더 길게 둔다 (JM-130)
+  // 2MB 사진을 약한 신호(초당 140kbit 정도)에서도 보낼 수 있는 길이. 지나면 보내던 것을 끊는다 (uploadPost)
+  static const Duration uploadTimeout = Duration(seconds: 120);
 
   // 서버가 준 경로(/images/파일이름) 앞에 부른 서버 주소를 붙인다 (기획서 19.2절)
   String imageUrl(String path) {
@@ -58,6 +62,62 @@ class ApiClient {
     ).replace(queryParameters: cursor == null ? null : {'cursor': '$cursor'});
     final json = await _getJson(uri);
     return CommentPage.fromJson(json);
+  }
+
+  // GET /api/posts/{id}/analysis (JM-130). 분석 상태 글자만 받는다 (PENDING, DONE, NOT_FOOD, FAILED, LIMIT_EXCEEDED)
+  // 웹 글 상세가 분석이 끝났는지 2초마다 묻는 것과 같은 API다. 200이 아니면 ApiException을 던진다 (분석 기록이 없는 글이면 404)
+  Future<String> fetchAnalysisStatus(int id) async {
+    final json = await _getJson(Uri.parse('$baseUrl/api/posts/$id/analysis'));
+    return json['status'] as String;
+  }
+
+  // POST /api/posts (JM-130). 웹 글쓰기 폼과 같은 칸을 업로드 모양(multipart)으로 보낸다: 사진(image)과 글자 칸들
+  // 201이면 새 글의 번호를 돌려준다. 아니면 ApiException을 던진다:
+  // 칸 검사나 사진 검사에 걸리면 400과 칸마다의 문구(fieldErrors, 웹 폼이 칸 아래에 보여 주는 문구),
+  // 사진이 10MB를 넘으면 413 FILE_TOO_LARGE, 너무 자주 올리면 429 (웹과 같은 횟수 제한, 문구는 message)
+  // 답을 받지 못하면(끊긴 연결, 2분 넘김) UploadInterrupted를 던진다. 본문을 다 보냈는지(sentAll)를 담는다
+  // 한글이 든 글자 칸은 http 패키지가 UTF-8이라고 적어 보낸다
+  Future<int> uploadPost(PostUpload upload) async {
+    // 1. 2분이 지나면 보내던 것을 끊는다 (abortTrigger). 끊으면 아직 연결에 넘기지 않은 바이트는 더 보내지 않는다 (JM-130 검토)
+    //    다만 이미 넘긴 바이트는 휴대폰 운영체제가 끊은 뒤에도 마저 보낸다. 안드로이드 에뮬레이터는 1MB 사진을 처음에 다 받아 두었고,
+    //    앱이 끊고 2분 26초 뒤에 서버에 다 닿아 글이 생겼다 (JM-130 draft2). 그래서 다 넘긴 뒤 끊기면 "올라갔는지 모른다"로 본다 (sentAll)
+    final deadline = Completer<void>();
+    final timer = Timer(uploadTimeout, deadline.complete);
+    final request = _UploadRequest(
+      Uri.parse('$baseUrl/api/posts'),
+      abortTrigger: deadline.future,
+    );
+    request.headers['Accept'] = 'application/json';
+    request.fields.addAll(upload.fields());
+    final photo = upload.photo;
+    if (photo != null) {
+      // 파일 이름이 있어야 서버가 글자 칸이 아니라 파일로 받는다
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'image',
+          photo.bytes,
+          filename: photo.fileName,
+        ),
+      );
+    }
+    // 2. 보내기 시작해서 답을 다 받을 때까지를 한 번에 잰다
+    //    timeout은 끊기를 따르지 않는 연결(테스트의 가짜 서버)에서도 2분에 멈추게 한다
+    final http.Response response;
+    try {
+      response = await _client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(uploadTimeout);
+    } catch (error) {
+      throw UploadInterrupted(sentAll: request.sentAll, cause: error);
+    } finally {
+      timer.cancel();
+    }
+    if (response.statusCode != 201) {
+      throw _error(response);
+    }
+    final json = jsonDecode(_text(response)) as Map<String, dynamic>;
+    return (json['id'] as num).toInt();
   }
 
   // POST /api/posts/{id}/app-view (기획서 19.3절). 글 상세를 처음 열 때 한 번 부른다
@@ -232,5 +292,54 @@ class ApiException implements Exception {
   @override
   String toString() {
     return 'ApiException($statusCode, $code)';
+  }
+}
+
+// 글 올리기의 답을 받지 못했을 때 던진다 (JM-130): 연결이 안 됨, 보내다 끊김, 2분 넘김
+// sentAll: 본문(글자 칸과 사진)을 연결에 다 넘겼는지
+// - false: 서버는 본문을 끝까지 받아야 글을 만든다 (서버 앞단 nginx가 본문을 다 받은 뒤에 넘기고, Tomcat도 다 읽은 뒤에 Controller를 부른다).
+//   그래서 글은 올라가지 않았다. 인터넷이 꺼져 연결부터 안 된 경우도 여기다 (0바이트)
+// - true: 서버가 다 받아 글을 만들었는데 답만 오지 않았을 수 있다. 운영체제가 아직 보내는 중이라 조금 뒤에 글이 생길 수도 있다
+class UploadInterrupted implements Exception {
+  UploadInterrupted({required this.sentAll, required this.cause});
+
+  final bool sentAll;
+  // 끊긴 이유 (연결 오류, 시간 넘김 등). 개발 로그에서 보려고 담아 둔다
+  final Object cause;
+
+  @override
+  String toString() {
+    return 'UploadInterrupted(sentAll: $sentAll, cause: $cause)';
+  }
+}
+
+// 글 올리기 요청 (JM-130): 업로드 모양(multipart) 요청에 두 가지를 더한다
+// 1. abortTrigger(http 패키지의 Abortable): 이 Future가 끝나면 연결이 보내던 것을 끊는다
+// 2. sentBytes: 연결이 받아 간 본문의 바이트 수. 끊겼을 때 다 보냈는지(UploadInterrupted.sentAll) 가른다
+//    연결은 운영체제가 보내려고 쌓아 두는 칸(버퍼)에 들어가는 만큼만 받아 간다 (사진을 다 넘기기 전에는 본문 끝의 경계 표시를 받아 가지 않는다).
+//    그래서 다 받아 가지 않았으면 서버에도 본문 끝이 닿지 않았다. 그 칸이 크면 사진이 처음에 통째로 넘어간다 (에뮬레이터에서 1MB)
+// with Abortable: 다른 클래스(MultipartRequest)를 이으면서 Abortable의 틀도 함께 갖춘다 (http 패키지의 AbortableMultipartRequest와 같은 모양)
+class _UploadRequest extends http.MultipartRequest with http.Abortable {
+  _UploadRequest(Uri url, {required this.abortTrigger}) : super('POST', url);
+
+  @override
+  final Future<void>? abortTrigger;
+
+  int sentBytes = 0;
+
+  // 본문을 다 넘겼는지. 본문 길이(contentLength)는 칸과 사진의 길이로 정해진다
+  bool get sentAll => sentBytes >= contentLength;
+
+  // 연결이 본문을 받아 갈 때마다 그 길이를 더한다
+  // finalize: 보내기 직전에 http 패키지가 한 번 불러 본문(바이트의 흐름)을 받아 가는 메서드
+  @override
+  http.ByteStream finalize() {
+    final body = super.finalize();
+    return http.ByteStream(
+      body.map((chunk) {
+        sentBytes += chunk.length;
+        return chunk;
+      }),
+    );
   }
 }

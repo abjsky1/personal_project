@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -9,9 +10,12 @@ import 'package:jjikmuk/common_widgets.dart';
 import 'package:jjikmuk/feed_page.dart';
 import 'package:jjikmuk/formats.dart';
 import 'package:jjikmuk/liked_posts.dart';
+import 'package:jjikmuk/models.dart' show PickedPhoto;
+import 'package:jjikmuk/upload_page.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'fake_picker.dart';
 import 'fake_server.dart';
 import 'like_finders.dart';
 
@@ -26,7 +30,11 @@ void main() {
   // 가짜 서버를 부르는 피드 화면을 그리고 첫 답을 기다린다
   Future<void> showFeed(WidgetTester tester, FakeServer server) async {
     final api = ApiClient(baseUrl: 'https://test', client: server.client());
-    await tester.pumpWidget(MaterialApp(home: FeedPage(api: api)));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FeedPage(api: api, picker: FakePicker()),
+      ),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -426,7 +434,11 @@ void main() {
       }
     });
     final api = ApiClient(baseUrl: 'https://test', client: client);
-    await tester.pumpWidget(MaterialApp(home: FeedPage(api: api)));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FeedPage(api: api, picker: FakePicker()),
+      ),
+    );
     // 1쪽을 그리고 나면 목록이 짧아 2쪽을 묻는다 (답은 붙잡혀 있다)
     await tester.pump();
     await tester.pump();
@@ -460,6 +472,212 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('굴 좋아'), findsOneWidget);
     expect(server.received, contains('POST /api/posts/203/app-view'));
+  });
+
+  testWidgets(
+    '위 막대의 [사진 올리기]로 올리면 방금 올린 글의 상세가 열리고(앱 조회 기록 없이), 뒤로 오면 새 글이 맨 위에 있다 (JM-130)',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 3000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final server = FakeServer();
+      server.answerJson(
+        'GET /api/posts?page=1',
+        feedPageJson([feedPostJson(1)]),
+      );
+      server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
+      final picker = FakePicker()
+        ..next = PickedPhoto.of(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]));
+      final api = ApiClient(baseUrl: 'https://test', client: server.client());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FeedPage(api: api, picker: picker),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 위 막대의 초록 단추로 사진 올리기 화면을 연다
+      await tester.tap(find.widgetWithText(FilledButton, '사진 올리기'));
+      await tester.pumpAndSettle();
+      expect(find.text('앨범에서 고르기'), findsOneWidget);
+      await tester.tap(find.text('앨범에서 고르기'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).at(0), '앱러');
+      await tester.enterText(find.byType(TextField).at(1), '1234');
+
+      // 올라가면 새 글 312는 분석 중이고, 피드 1쪽의 맨 위에 있다
+      final newPost = confirmedPostJson();
+      newPost['id'] = 312;
+      newPost['nickname'] = '앱러';
+      (newPost['analysis'] as Map<String, dynamic>).addAll({
+        'status': 'PENDING',
+        'aiTotals': null,
+      });
+      server.answerJson('POST /api/posts', {'id': 312}, status: 201);
+      server.answerJson('GET /api/posts/312', newPost);
+      server.answerJson('GET /api/posts/312/comments', commentPageJson([]));
+      server.answerJson('GET /api/posts/312/analysis', {'status': 'PENDING'});
+      server.answerJson(
+        'GET /api/posts?page=1',
+        feedPageJson([
+          feedPostJson(312, status: 'PENDING', kcal: null),
+          feedPostJson(1),
+        ]),
+      );
+      server.received.clear();
+      await tester.tap(find.text('올리기'));
+      await tester.pumpAndSettle();
+
+      // 방금 올린 글의 상세: 분석 중이라는 안내. 앱 조회 기록은 보내지 않고, 뒤의 피드는 1쪽부터 다시 받았다
+      expect(find.text('앱러'), findsOneWidget);
+      expect(find.text('칼로리를 분석하고 있어요…'), findsOneWidget);
+      expect(server.received, contains('GET /api/posts?page=1'));
+      expect(server.received, isNot(contains('POST /api/posts/312/app-view')));
+
+      // 상세에 있는 동안 분석이 끝난다: 2초 뒤에 물어 끝난 것을 보고 글을 다시 받는다
+      final donePost = confirmedPostJson();
+      donePost['id'] = 312;
+      donePost['nickname'] = '앱러';
+      server.answerJson('GET /api/posts/312/analysis', {'status': 'DONE'});
+      server.answerJson('GET /api/posts/312', donePost);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('칼로리를 분석하고 있어요…'), findsNothing);
+
+      // 뒤로 가면 사진 올리기 화면이 아니라 피드이고, 새 글이 맨 앞 카드다
+      // 피드는 올린 직후(분석 중)에 받았지만, 카드는 상세가 받은 끝난 분석(확정한 225 kcal)을 보여 준다
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('앨범에서 고르기'), findsNothing);
+      final firstCard = find.byType(FeedCard).first;
+      expect(
+        find.descendant(of: firstCard, matching: find.text('찍먹러312')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: firstCard, matching: find.text('225 kcal')),
+        findsOneWidget,
+      );
+      expect(find.text('분석 중'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    '안드로이드가 사진을 고르는 동안 앱을 닫았다가 다시 열면, 그 사진으로 사진 올리기 화면을 다시 연다 (JM-130 검토)',
+    (tester) async {
+      final server = FakeServer();
+      server.answerJson(
+        'GET /api/posts?page=1',
+        feedPageJson([feedPostJson(1)]),
+      );
+      server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
+      final picker = FakePicker()
+        ..lost = PickedPhoto.of(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]));
+      final api = ApiClient(baseUrl: 'https://test', client: server.client());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FeedPage(api: api, picker: picker),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 사진 올리기 화면이 고른 사진과 함께 열려 있다. 뒤로 가면 피드다
+      expect(picker.recoverAsked, 1);
+      expect(find.text('앨범에서 고르기'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(UploadPage),
+          matching: find.byType(Image),
+        ),
+        findsOneWidget,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('찍먹러1'), findsOneWidget);
+      expect(find.text('앨범에서 고르기'), findsNothing);
+    },
+  );
+
+  testWidgets('닫히기 전에 고른 사진이 없거나 찾지 못하면 피드만 보인다 (JM-130 검토)', (tester) async {
+    final server = FakeServer();
+    server.answerJson('GET /api/posts?page=1', feedPageJson([feedPostJson(1)]));
+    server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
+    final api = ApiClient(baseUrl: 'https://test', client: server.client());
+    // 진짜 고르기(DevicePhotoPicker): 테스트에는 휴대폰 쪽 기능이 없어 찾다가 실패한다
+    await tester.pumpWidget(MaterialApp(home: FeedPage(api: api)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('찍먹러1'), findsOneWidget);
+    expect(find.text('앨범에서 고르기'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('상세에서 분석이 끝나면 피드 카드도 칼로리로 바뀌고, 사진을 가린 글이면 카드도 사진을 가린다 (JM-130)', (
+    tester,
+  ) async {
+    // 상세의 분석 칸이 첫 화면에 그려지게 테스트 화면을 세로로 길게 한다
+    tester.view.physicalSize = const Size(800, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final server = FakeServer();
+    server.answerJson(
+      'GET /api/posts?page=1',
+      feedPageJson([feedPostJson(7, status: 'PENDING', kcal: null)]),
+    );
+    server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
+    server.answerJson('GET /api/posts/7', analysingPostJson(7));
+    server.answerJson('GET /api/posts/7/analysis', {'status': 'PENDING'});
+    server.answers['POST /api/posts/7/app-view'] = http.Response('', 204);
+    await showFeed(tester, server);
+    expect(find.text('분석 중'), findsOneWidget);
+
+    await tester.tap(find.text('찍먹러7'));
+    await tester.pumpAndSettle();
+    expect(find.text('칼로리를 분석하고 있어요…'), findsOneWidget);
+
+    // 분석이 끝났고, 사진 검토에서 사진을 가렸다
+    final done = confirmedPostJson();
+    done['id'] = 7;
+    done['photoHeld'] = true;
+    done['imagePath'] = null;
+    server.answerJson('GET /api/posts/7', done);
+    server.answerJson('GET /api/posts/7/analysis', {'status': 'DONE'});
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('분석 중'), findsNothing);
+    expect(find.text('225 kcal'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(FeedCard),
+        matching: find.byType(HeldPhoto),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('상세가 늦게 받은 "분석 중"으로 끝난 카드를 되돌리지 않는다 (JM-130)', (tester) async {
+    // 상세의 분석 칸이 첫 화면에 그려지게 테스트 화면을 세로로 길게 한다
+    tester.view.physicalSize = const Size(800, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final server = FakeServer();
+    server.answerJson('GET /api/posts?page=1', feedPageJson([feedPostJson(8)]));
+    server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
+    server.answerJson('GET /api/posts/8', analysingPostJson(8));
+    server.answerJson('GET /api/posts/8/analysis', {'status': 'PENDING'});
+    server.answers['POST /api/posts/8/app-view'] = http.Response('', 204);
+    await showFeed(tester, server);
+
+    await tester.tap(find.text('찍먹러8'));
+    await tester.pumpAndSettle();
+    expect(find.text('칼로리를 분석하고 있어요…'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('650 kcal'), findsOneWidget);
+    expect(find.text('분석 중'), findsNothing);
   });
 
   // 좋아요 4인 글 203과 204가 있는 피드를 그린다 (좋아요 테스트)
@@ -713,4 +931,20 @@ void main() {
     expect(statsLabeled('좋아요 4, 댓글 2, 조회 11'), findsOneWidget);
     expect(statsLabeled('좋아요 4, 댓글 1, 조회 11'), findsOneWidget);
   });
+}
+
+// 분석 중인 글의 상세 (JM-130): 분석 칸은 상태만 있고 합계와 음식 줄이 없다
+Map<String, dynamic> analysingPostJson(int id) {
+  final post = confirmedPostJson();
+  post['id'] = id;
+  (post['analysis'] as Map<String, dynamic>).addAll({
+    'status': 'PENDING',
+    'confirmMode': 'AUTO',
+    'aiTotals': null,
+    'confirmedTotals': null,
+    'foods': <Object>[],
+    'confidenceLabel': null,
+    'comment': null,
+  });
+  return post;
 }

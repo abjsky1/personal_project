@@ -16,6 +16,8 @@ public class ApiBodyLimitConfig implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry){
         // 앱이 부르는 /api/** 전부. 운영자 API는 뺀다 (토큰이 있어야 부를 수 있고, 부르는 사람이 운영자뿐이다)
-        registry.addInterceptor(apiBodyLimitInterceptor).addPathPatterns("/api/**").excludePathPatterns("/api/admin/**");
+        // 앱의 글 올리기(POST /api/posts, JM-130)도 뺀다: 사진을 multipart로 받고, 사진 10MB와 요청 11MB의 한도가 따로 있다
+        // (application.properties의 spring.servlet.multipart. 이 주소의 GET은 피드라 본문이 없다)
+        registry.addInterceptor(apiBodyLimitInterceptor).addPathPatterns("/api/**").excludePathPatterns("/api/admin/**" , "/api/posts");
     }
 }

@@ -3,11 +3,15 @@ package backend.common.error;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.model;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 import org.apache.catalina.connector.ClientAbortException;
 import org.apache.tomcat.util.http.InvalidParameterException;
@@ -20,10 +24,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Controller;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
 
 import ch.qos.logback.classic.Level;
@@ -106,6 +113,55 @@ class PageExceptionHandlerTest {
     }
 
     @Test
+    void 앱_API_주소로_온_요청은_Controller를_찾기_전에_난_오류도_오류_JSON이다() throws Exception{
+        // 없는 주소 (JM-130). 전에는 앱 API 주소로 와도 에러 화면(HTML)이었다
+        mockMvc.perform(get("/api/no-such-api"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.code").value(ErrorCode.NOT_FOUND.name()))
+                .andExpect(jsonPath("$.message").value(ErrorCode.NOT_FOUND.getMessage()))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
+        // 받지 않는 방식: 405와 받는 방식(Allow 머리글). 태그 목록(/api/tags)은 GET만 받는다
+        mockMvc.perform(post("/api/tags"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(header().string(HttpHeaders.ALLOW , "GET"))
+                .andExpect(jsonPath("$.code").value(ErrorCode.METHOD_NOT_ALLOWED.name()));
+        // 업로드 한도를 넘은 사진: 사진 한도 문구 (실제 서버로 보내 보는 것은 BrokenRequestValueTest)
+        mockMvc.perform(get("/api/test/page/upload-too-large"))
+                .andExpect(status().is(413))
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.code").value(ErrorCode.FILE_TOO_LARGE.name()))
+                .andExpect(jsonPath("$.message").value(ErrorCode.FILE_TOO_LARGE.getMessage()));
+        // 모양이 잘못된 업로드: 400
+        mockMvc.perform(get("/api/test/page/upload-no-boundary"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_REQUEST.name()));
+        // 같은 예외라도 화면 주소면 지금처럼 에러 화면이다
+        mockMvc.perform(get("/test/page/upload-too-large"))
+                .andExpect(status().is(413))
+                .andExpect(view().name("common/error"))
+                .andExpect(model().attribute("message" , ErrorCode.FILE_TOO_LARGE.getMessage()));
+    }
+
+    @Test
+    void 앱_API_주소의_예상하지_못한_예외는_500_오류_JSON이고_안의_내용은_내보내지_않는다() throws Exception{
+        // 테스트 출력에 ERROR 로그와 스택 트레이스가 찍히는 것은 정상이다
+        MvcResult result = mockMvc.perform(get("/api/test/page/unexpected-error"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.code").value(ErrorCode.INTERNAL_ERROR.name()))
+                .andExpect(jsonPath("$.message").value(ErrorCode.INTERNAL_ERROR.getMessage()))
+                .andReturn();
+
+        // 번호는 응답 헤더(X-Trace-Id)의 번호와 같고, 예외 문구는 답에 없다
+        String body = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(body).contains(result.getResponse().getHeader("X-Trace-Id"))
+                .doesNotContain("사용자에게 보이면 안 되는 내부 내용");
+    }
+
+    @Test
     void 응답을_쓰는_중에_사용자가_연결을_끊은_것은_ERROR를_남기지_않는다() throws Exception{
         // 사진이나 CSS를 받다가 다른 화면으로 가면 생긴다 (JM-107). 서버 문제가 아니므로 에러 알림이 가면 안 된다
         Logger logger = (Logger) LoggerFactory.getLogger(PageExceptionHandler.class);
@@ -132,7 +188,8 @@ class PageExceptionHandlerTest {
         }
 
         // 아래 넷은 Spring이 업로드 본문을 읽지 못했을 때 던지는 예외와 같은 모양 (MultipartException이 Tomcat의 예외를 감싼다)
-        @GetMapping("/test/page/upload-no-boundary")
+        // 화면 주소와 앱 API 주소(JM-130) 둘 다에서 같은 예외를 던진다
+        @GetMapping({"/test/page/upload-no-boundary" , "/api/test/page/upload-no-boundary"})
         String uploadNoBoundary(){
             throw new MultipartException("Failed to parse multipart servlet request" ,
                     new FileUploadException("the request was rejected because no multipart boundary was found"));
@@ -158,7 +215,13 @@ class PageExceptionHandlerTest {
                     new IOException("The temporary upload location is not valid"));
         }
 
-        @GetMapping("/test/page/unexpected-error")
+        // 업로드 한도(사진 10MB)를 넘었을 때 Spring이 던지는 예외 (실제로는 Controller를 찾기 전에 난다)
+        @GetMapping({"/test/page/upload-too-large" , "/api/test/page/upload-too-large"})
+        String uploadTooLarge(){
+            throw new MaxUploadSizeExceededException(10 * 1024 * 1024);
+        }
+
+        @GetMapping({"/test/page/unexpected-error" , "/api/test/page/unexpected-error"})
         String unexpectedError(){
             throw new IllegalStateException("사용자에게 보이면 안 되는 내부 내용");
         }

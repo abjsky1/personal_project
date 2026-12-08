@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -330,4 +331,189 @@ void main() {
       ),
     );
   });
+
+  test('글 올리기: 업로드 모양으로 글자 칸과 사진을 보내고 새 글 번호를 받는다 (JM-130)', () async {
+    final sent = <http.Request>[];
+    final api = ApiClient(
+      baseUrl: 'https://test',
+      client: MockClient((request) async {
+        sent.add(request);
+        return jsonResponse({'id': 312}, status: 201);
+      }),
+    );
+    // 파일 이름은 앞의 바이트로 정한다: PNG 머리(89 50 4E 47)면 photo.png, 그 밖은 photo.jpg
+    final jpeg = PickedPhoto.of(
+      Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x80]),
+    );
+    final png = PickedPhoto.of(
+      Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D]),
+    );
+    expect(jpeg.fileName, 'photo.jpg');
+    expect(png.fileName, 'photo.png');
+
+    final id = await api.uploadPost(
+      PostUpload(
+        photo: jpeg,
+        nickname: '앱러',
+        password: '1234',
+        memo: '점심',
+        locationConsent: true,
+      ),
+    );
+
+    expect(id, 312);
+    final request = sent.single;
+    expect('${request.method} ${request.url}', 'POST https://test/api/posts');
+    expect(
+      request.headers['content-type'],
+      startsWith('multipart/form-data; boundary='),
+    );
+    expect(request.headers['accept'], 'application/json');
+    final parts = multipartParts(request);
+    expect(
+      parts.keys,
+      unorderedEquals([
+        'nickname',
+        'password',
+        'memo',
+        'locationConsent',
+        'image',
+      ]),
+    );
+    expect(parts['nickname']!.text, '앱러');
+    expect(parts['password']!.text, '1234');
+    expect(parts['memo']!.text, '점심');
+    expect(parts['locationConsent']!.text, 'true');
+    // 한글이 든 칸에는 UTF-8이라고 적는다 (서버가 글자를 바르게 읽는다)
+    expect(parts['nickname']!.headers, contains('charset=utf-8'));
+    // 사진은 파일 이름이 있는 칸이고, 바이트를 그대로 보낸다
+    expect(parts['image']!.headers, contains('filename="photo.jpg"'));
+    expect(parts['image']!.bytes, jpeg.bytes);
+  });
+
+  test('글 올리기: 사진을 고르지 않으면 사진 칸 없이 보내고, 동의하지 않으면 false (JM-130)', () async {
+    final sent = <http.Request>[];
+    final api = ApiClient(
+      baseUrl: 'https://test',
+      client: MockClient((request) async {
+        sent.add(request);
+        return jsonResponse({'id': 7}, status: 201);
+      }),
+    );
+    await api.uploadPost(
+      PostUpload(
+        photo: null,
+        nickname: '',
+        password: '',
+        memo: '',
+        locationConsent: false,
+      ),
+    );
+    final parts = multipartParts(sent.single);
+    expect(
+      parts.keys,
+      unorderedEquals(['nickname', 'password', 'memo', 'locationConsent']),
+    );
+    expect(parts['locationConsent']!.text, 'false');
+  });
+
+  test('글 올리기 오류: 칸 문구, 사진이 크면 413(서버 JSON과 nginx의 HTML), 너무 자주 올리면 429와 문구 (JM-130)', () async {
+    final answers = <http.Response>[
+      jsonResponse({
+        'code': 'INVALID_REQUEST',
+        'message': '요청 내용이 올바르지 않습니다.',
+        'traceId': 'a1',
+        'fieldErrors': [
+          {'field': 'image', 'message': '사진을 골라 주세요.'},
+          {'field': 'nickname', 'message': '닉네임을 입력해 주세요.'},
+        ],
+      }, status: 400),
+      jsonResponse({
+        'code': 'FILE_TOO_LARGE',
+        'message': '사진은 10MB까지 올릴 수 있습니다.',
+        'traceId': 'a2',
+      }, status: 413),
+      http.Response(
+        '<html><body>413 Request Entity Too Large</body></html>',
+        413,
+      ),
+      jsonResponse({
+        'code': 'TOO_MANY_UPLOADS_TODAY',
+        'message': '오늘은 더 올릴 수 없습니다. 내일 다시 올려 주세요.',
+        'traceId': 'a3',
+      }, status: 429),
+    ];
+    final api = ApiClient(
+      baseUrl: 'https://test',
+      client: MockClient((request) async => answers.removeAt(0)),
+    );
+    final upload = PostUpload(
+      photo: null,
+      nickname: '',
+      password: '1234',
+      memo: '',
+      locationConsent: false,
+    );
+
+    await expectLater(
+      api.uploadPost(upload),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.statusCode, 'statusCode', 400)
+            .having((e) => e.fieldErrors, 'fieldErrors', {
+              'image': ['사진을 골라 주세요.'],
+              'nickname': ['닉네임을 입력해 주세요.'],
+            }),
+      ),
+    );
+    await expectLater(
+      api.uploadPost(upload),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.statusCode, 'statusCode', 413)
+            .having((e) => e.code, 'code', 'FILE_TOO_LARGE'),
+      ),
+    );
+    await expectLater(
+      api.uploadPost(upload),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.statusCode, 'statusCode', 413)
+            .having((e) => e.code, 'code', isNull),
+      ),
+    );
+    await expectLater(
+      api.uploadPost(upload),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.tooMany, 'tooMany', isTrue)
+            .having(
+              (e) => e.message,
+              'message',
+              '오늘은 더 올릴 수 없습니다. 내일 다시 올려 주세요.',
+            ),
+      ),
+    );
+  });
+
+  test(
+    '분석 상태: GET /api/posts/{id}/analysis의 상태 글자, 기록이 없으면 404 (JM-130)',
+    () async {
+      final server = FakeServer();
+      server.answerJson('GET /api/posts/203/analysis', {'status': 'DONE'});
+      final api = ApiClient(baseUrl: 'https://test', client: server.client());
+
+      expect(await api.fetchAnalysisStatus(203), 'DONE');
+      await expectLater(
+        api.fetchAnalysisStatus(1),
+        throwsA(
+          isA<ApiException>().having((e) => e.notFound, 'notFound', isTrue),
+        ),
+      );
+      expect(server.received, [
+        'GET /api/posts/203/analysis',
+        'GET /api/posts/1/analysis',
+      ]);
+    },
+  );
 }

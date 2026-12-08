@@ -4,6 +4,7 @@ import org.apache.tomcat.util.http.InvalidParameterException;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.InvalidPropertyException;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
@@ -30,6 +31,7 @@ import org.springframework.web.util.DisconnectedClientHelper;
 // 이 클래스가 받는 예외는 네 갈래다.
 // 1. BusinessException: 우리 코드가 직접 던진 "예상한 실패" → ErrorCode에 적힌 상태로 응답
 // 2. 주소나 form의 값을 서버(Tomcat)가 읽지 못함 (InvalidParameterException, JM-107) → 그 예외에 담긴 상태(400, 413)로 응답
+//    form 칸의 이름을 Spring이 읽지 못함 (InvalidPropertyException, JM-130) → 400으로 응답
 // 3. Spring이 던지는 기본 예외(없는 주소, 지원하지 않는 방식, 잘못된 요청 형식 등) → Spring이 정한 상태(404, 405, 400 등) 그대로 응답
 // 4. 그 밖의 모든 예외: 예상하지 못한 오류 → 500으로 응답하고, 원인을 로그에 남긴다 (사용자가 연결을 끊은 것은 빼고, JM-107)
 // 오류 JSON은 요청의 Accept(받을 수 있는 형식)와 상관없이 보낸다 (맨 아래 json 메서드, JM-107)
@@ -65,6 +67,18 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         }
         log.warn("Invalid request parameter: status={}" , status.value());
         return json(status , ErrorCode.INVALID_REQUEST);
+    }
+
+    // 2-1. form 칸 이름에 [0]이나 .이 붙어(nickname[0]=a) Spring이 값을 넣을 곳을 찾지 못함 (JM-130)
+    // 요청이 잘못된 것이므로 400이다. 웹 화면은 PageExceptionHandler가 같은 예외를 400으로 답한다 (JM-107)
+    // 앱 API 가운데 form을 묶는 곳은 글 올리기(PostApiController.create)뿐이다. 이 처리가 없을 때는 4번으로 가서 500과 ERROR(에러 알림 메일)였다
+    // 로그는 WARN 한 줄. 예외 문구에는 보낸 칸 이름이 그대로 들어 있어서 예외의 종류만 남긴다
+    // (사진 칸 이름에 붙은 image[0]은 이 예외를 이은 NullValueInNestedPathException이라 함께 여기로 온다)
+    @ExceptionHandler(InvalidPropertyException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidProperty(InvalidPropertyException e){
+        log.warn("Invalid form field name: {}" , e.getClass().getSimpleName());
+        ErrorCode errorCode = ErrorCode.INVALID_REQUEST;
+        return json(errorCode.getStatus() , errorCode);
     }
 
     // 3. Spring 기본 예외의 응답 모양을 우리 형식으로 바꾼다.

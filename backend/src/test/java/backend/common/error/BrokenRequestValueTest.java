@@ -2,13 +2,16 @@ package backend.common.error;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,6 +37,10 @@ import ch.qos.logback.core.read.ListAppender;
 class BrokenRequestValueTest {
 
     static final String TOKEN = "test-admin-token";
+
+    // 업로드 본문의 경계 표시 (본문 안의 파일 내용에 나오지 않는 글자)
+    private static final String BOUNDARY = "jjikmukBoundary130";
+    private static final String MULTIPART = "multipart/form-data; boundary=" + BOUNDARY;
 
     @Value("${local.server.port}")
     private int port;
@@ -189,6 +196,84 @@ class BrokenRequestValueTest {
     }
 
     @Test
+    void 앱의_글_올리기에_10MB가_넘는_사진은_413_오류_JSON이고_ERROR가_없다() throws IOException{
+        // 사진 한도(spring.servlet.multipart.max-file-size=10MB)보다 1바이트 큰 파일. Controller를 찾기 전에 업로드 설정이 거절한다
+        // 전에는 앱 API 주소로 와도 에러 화면(HTML)이었다 (JM-130)
+        byte[] body = multipartBody(Map.of() , new byte[10 * 1024 * 1024 + 1]);
+
+        Response response = send("POST /api/posts HTTP/1.1" , "application/json" , MULTIPART , body);
+
+        assertThat(response.status()).isEqualTo(413);
+        assertThat(response.headers()).containsIgnoringCase("Content-Type: application/json");
+        assertThat(response.body()).contains("\"code\":\"FILE_TOO_LARGE\"")
+                .contains(ErrorCode.FILE_TOO_LARGE.getMessage());
+        assertThat(errors()).isEmpty();
+    }
+
+    @Test
+    void 앱의_글_올리기에서_칸_이름에_대괄호가_붙어도_400_오류_JSON이고_ERROR가_없다() throws IOException{
+        // 웹 form의 title[0]=a와 같은 경우 (아래 form_칸_이름에_대괄호나_점이_붙어도_400이다). 전에는 이 주소만 500과 ERROR였다
+        byte[] body = multipartBody(Map.of("nickname[0]" , "a") , new byte[10]);
+
+        Response response = send("POST /api/posts HTTP/1.1" , "application/json" , MULTIPART , body);
+
+        assertThat(response.status()).isEqualTo(400);
+        assertThat(response.headers()).containsIgnoringCase("Content-Type: application/json");
+        assertThat(response.body()).contains("\"code\":\"INVALID_REQUEST\"");
+        assertThat(errors()).isEmpty();
+    }
+
+    @Test
+    void 주소에_세미콜론_값이나_퍼센트_글자가_있어도_앱_API의_오류는_JSON이다() throws IOException{
+        // Spring은 /api;x=1/posts와 /%61pi/posts(%61은 a)를 /api/posts로 읽어 같은 Controller와 횟수 제한으로 보낸다.
+        // Controller를 찾기 전에 난 오류(여기서는 10MB가 넘는 사진의 413)도 같은 주소로 보고 오류 JSON으로 답해야 한다
+        byte[] body = multipartBody(Map.of() , new byte[10 * 1024 * 1024 + 1]);
+
+        for(String path : List.of("/api;x=1/posts" , "/%61pi/posts")){
+            Response response = send("POST " + path + " HTTP/1.1" , "application/json" , MULTIPART , body);
+
+            assertThat(response.status()).isEqualTo(413);
+            assertThat(response.headers()).containsIgnoringCase("Content-Type: application/json");
+            assertThat(response.body()).contains("\"code\":\"FILE_TOO_LARGE\"");
+        }
+        assertThat(errors()).isEmpty();
+    }
+
+    @Test
+    void 앱_API_주소로_온_모양이_잘못된_업로드는_400_오류_JSON이다() throws IOException{
+        // 경계 표시(boundary)가 없는 업로드
+        Response noBoundary = send("POST /api/posts HTTP/1.1" , "application/json" , "multipart/form-data" ,
+                "x".getBytes(StandardCharsets.US_ASCII));
+        // 마지막 경계 없이 끝난 본문
+        Response cutShort = send("POST /api/posts HTTP/1.1" , "application/json" , MULTIPART ,
+                ("--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nvalue").getBytes(StandardCharsets.US_ASCII));
+
+        for(Response response : List.of(noBoundary , cutShort)){
+            assertThat(response.status()).isEqualTo(400);
+            assertThat(response.headers()).containsIgnoringCase("Content-Type: application/json");
+            assertThat(response.body()).contains("\"code\":\"INVALID_REQUEST\"");
+        }
+        assertThat(errors()).isEmpty();
+    }
+
+    @Test
+    void 앱의_글_올리기는_64KB가_넘어도_칸_검사로_가고_한글_칸은_UTF_8로_읽는다() throws IOException{
+        // 70,000바이트 파일과 한글 닉네임 20자, 비밀번호 칸은 없음 → 칸 검사에 걸려 400 (사진을 읽기 전이라 아무것도 저장하지 않는다)
+        // 다른 앱 API처럼 본문 한도(64KB)가 걸렸다면 413이다
+        // 닉네임 20자는 UTF-8로 읽으면 한도 안이고, 다른 글자 규칙(ISO-8859-1)으로 읽으면 60자라서 닉네임 문구도 나온다
+        Map<String,String> fields = new LinkedHashMap<>();
+        fields.put("nickname" , "가".repeat(20));
+        byte[] body = multipartBody(fields , new byte[70_000]);
+
+        Response response = send("POST /api/posts HTTP/1.1" , "application/json" , MULTIPART , body);
+
+        assertThat(response.status()).isEqualTo(400);
+        assertThat(response.headers()).containsIgnoringCase("Content-Type: application/json");
+        assertThat(response.body()).contains("\"fieldErrors\":[{\"field\":\"password\",\"message\":\"비밀번호는 4~20자로 입력해 주세요.\"}]");
+        assertThat(errors()).isEmpty();
+    }
+
+    @Test
     void form_칸_이름에_대괄호나_점이_붙어도_400이다() throws IOException{
         // title[0]=a: Spring이 title을 목록처럼 다루려다 넣을 곳을 찾지 못한다. 전에는 500과 ERROR였다
         Response response = postForm("/feedback" ,
@@ -232,6 +317,22 @@ class BrokenRequestValueTest {
 
     private Response get(String pathAndQuery , String accept) throws IOException{
         return send("GET " + pathAndQuery + " HTTP/1.1" , accept , null , null);
+    }
+
+    // 앱의 글 올리기 본문 (multipart): 글자 칸들과 사진 칸(image) 하나
+    // 앱(Flutter의 http 패키지)처럼, 글자 칸에는 글자 형식과 UTF-8을 적는다
+    private byte[] multipartBody(Map<String,String> fields , byte[] image){
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        fields.forEach((name , value) -> out.writeBytes(("--" + BOUNDARY + "\r\n"
+                + "Content-Disposition: form-data; name=\"" + name + "\"\r\n"
+                + "Content-Type: text/plain; charset=utf-8\r\n\r\n"
+                + value + "\r\n").getBytes(StandardCharsets.UTF_8)));
+        out.writeBytes(("--" + BOUNDARY + "\r\n"
+                + "Content-Disposition: form-data; name=\"image\"; filename=\"food.jpg\"\r\n"
+                + "Content-Type: image/jpeg\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+        out.writeBytes(image);
+        out.writeBytes(("\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.US_ASCII));
+        return out.toByteArray();
     }
 
     private Response postForm(String path , byte[] body) throws IOException{

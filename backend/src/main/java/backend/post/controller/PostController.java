@@ -19,7 +19,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import backend.analysis.model.entity.ConfirmMode;
@@ -146,7 +145,8 @@ public class PostController {
     // BindingResult: 검사 결과(어긋난 칸과 메시지)를 담는다. 반드시 @Valid 붙은 값 바로 뒤에 둬야 한다.
     @PostMapping("/posts")
     public String create(@Valid @ModelAttribute("form") PostCreateForm form , BindingResult bindingResult , HttpServletRequest request){
-        validateImage(form.getImage() , bindingResult);
+        // 사진을 골랐는지 (앱의 글 올리기 API와 같은 검사, PostImageField)
+        PostImageField.rejectIfMissing(form.getImage() , bindingResult);
         // 비회원은 회원이 쓰는 닉네임을 쓰지 못한다 (JM-114)
         memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
 
@@ -161,13 +161,10 @@ public class PostController {
             postId = postService.create(form);
         }catch(BusinessException e){
             // 사진 검사에 걸린 경우(진짜 사진이 아님, 해상도가 너무 큼, 펼치면 너무 큼)는 에러 화면 대신 글쓰기 화면의 사진 칸 아래에 메시지를 보여 준다.
-            // 그 밖의 에러는 그대로 던져서 에러 화면으로 보낸다.
-            ErrorCode code = e.getErrorCode();
-            if(code != ErrorCode.INVALID_IMAGE && code != ErrorCode.IMAGE_TOO_LARGE
-                    && code != ErrorCode.IMAGE_DECODED_TOO_LARGE){
+            // 그 밖의 에러는 그대로 던져서 에러 화면으로 보낸다. (앱의 글 올리기 API와 같은 검사, PostImageField)
+            if(!PostImageField.reject(e , bindingResult)){
                 throw e;
             }
-            bindingResult.rejectValue("image" , code.name() , code.getMessage());
             return "posts/new";
         }
 
@@ -351,14 +348,5 @@ public class PostController {
         }catch(IllegalArgumentException e){
             return "";
         }
-    }
-
-    // 사진을 골랐는지는 @NotBlank 같은 규칙으로 검사하기 어려워서 직접 검사하고, 어긋나면 BindingResult에 메시지를 추가한다.
-    private void validateImage(MultipartFile image , BindingResult bindingResult){
-        if(image == null || image.isEmpty()){
-            // rejectValue(칸 이름, 에러 종류, 메시지): 그 칸 아래에 보여 줄 메시지를 추가한다.
-            bindingResult.rejectValue("image" , "required" , "사진을 골라 주세요.");
-        }
-        // 사진 형식(진짜 JPEG, PNG인지)은 파일 내용을 봐야 알 수 있어서 ImageProcessor가 검사한다.
     }
 }
