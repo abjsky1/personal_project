@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 // 서버가 JSON으로 준 값을 담는 클래스들 (JM-90, 기획서 13절 JSON API 표)
 // 칸 이름은 서버의 record(AppFeedPage, AppPostCard, AppPostDetail, AppCommentPage, AppComment)와 같다
 // 분석 상태(status)와 확정 방식(confirmMode), 음식을 어떻게 했는지(change)는 서버가 보낸 글자 그대로 둔다 (웹 화면의 JSP와 같은 글자로 견준다)
@@ -113,6 +115,27 @@ class FeedPost {
       totalKcal: totalKcal,
       likeCount: likeCount,
       commentCount: count,
+      viewCount: viewCount,
+      createdAt: createdAt,
+    );
+  }
+
+  // 분석 상태와 칼로리, 사진 가림을 상세에서 받은 글로 바꾼 같은 글 (JM-130)
+  // 상세에서 분석이 끝난 것을 본 뒤 피드로 돌아오면 카드도 "분석 중"이 아니라 칼로리를 보여 준다
+  // 칼로리는 서버의 카드와 같다: 확정했으면 확정한 값, 아니면 AI의 첫 답 (FoodAnalysis.getShownTotalKcal)
+  FeedPost withAnalysisOf(PostDetail post) {
+    final analysis = post.analysis;
+    return FeedPost(
+      id: id,
+      nickname: nickname,
+      thumbnailPath: thumbnailPath,
+      photoHeld: post.photoHeld,
+      analysisStatus: analysis?.status,
+      totalKcal: analysis == null
+          ? null
+          : analysis.confirmedTotals?.kcal ?? analysis.aiTotals?.kcal,
+      likeCount: likeCount,
+      commentCount: commentCount,
       viewCount: viewCount,
       createdAt: createdAt,
     );
@@ -435,6 +458,59 @@ class PostComment {
           .map((reply) => PostComment.fromJson(reply as Map<String, dynamic>))
           .toList(),
     );
+  }
+}
+
+// 글 올리기에 보낼 사진 하나 (JM-130): 고른 사진의 바이트와 보낼 파일 이름
+class PickedPhoto {
+  PickedPhoto({required this.bytes, required this.fileName});
+
+  final Uint8List bytes;
+  // photo.jpg 또는 photo.png (서버는 이름이 아니라 파일 앞의 바이트로 사진인지 본다)
+  final String fileName;
+
+  // 파일 앞의 바이트로 이름을 정한다. PNG는 89 50 4E 47로 시작하고, 그 밖은 JPEG로 적는다
+  // (고르기 창은 HEIC 같은 다른 형식을 JPEG로 바꿔 준다)
+  factory PickedPhoto.of(Uint8List bytes) {
+    final png =
+        bytes.length >= 4 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47;
+    return PickedPhoto(bytes: bytes, fileName: png ? 'photo.png' : 'photo.jpg');
+  }
+}
+
+// 글을 올릴 때 보내는 칸들 (JM-130, 웹 글쓰기 폼과 같은 이름)
+// 쓴 그대로 보낸다: 앞뒤 빈칸을 떼는 것과 길이 검사, 사진 검사는 서버가 웹과 같은 규칙으로 한다
+// 웹에 있는 칼로리 확정 방식(confirmMode)은 아직 보내지 않는다: 서버는 보내지 않으면 AI가 바로 확정으로 본다
+class PostUpload {
+  PostUpload({
+    required this.photo,
+    required this.nickname,
+    required this.password,
+    required this.memo,
+    required this.locationConsent,
+  });
+
+  // 고른 사진. 고르지 않았으면 null (서버가 "사진을 골라 주세요."로 답한다)
+  final PickedPhoto? photo;
+  final String nickname;
+  // 메모를 고치거나 글을 지울 때 필요한 비밀번호 (서버는 해시로만 남긴다)
+  final String password;
+  final String memo;
+  // 위치와 촬영 시각 제공 동의 (웹의 체크박스처럼 true나 false를 보낸다)
+  final bool locationConsent;
+
+  // 사진 밖의 글자 칸들
+  Map<String, String> fields() {
+    return {
+      'nickname': nickname,
+      'password': password,
+      'memo': memo,
+      'locationConsent': '$locationConsent',
+    };
   }
 }
 

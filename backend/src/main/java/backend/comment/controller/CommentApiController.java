@@ -1,7 +1,6 @@
 package backend.comment.controller;
 
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.BindingResult;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -51,7 +50,7 @@ public class CommentApiController {
         // 앱에는 아직 로그인이 없으니 웹의 비회원과 같다
         memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
         if(bindingResult.hasErrors()){
-            return fieldErrors(bindingResult);
+            return FieldErrorResponse.badRequest(bindingResult);
         }
         return ResponseEntity.status(HttpStatus.CREATED).body(commentService.createForApp(id , form));
     }
@@ -63,7 +62,7 @@ public class CommentApiController {
             @Valid @RequestBody CommentCreateForm form , BindingResult bindingResult , HttpServletRequest request){
         memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
         if(bindingResult.hasErrors()){
-            return fieldErrors(bindingResult);
+            return FieldErrorResponse.badRequest(bindingResult);
         }
         return ResponseEntity.status(HttpStatus.CREATED).body(commentService.createReplyForApp(id , commentId , form));
     }
@@ -78,11 +77,5 @@ public class CommentApiController {
             @Valid @RequestBody AppCommentDeleteForm form){
         commentService.deleteByAuthor(id , commentId , form.password());
         return ResponseEntity.noContent().build();
-    }
-
-    // 칸 검사에 걸린 요청의 응답: 400과 칸마다의 문구
-    // 형식을 JSON으로 정해 둔다 (ApiExceptionHandler.json과 같은 까닭: 요청의 Accept와 상관없이 내용을 보낸다)
-    private ResponseEntity<Object> fieldErrors(BindingResult bindingResult){
-        return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON).body(FieldErrorResponse.of(bindingResult));
     }
 }

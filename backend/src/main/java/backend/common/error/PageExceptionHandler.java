@@ -1,5 +1,6 @@
 package backend.common.error;
 
+import java.io.IOException;
 import java.util.Map;
 
 import org.apache.tomcat.util.http.InvalidParameterException;
@@ -12,34 +13,50 @@ import org.springframework.beans.InvalidPropertyException;
 import org.springframework.beans.TypeMismatchException;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.util.DisconnectedClientHelper;
+import org.springframework.web.util.UrlPathHelper;
 
 import backend.common.logging.TraceIdFilter;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 // 화면(JSP) 요청에서 난 예외를 받아 에러 화면(common/error.jsp)을 보여 준다.
 // 없는 주소(404), 지원하지 않는 방식(405), 너무 큰 사진(413)처럼 Controller 밖에서 나는 예외도 여기로 온다.
 // (@RestController의 예외는 먼저 확인되는 ApiExceptionHandler가 JSON으로 처리한다)
+// 앱 API 주소(/api/)로 온 요청은 여기로 와도 화면 대신 같은 모양의 오류 JSON으로 답한다 (JM-130, 아래 writeJson)
 //
 // @ControllerAdvice: 모든 Controller에 공통으로 적용되는 클래스라는 표시 (@RestControllerAdvice와 달리 화면을 돌려줄 수 있다)
 // @Order(가장 나중): ApiExceptionHandler보다 뒤에 확인한다.
 @Slf4j
 @ControllerAdvice
 @Order(Ordered.LOWEST_PRECEDENCE)
+@RequiredArgsConstructor
 public class PageExceptionHandler {
+
+    // 앱 API 주소의 앞부분. 이 주소들로 온 요청의 오류는 화면 대신 오류 JSON으로 답한다 (JM-130)
+    private static final String API_PREFIX = "/api/";
+
+    // 오류 JSON을 쓰는 변환기 (Spring Boot가 만들어 둔 것. Controller가 JSON으로 답할 때 쓰는 것과 같다)
+    private final JsonMapper jsonMapper;
 
     // 1. 우리 코드가 던진 BusinessException (게시글 없음 등) → ErrorCode에 적힌 상태와 메시지로 에러 화면
     // 예상한 실패라서 스택 트레이스 없이 한 줄만 남긴다.
     @ExceptionHandler(BusinessException.class)
-    public ModelAndView handleBusinessException(BusinessException e){
+    public ModelAndView handleBusinessException(BusinessException e , HttpServletRequest request , HttpServletResponse response){
         log.warn("Business error: {}" , e.getErrorCode());
-        return errorPage(e.getErrorCode().getStatus() , e.getErrorCode());
+        return errorPage(request , response , e.getErrorCode().getStatus() , e.getErrorCode() , HttpHeaders.EMPTY);
     }
 
     // 2. 주소나 form의 값을 서버(Tomcat)가 읽지 못함 (JM-107)
@@ -48,22 +65,23 @@ public class PageExceptionHandler {
     // 요청이 잘못된 것이므로 400번대로 답한다. 3번으로 보내면 500과 ERROR 로그가 되고, 운영에서는 ERROR 한 줄이 운영자에게 에러 알림 메일로 간다.
     // 로그는 WARN 한 줄만 남긴다. 예외 문구에는 보낸 값이 그대로 들어 있어서 남기지 않는다.
     @ExceptionHandler(InvalidParameterException.class)
-    public ModelAndView handleInvalidParameter(InvalidParameterException e){
+    public ModelAndView handleInvalidParameter(InvalidParameterException e , HttpServletRequest request ,
+            HttpServletResponse response){
         // getErrorCode(): Tomcat이 예외에 담아 둔 HTTP 상태 숫자 (400, 413)
         HttpStatusCode status = HttpStatusCode.valueOf(e.getErrorCode());
         // Tomcat은 400번대만 담는다. 그 밖의 상태가 오면 서버 쪽 문제로 보고 3번처럼 처리한다
         if(!status.is4xxClientError()){
-            return handleException(e);
+            return handleException(e , request , response);
         }
         log.warn("Invalid request parameter: status={}" , status.value());
-        return errorPage(status , ErrorCode.INVALID_REQUEST);
+        return errorPage(request , response , status , ErrorCode.INVALID_REQUEST , HttpHeaders.EMPTY);
     }
 
     // 3. 그 밖의 모든 예외
     // 주의: 여기서 모든 예외를 500으로 만들면, Spring 기본 예외(404, 405 등)까지 500으로 바뀌어 버린다. (S0에서 확인한 함정)
     // 그래서 예외가 원래 가진 상태를 먼저 확인한다.
     @ExceptionHandler(Exception.class)
-    public ModelAndView handleException(Exception e){
+    public ModelAndView handleException(Exception e , HttpServletRequest request , HttpServletResponse response){
         // 응답을 보내는 중에 사용자가 연결을 끊음 (JM-107): 사진이나 CSS를 받다가 다른 화면으로 가는 등. 서버 문제가 아니고 보낼 곳도 없다.
         // Spring은 이 경우를 걸러 주지 않고 이 메서드로 넘겨서, 전에는 500과 ERROR(에러 알림 메일)가 됐다.
         // DisconnectedClientHelper: 예외 종류(ClientAbortException 등)와 문구("broken pipe" 등)로 끊긴 연결인지 보는 Spring의 도구
@@ -77,7 +95,7 @@ public class PageExceptionHandler {
         if(status.is5xxServerError()){
             log.error("Unhandled exception" , e);
         }
-        return errorPage(status , ErrorCode.fromStatus(status));
+        return errorPage(request , response , status , ErrorCode.fromStatus(status) , headersOf(e));
     }
 
     // 예외가 가진 HTTP 상태를 알아낸다.
@@ -102,6 +120,15 @@ public class PageExceptionHandler {
         return HttpStatus.INTERNAL_SERVER_ERROR;
     }
 
+    // Spring 기본 예외가 함께 보내려던 머리글 (예: 405의 Allow는 받는 방식, 415의 Accept는 받는 형식). 없으면 빈 머리글
+    // 화면으로 답할 때는 전처럼 쓰지 않고, 앱 API 주소의 오류 JSON에만 싣는다 (ApiExceptionHandler와 같다)
+    private static HttpHeaders headersOf(Exception e){
+        if(e instanceof org.springframework.web.ErrorResponse errorResponse){
+            return errorResponse.getHeaders();
+        }
+        return HttpHeaders.EMPTY;
+    }
+
     // 업로드 본문을 읽는 Tomcat이 "요청의 모양이 잘못됐다"고 본 예외가 원인 사슬(getCause)에 있는지 (JM-107)
     // - FileUploadException 그 자체: 경계 표시(boundary)가 없음 등, 요청을 읽는 단계의 실패
     // - MalformedStreamException: 본문이 마지막 경계 없이 끝남
@@ -124,7 +151,16 @@ public class PageExceptionHandler {
     // 에러 화면을 만든다.
     // ModelAndView: 보여 줄 화면 이름 + 화면에 넘길 값 + 응답 상태를 한 번에 담는 객체
     // 화면 이름을 "error"로 하지 않는 이유: Spring Boot가 이미 "error"라는 이름의 기본 에러 화면을 갖고 있어서 그쪽이 먼저 선택된다.
-    private ModelAndView errorPage(HttpStatusCode status , ErrorCode errorCode){
+    // 앱 API 주소(/api/)로 온 요청이면 화면 대신 오류 JSON을 쓰고 null을 돌려준다 (writeJson)
+    // 주소는 퍼센트 글자를 풀고(%61 → a) ;로 붙인 값(;x=1)을 뺀 모양으로 본다. Spring도 이 모양으로 Controller와 횟수 제한을 찾는다.
+    // 보낸 그대로의 주소(getRequestURI)로 보면 /api;x=1/posts는 앱 API의 Controller와 횟수 제한으로 가면서 오류만 화면(HTML)이 된다 (JM-130 검토)
+    // UrlPathHelper.defaultInstance: 그렇게 다듬은 주소를 알려 주는 Spring의 도구 (기본 설정 그대로 쓰는 공용 객체)
+    private ModelAndView errorPage(HttpServletRequest request , HttpServletResponse response , HttpStatusCode status ,
+            ErrorCode errorCode , HttpHeaders headers){
+        if(UrlPathHelper.defaultInstance.getPathWithinApplication(request).startsWith(API_PREFIX)){
+            writeJson(response , status , errorCode , headers);
+            return null;
+        }
         // traceId: 사용자가 이 번호를 알려 주면 서버 로그에서 같은 번호로 원인을 찾는다.
         String traceId = MDC.get(TraceIdFilter.TRACE_ID_KEY);
         Map<String,Object> model = Map.of(
@@ -132,5 +168,28 @@ public class PageExceptionHandler {
                 "message" , errorCode.getMessage() ,
                 "traceId" , traceId == null ? "" : traceId);
         return new ModelAndView("common/error" , model , status);
+    }
+
+    // 앱 API 주소의 오류를 JSON으로 쓴다 (JM-130)
+    // Controller를 찾기 전에 난 예외(업로드 본문이 너무 큼 413, 업로드의 모양이 잘못됨 400, 받지 않는 방식 405, 받지 않는 형식 415,
+    // 없는 주소 404)는 어느 Controller의 것인지 몰라서, @RestController에만 걸리는 ApiExceptionHandler가 받지 못하고 여기로 온다.
+    // 전에는 앱 API 주소로 온 요청에도 오류 화면(HTML)으로 답했다 (예: 배포 전 운영의 POST /api/posts는 405 HTML)
+    // 모양은 ApiExceptionHandler의 오류 JSON과 같다: {"code":"FILE_TOO_LARGE","message":"...","traceId":"..."}
+    // 응답을 여기서 다 쓰므로 부르는 쪽은 null을 돌려준다: "응답은 끝났고 그릴 화면이 없다"는 뜻 (끊긴 연결과 같은 방법)
+    private void writeJson(HttpServletResponse response , HttpStatusCode status , ErrorCode errorCode , HttpHeaders headers){
+        // 이미 응답을 보내기 시작했으면 상태와 머리글을 바꿀 수 없다. 그대로 둔다
+        if(response.isCommitted()){
+            return;
+        }
+        response.setStatus(status.value());
+        headers.forEach((name , values) -> values.forEach(value -> response.addHeader(name , value)));
+        // charset을 붙이지 않는다: ApiExceptionHandler의 오류 JSON과 같은 머리글 (본문은 UTF-8)
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        try{
+            jsonMapper.writeValue(response.getOutputStream() , ErrorResponse.of(errorCode));
+        }catch(IOException | JacksonException e){
+            // 쓰다가 연결이 끊긴 것 등. 받을 곳이 없으므로 한 줄만 남긴다
+            log.warn("Could not write error JSON: {}" , e.getClass().getSimpleName());
+        }
     }
 }

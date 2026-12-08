@@ -154,14 +154,14 @@ class CommentWriteForm extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _Label('닉네임', first: true),
+        const FormLabel('닉네임', first: true),
         CommentInputField(
           controller: draft.nickname,
           maxLength: 20,
           label: '닉네임',
         ),
         FieldErrors(draft.fieldErrors['nickname'], key: keyOf('nickname')),
-        const _Label('비밀번호'),
+        const FormLabel('비밀번호'),
         CommentInputField(
           controller: draft.password,
           maxLength: 20,
@@ -170,7 +170,7 @@ class CommentWriteForm extends StatelessWidget {
         ),
         const Hint('댓글을 지울 때 필요해요. 잊으면 직접 지울 수 없어요.'),
         FieldErrors(draft.fieldErrors['password'], key: keyOf('password')),
-        const _Label('댓글'),
+        const FormLabel('댓글'),
         CommentInputField(
           controller: draft.content,
           maxLength: 500,
@@ -181,7 +181,7 @@ class CommentWriteForm extends StatelessWidget {
         // 웹의 form button: 가득 채우고 위로 24
         Padding(
           padding: const EdgeInsets.only(top: 24),
-          child: _GreenButton(
+          child: GreenButton(
             text: draft.sending ? '남기는 중…' : '댓글 남기기',
             onPressed: onSubmit,
           ),
@@ -511,9 +511,10 @@ class FieldErrors extends StatelessWidget {
   }
 }
 
-// 아래 댓글 칸의 칸 이름 (웹의 label: 굵게, 위 16. 첫 칸은 폼의 위 여백이 따로 있어 띄우지 않는다)
-class _Label extends StatelessWidget {
-  const _Label(this.text, {this.first = false});
+// 칸 이름 (웹의 label: 굵게, 위 16. 첫 칸은 폼의 위 여백이 따로 있어 띄우지 않는다)
+// 아래의 댓글 칸과 사진 올리기 화면(JM-130)이 함께 쓴다
+class FormLabel extends StatelessWidget {
+  const FormLabel(this.text, {super.key, this.first = false});
 
   final String text;
   final bool first;
@@ -534,9 +535,9 @@ class _Label extends StatelessWidget {
   }
 }
 
-// 가득 찬 초록 단추 (웹의 form button: 안쪽 위아래 10, 모서리 8, 글자 16)
-class _GreenButton extends StatelessWidget {
-  const _GreenButton({required this.text, required this.onPressed});
+// 가득 찬 초록 단추 (웹의 form button: 안쪽 위아래 10, 모서리 8, 글자 16). 사진 올리기의 [올리기]도 이 단추다 (JM-130)
+class GreenButton extends StatelessWidget {
+  const GreenButton({super.key, required this.text, required this.onPressed});
 
   final String text;
   final VoidCallback? onPressed;

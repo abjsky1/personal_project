@@ -41,6 +41,8 @@ class AppColors {
   static const Color danger = Color(0xFFC62828);
   // 입력 칸의 테두리 (웹은 브라우저 기본 테두리라 크롬의 기본 색, JM-129)
   static const Color inputBorder = Color(0xFF767676);
+  // 누를 수 없는 테두리 단추의 테두리 (보내는 동안의 사진 단추, JM-130)
+  static const Color disabledLine = Color(0xFFDDDDDD);
 }
 
 // 숫자마다 폭이 같은 글꼴 모양 (웹의 font-variant-numeric: tabular-nums)

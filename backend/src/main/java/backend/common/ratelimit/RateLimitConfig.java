@@ -15,7 +15,8 @@ public class RateLimitConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry){
-        // /posts 주소에만 적용한다. (GET/POST 구분은 인터셉터 안에서 한다)
-        registry.addInterceptor(uploadRateLimitInterceptor).addPathPatterns("/posts");
+        // 웹의 글쓰기(/posts)와 앱의 글 올리기(/api/posts, JM-130)에 적용한다. 둘이 같은 한도를 나눠 쓴다
+        // GET/POST 구분은 인터셉터 안에서 한다: 글쓰기 화면(GET /posts)과 앱의 피드(GET /api/posts)는 세지 않는다
+        registry.addInterceptor(uploadRateLimitInterceptor).addPathPatterns("/posts" , "/api/posts");
     }
 }

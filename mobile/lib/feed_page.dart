@@ -6,16 +6,25 @@ import 'feed_query.dart';
 import 'filter_sheet.dart';
 import 'formats.dart';
 import 'models.dart';
+import 'photo_picker.dart';
 import 'post_detail_page.dart';
 import 'styles.dart';
+import 'upload_page.dart';
 
 // 최신 글을 한 줄에 세 장씩 보여 주는 첫 화면 (JM-90, 기획서 19.1절)
 // 웹의 휴대폰 피드처럼 세 장씩 놓는다 (지인 피드백 3번, JM-50). 아래로 내리면 다음 쪽을 받아 붙이고, 위에서 당기면 1쪽부터 다시 받는다
 // 위 막대 오른쪽에 돋보기(검색)와 필터 단추가 있어 아래로 내려도 늘 보인다. 조건이 있으면 목록 맨 위에 결과 줄이 붙는다 (JM-123, 운영자가 고른 draft2)
+// 그 오른쪽 끝에 초록 [사진 올리기]가 있다 (JM-130, 웹 피드의 머리 오른쪽 끝 단추와 같은 글)
 class FeedPage extends StatefulWidget {
-  const FeedPage({super.key, required this.api});
+  const FeedPage({
+    super.key,
+    required this.api,
+    this.picker = const DevicePhotoPicker(),
+  });
 
   final ApiClient api;
+  // 사진 올리기 화면이 쓰는 사진 찍기와 고르기 (테스트는 가짜를 넣는다)
+  final PhotoPicker picker;
 
   @override
   State<FeedPage> createState() => _FeedPageState();
@@ -58,6 +67,25 @@ class _FeedPageState extends State<FeedPage> {
     super.initState();
     _scroll.addListener(_loadMoreIfNeeded);
     _loadMore();
+    // 첫 화면을 그린 뒤에 찾는다 (화면을 그리는 중에는 다른 화면을 올릴 수 없다)
+    WidgetsBinding.instance.addPostFrameCallback((_) => _recoverLostPhoto());
+  }
+
+  // 안드로이드가 사진을 찍거나 고르는 동안 찍먹을 닫았다가 다시 열었으면, 그 사진으로 사진 올리기 화면을 다시 연다 (JM-130 검토)
+  // 그때 쓰던 닉네임과 메모는 앱이 닫히며 사라져 다시 써야 한다. 사진만이라도 다시 찍지 않게 한다
+  // 찾지 못해도 피드는 그대로 쓴다 (개발 로그에만 남긴다)
+  Future<void> _recoverLostPhoto() async {
+    final PickedPhoto? photo;
+    try {
+      photo = await widget.picker.recoverLost();
+    } catch (error) {
+      debugPrint('닫히기 전에 고른 사진을 찾지 못했다: $error');
+      return;
+    }
+    if (photo == null || !mounted) {
+      return;
+    }
+    _openUpload(photo: photo);
   }
 
   @override
@@ -296,18 +324,79 @@ class _FeedPageState extends State<FeedPage> {
     }
   }
 
-  // 카드를 누르면 글 상세 화면으로 간다. 상세에서 좋아요를 누르거나 댓글을 받으면 이 카드의 숫자도 바꾼다 (JM-127, JM-129)
+  // 카드를 누르면 글 상세 화면으로 간다
   void _open(FeedPost post) {
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (context) => _detailPage(post.id)));
+  }
+
+  // 글 상세 화면. 상세에서 좋아요를 누르거나 댓글을 받으면 그 글 카드의 숫자도 바꾼다 (JM-127, JM-129)
+  // 상세가 글을 받으면 카드의 분석 상태와 칼로리도 맞춘다 (JM-130)
+  // recordView: 앱 조회 기록을 보낼지 (방금 올린 글의 상세는 보내지 않는다, JM-130)
+  Widget _detailPage(int id, {bool recordView = true}) {
+    return PostDetailPage(
+      api: widget.api,
+      postId: id,
+      recordView: recordView,
+      onLiked: (count) => _setLikeCount(id, count),
+      onCommentCount: (count) => _setCommentCount(id, count),
+      onLoaded: (post) => _setAnalysis(id, post),
+    );
+  }
+
+  // 위 막대의 [사진 올리기]: 사진 올리기 화면을 연다 (JM-130)
+  // 올리면 그 화면이 방금 올린 글의 상세로 바뀌고, 뒤로 가면 피드로 온다
+  // photo: 처음부터 골라 둘 사진 (앱이 닫히기 전에 고른 사진, _recoverLostPhoto)
+  void _openUpload({PickedPhoto? photo}) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) => PostDetailPage(
+        builder: (context) => UploadPage(
           api: widget.api,
-          postId: post.id,
-          onLiked: (count) => _setLikeCount(post.id, count),
-          onCommentCount: (count) => _setCommentCount(post.id, count),
+          picker: widget.picker,
+          detailPage: (id) => _detailPage(id, recordView: false),
+          onFeedChanged: _showNewPost,
+          initialPhoto: photo,
         ),
       ),
     );
+  }
+
+  // 글이 올라갔으면(또는 올라갔는지 모르면) 검색어와 필터를 지우고 1쪽부터 다시 받는다
+  // 상세에서 뒤로 오면 새 글이 맨 위에 있다 (웹도 올린 뒤의 "← 목록"은 조건 없는 첫 화면이다)
+  void _showNewPost() {
+    if (!mounted) {
+      return;
+    }
+    _showAll();
+  }
+
+  // 받아 둔 글 가운데 그 번호의 카드만 분석 상태와 칼로리, 사진 가림을 상세가 받은 글로 바꾼다 (JM-130)
+  // 분석은 "분석 중"에서 끝난 상태로만 간다. 끝난 카드를 늦게 온 "분석 중"으로 되돌리지 않는다
+  // (그사이 새로 고친 목록이 더 새 값이다). 그 글이 목록에 없으면 그대로 둔다
+  void _setAnalysis(int id, PostDetail post) {
+    if (!mounted) {
+      return;
+    }
+    final index = _posts.indexWhere((card) => card.id == id);
+    if (index < 0) {
+      return;
+    }
+    final shown = _posts[index];
+    final status = post.analysis?.status;
+    if (status == 'PENDING' &&
+        shown.analysisStatus != null &&
+        shown.analysisStatus != 'PENDING') {
+      return;
+    }
+    final updated = shown.withAnalysisOf(post);
+    if (updated.analysisStatus == shown.analysisStatus &&
+        updated.totalKcal == shown.totalKcal &&
+        updated.photoHeld == shown.photoHeld) {
+      return;
+    }
+    setState(() {
+      _posts[index] = updated;
+    });
   }
 
   // 받아 둔 글 가운데 그 번호의 카드만 댓글 수를 상세가 받은 수로 바꾼다 (JM-129)
@@ -362,7 +451,7 @@ class _FeedPageState extends State<FeedPage> {
     );
   }
 
-  // 왼쪽에 찍먹, 오른쪽에 돋보기(검색)와 필터 단추
+  // 왼쪽에 찍먹, 오른쪽에 돋보기(검색)와 필터 단추, 끝에 초록 [사진 올리기] (JM-130)
   PreferredSizeWidget _titleBar() {
     return AppBar(
       title: const Text('찍먹'),
@@ -373,7 +462,9 @@ class _FeedPageState extends State<FeedPage> {
           icon: const Icon(Icons.search),
         ),
         _FilterButton(count: _query.filterCount, onPressed: _openFilter),
-        const SizedBox(width: 8),
+        const SizedBox(width: 4),
+        _UploadButton(onPressed: _openUpload),
+        const SizedBox(width: 12),
       ],
     );
   }
@@ -656,6 +747,39 @@ class _FilterButton extends StatelessWidget {
         backgroundColor: AppColors.green,
         child: Icon(Icons.tune, color: on ? AppColors.green : null),
       ),
+    );
+  }
+}
+
+// 위 막대의 [사진 올리기] (웹의 .button: 초록 바탕, 흰 글자, 모서리 8. JM-130)
+// 위 막대에 들어가게 웹(안쪽 위아래 10, 높이 약 40)보다 낮은 36으로 두되, 누르는 자리는 48이다 (tapTargetSize)
+// 휴대폰의 글자 크기를 아주 크게 해도 위 막대를 넘지 않게, 단추 글자는 1.3배까지만 커진다 (카드 사진 위의 띠와 같다)
+class _UploadButton extends StatelessWidget {
+  const _UploadButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: _button(),
+    );
+  }
+
+  Widget _button() {
+    return FilledButton(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        backgroundColor: AppColors.green,
+        foregroundColor: Colors.white,
+        minimumSize: const Size(0, 36),
+        tapTargetSize: MaterialTapTargetSize.padded,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      ),
+      child: const Text('사진 올리기'),
     );
   }
 }

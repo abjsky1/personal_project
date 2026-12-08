@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'api_client.dart';
@@ -11,21 +13,30 @@ import 'styles.dart';
 // 글 하나의 사진, 닉네임, 올린 시각, 조회수, 메모, AI 분석 결과, 좋아요 단추, 댓글과 댓글 쓰기
 // (JM-90, JM-127, JM-128, JM-129, 기획서 19.1절)
 // 웹 글 상세(posts/detail.jsp)의 휴대폰 모양을 따른다. 처음 열 때 한 번 앱 조회 기록을 보낸다 (기획서 19.3절)
+// 분석 중인 글이면 웹처럼 2초마다 분석이 끝났는지 묻고, 끝나면 글을 다시 받아 결과를 보인다 (JM-130)
 class PostDetailPage extends StatefulWidget {
   const PostDetailPage({
     super.key,
     required this.api,
     required this.postId,
+    this.recordView = true,
     this.onLiked,
     this.onCommentCount,
+    this.onLoaded,
   });
 
   final ApiClient api;
   final int postId;
+  // 앱 조회 기록을 보낼지. 방금 올린 글의 상세(사진 올리기 화면이 바꿔 연 것)는 보내지 않는다 (JM-130)
+  // 웹도 글쓰기 화면에서 넘어온 상세는 조회수로 세지 않는다 (올린 사람이 결과를 보러 간 것)
+  final bool recordView;
   // 좋아요를 누르면 서버가 센 수를 알린다. 피드가 그 글 카드의 숫자를 맞춘다 (JM-127)
   final ValueChanged<int>? onLiked;
   // 댓글을 받을 때마다(달거나 지운 뒤 포함) 서버가 센 댓글 수를 알린다. 피드가 그 글 카드의 숫자를 맞춘다 (JM-129)
   final ValueChanged<int>? onCommentCount;
+  // 글을 받을 때마다(처음, 분석이 끝난 뒤, 당겨서 새로 고침) 받은 글을 알린다.
+  // 피드가 그 글 카드의 분석 상태와 칼로리, 사진 가림을 맞춘다 (JM-130)
+  final ValueChanged<PostDetail>? onLoaded;
 
   @override
   State<PostDetailPage> createState() => _PostDetailPageState();
@@ -64,6 +75,19 @@ class _PostDetailPageState extends State<PostDetailPage> {
   // 끝까지 다시 받을 때도 한 번에 이 쪽 수(댓글 1,000개)까지만 받는다. 더 있으면 "댓글 더 보기"로 이어 받는다
   static const int _maxCommentPages = 50;
 
+  // 분석이 끝났는지 묻는 간격과 횟수 (JM-130). 웹 글 상세와 같이 2초마다, 60초(30번)까지
+  // 답을 받은 뒤에 다음 물음을 예약한다: 답이 느려도 물음이 겹쳐 쌓이지 않는다 (웹과 같다)
+  static const Duration _pollInterval = Duration(seconds: 2);
+  static const int _maxPolls = 30;
+  // 분석이 끝났는지 묻는 중인지 (다음 물음을 기다리는 중이거나 답을 기다리는 중)
+  bool _polling = false;
+  // 이번에 물은 횟수
+  int _polls = 0;
+  // 다음 물음의 타이머 (화면을 나가면 멈춘다)
+  Timer? _pollTimer;
+  // 60초를 물어도 끝나지 않았는지. 분석 칸의 안내가 "오래 걸리고 있어요"로 바뀐다
+  bool _waitedTooLong = false;
+
   @override
   void initState() {
     super.initState();
@@ -71,6 +95,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
     _load();
     _loadLiked();
     _loadComments();
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
   }
 
   // 글을 받아 그린다. 처음 받았을 때만 앱 조회 기록을 보낸다. 받았으면 true
@@ -87,11 +117,17 @@ class _PostDetailPageState extends State<PostDetailPage> {
         _error = null;
         _likeCount = LikedPosts.largerCount(_likeCount, post.likeCount);
       });
+      widget.onLoaded?.call(post);
       // 2. 처음 받았으면 앱 조회 기록을 보낸다. 기다리지 않는다 (실패해도 화면과 상관없다)
+      //    방금 올린 글이면 보내지 않는다 (recordView)
       if (!_viewSent) {
         _viewSent = true;
-        widget.api.sendAppView(widget.postId);
+        if (widget.recordView) {
+          widget.api.sendAppView(widget.postId);
+        }
       }
+      // 3. 분석 중이면 끝났는지 묻기 시작한다. 끝난 글이면 묻던 것을 멈춘다 (JM-130)
+      _watchAnalysis(post);
       return true;
     } catch (error) {
       // 3. 처음 받지 못했으면 안내 화면. 보던 글이 있으면(당겨서 새로 고치다 실패) 그대로 둔다 (알리는 것은 _refresh)
@@ -102,6 +138,66 @@ class _PostDetailPageState extends State<PostDetailPage> {
       }
       return false;
     }
+  }
+
+  // 받은 글이 분석 중이면 2초마다 분석이 끝났는지 묻기 시작한다 (이미 묻는 중이면 그대로 둔다)
+  // 60초를 물었으면 멈춘다. 당겨서 새로 고쳤는데 아직 분석 중이면 다시 60초를 묻는다 (웹은 새로 열면 다시 묻는다)
+  void _watchAnalysis(PostDetail post) {
+    if (post.analysis?.status != 'PENDING') {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      _polling = false;
+      return;
+    }
+    if (_polling) {
+      return;
+    }
+    _polling = true;
+    _polls = 0;
+    if (_waitedTooLong) {
+      setState(() {
+        _waitedTooLong = false;
+      });
+    }
+    _pollTimer = Timer(_pollInterval, _checkAnalysis);
+  }
+
+  // 분석 상태만 묻는다. 끝났으면 글을 다시 받아 결과를 그린다 (웹은 화면을 새로 연다)
+  // 묻지 못했으면(잠깐 끊긴 연결 등) 다음 차례에 다시 묻는다 (웹과 같다)
+  Future<void> _checkAnalysis() async {
+    _pollTimer = null;
+    _polls++;
+    try {
+      final status = await widget.api.fetchAnalysisStatus(widget.postId);
+      if (!mounted || !_polling) {
+        return;
+      }
+      // 끝났으면 글을 다시 받는다. 받은 글이 끝난 글이면 _load가 _watchAnalysis로 묻기를 멈춘다(_polling = false)
+      // 글을 받지 못했거나, 받은 글이 아직 분석 중이면(상태와 글이 잠깐 어긋남) 아래에서 다음 차례를 예약한다.
+      // 전에는 여기서 바로 끝내서, 받은 글이 분석 중이면 묻는 중(_polling)인 채로 멈춰 당겨도 다시 묻지 않았다 (JM-130 검토)
+      if (status != 'PENDING') {
+        await _load();
+      }
+    } catch (error) {
+      // 분석 기록이 없다(404): 묻는 사이에 글이 지워졌다 (분석 중인 글만 묻고, 서버는 지운 글에 404로 답한다).
+      // 더 물어도 같으니 멈춘다. 웹은 60초까지 묻지만 앱은 요청을 아낀다 (JM-130 검토)
+      if (error is ApiException && error.notFound) {
+        _polling = false;
+        return;
+      }
+      // 그 밖의 실패는 다음 차례에 다시 묻는다
+    }
+    if (!mounted || !_polling) {
+      return;
+    }
+    if (_polls >= _maxPolls) {
+      setState(() {
+        _polling = false;
+        _waitedTooLong = true;
+      });
+      return;
+    }
+    _pollTimer = Timer(_pollInterval, _checkAnalysis);
   }
 
   // 위에서 당기면 글과 댓글 첫 쪽을 함께 다시 받는다 (JM-128)
@@ -471,7 +567,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
             ),
           // 4. AI 분석 결과 (분석 기록이 없는 옛날 글은 없다)
           if (analysis != null)
-            AnalysisSection(analysis: analysis, photoHeld: post.photoHeld),
+            AnalysisSection(
+              analysis: analysis,
+              photoHeld: post.photoHeld,
+              waitedTooLong: _waitedTooLong,
+            ),
           // 5. 좋아요 단추 (웹처럼 분석 칸 아래). 이미 눌렀거나 보내는 중이면 누를 수 없다
           LikeButton(
             count: _likeCount,
@@ -619,11 +719,14 @@ class AnalysisSection extends StatelessWidget {
     super.key,
     required this.analysis,
     required this.photoHeld,
+    this.waitedTooLong = false,
   });
 
   final Analysis analysis;
   // 사진을 가린 글인지 (음식이 아니라고 본 글에 운영자 확인 안내를 더한다)
   final bool photoHeld;
+  // 분석 중인 글을 60초 동안 물어도 끝나지 않았는지 (JM-130). 안내를 웹처럼 "오래 걸리고 있어요"로 바꾼다
+  final bool waitedTooLong;
 
   @override
   Widget build(BuildContext context) {
@@ -654,12 +757,12 @@ class AnalysisSection extends StatelessWidget {
       return [const _Plain('칼로리 분석에 실패했어요.')];
     } else if (analysis.status == 'LIMIT_EXCEEDED') {
       return [const _Plain('오늘 분석 횟수가 다 차서 이 사진은 칼로리를 분석하지 못했어요.')];
+    } else if (waitedTooLong) {
+      // 60초를 물어도 끝나지 않았다 (웹: "잠시 후 새로고침해 주세요." 앱은 당겨서 새로 고친다)
+      return [const _Plain('분석이 오래 걸리고 있어요. 잠시 후 화면을 아래로 당겨 새로 고쳐 주세요.')];
     } else {
-      // 웹은 2초마다 분석이 끝났는지 묻는데, 앱의 첫 조각은 당겨서 새로 고칠 때 다시 본다
-      return [
-        const _Plain('칼로리를 분석하고 있어요…'),
-        const Hint('화면을 아래로 당기면 결과가 나왔는지 다시 봐요.'),
-      ];
+      // 2초마다 끝났는지 묻는 중이다. 끝나면 결과가 바로 나온다 (JM-130)
+      return [const _Plain('칼로리를 분석하고 있어요…')];
     }
   }
 

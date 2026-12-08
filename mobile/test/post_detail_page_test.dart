@@ -21,11 +21,13 @@ void main() {
 
   // 글 203의 답을 정해 두고 상세 화면을 그린다. 댓글은 없는 글로 답한다 (댓글 칸의 테스트는 post_comments_test.dart, JM-128)
   // stored: 휴대폰에 남아 있는 값 (예: 전에 좋아요를 누른 기록 {'liked:203': true}). 테스트마다 새로 정한다
+  // recordView: 앱 조회 기록을 보낼지 (방금 올린 글의 상세는 false, JM-130)
   Future<FakeServer> showPost(
     WidgetTester tester,
     Map<String, dynamic> json, {
     int status = 200,
     Map<String, Object> stored = const {},
+    bool recordView = true,
   }) async {
     SharedPreferences.setMockInitialValues(stored);
     final server = FakeServer();
@@ -38,7 +40,9 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      MaterialApp(home: PostDetailPage(api: api, postId: 203)),
+      MaterialApp(
+        home: PostDetailPage(api: api, postId: 203, recordView: recordView),
+      ),
     );
     await tester.pumpAndSettle();
     return server;
@@ -189,13 +193,168 @@ void main() {
     );
   });
 
-  testWidgets('분석 중인 글: 웹과 같은 안내와 당겨서 다시 보라는 안내', (tester) async {
-    await showPost(
-      tester,
-      withAnalysis({'status': 'PENDING', 'aiTotals': null}),
-    );
+  // ---- 분석 중인 글: 2초마다 분석이 끝났는지 묻는다 (JM-130, 웹 글 상세와 같다) ----
+
+  const statusKey = 'GET /api/posts/203/analysis';
+
+  // 분석 상태를 물은 횟수
+  int statusAsks(FakeServer server) {
+    return server.received.where((key) => key == statusKey).length;
+  }
+
+  Map<String, dynamic> pendingPost() {
+    return withAnalysis({'status': 'PENDING', 'aiTotals': null});
+  }
+
+  testWidgets('분석 중인 글: 웹과 같은 안내, 2초마다 묻고 끝나면 글을 다시 받아 결과를 보인다 (JM-130)', (
+    tester,
+  ) async {
+    final server = await showPost(tester, pendingPost());
     expect(find.text('칼로리를 분석하고 있어요…'), findsOneWidget);
-    expect(find.text('화면을 아래로 당기면 결과가 나왔는지 다시 봐요.'), findsOneWidget);
+    expect(statusAsks(server), 0);
+
+    // 2초 뒤 처음 묻는다: 아직 분석 중
+    server.answerJson(statusKey, {'status': 'PENDING'});
+    await tester.pump(const Duration(seconds: 2));
+    expect(statusAsks(server), 1);
+    // 묻지 못해도(서버 오류) 다음 차례에 다시 묻는다
+    server.answers[statusKey] = http.Response('', 500);
+    await tester.pump(const Duration(seconds: 2));
+    expect(statusAsks(server), 2);
+
+    // 분석이 끝났다: 상태를 묻고, 글을 다시 받아 결과(바꾼 음식 데친굴)를 그린다
+    server.answerJson(statusKey, {'status': 'DONE'});
+    server.answerJson('GET /api/posts/203', confirmedPostJson());
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(statusAsks(server), 3);
+    expect(find.text('칼로리를 분석하고 있어요…'), findsNothing);
+    expect(find.textContaining('데친굴'), findsOneWidget);
+
+    // 끝난 뒤에는 더 묻지 않는다. 앱 조회 기록은 처음 한 번뿐이다
+    await tester.pump(const Duration(seconds: 10));
+    expect(statusAsks(server), 3);
+    expect(
+      server.received.where((key) => key == 'POST /api/posts/203/app-view'),
+      hasLength(1),
+    );
+  });
+
+  testWidgets(
+    '60초(30번)를 물어도 끝나지 않으면 오래 걸린다고 알리고 멈춘다. 당겨서 새로 고치면 다시 묻는다 (JM-130)',
+    (tester) async {
+      final server = await showPost(tester, pendingPost());
+      server.answerJson(statusKey, {'status': 'PENDING'});
+
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(seconds: 2));
+      }
+      expect(statusAsks(server), 30);
+      expect(
+        find.text('분석이 오래 걸리고 있어요. 잠시 후 화면을 아래로 당겨 새로 고쳐 주세요.'),
+        findsOneWidget,
+      );
+      expect(find.text('칼로리를 분석하고 있어요…'), findsNothing);
+
+      // 멈춘 뒤에는 묻지 않는다
+      await tester.pump(const Duration(seconds: 10));
+      expect(statusAsks(server), 30);
+
+      // 당겨서 새로 고쳤는데 아직 분석 중이면 안내를 되돌리고 다시 묻는다 (웹은 새로 열면 다시 묻는다)
+      // (당기는 움직임이 끝나는 데 걸린 시간에 따라 첫 물음이 그 안에 올 수도 있어 "더 물었다"만 본다)
+      await tester.fling(find.byType(ListView), const Offset(0, 1500), 1000);
+      await tester.pumpAndSettle();
+      expect(find.text('칼로리를 분석하고 있어요…'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(statusAsks(server), greaterThan(30));
+    },
+  );
+
+  testWidgets('묻는 사이에 글이 지워지면(404) 더 묻지 않는다 (JM-130 검토)', (tester) async {
+    final server = await showPost(tester, pendingPost());
+    server.answerJson(statusKey, {
+      'code': 'NOT_FOUND',
+      'message': '요청한 대상을 찾을 수 없습니다.',
+      'traceId': 'a',
+    }, status: 404);
+    await tester.pump(const Duration(seconds: 2));
+    expect(statusAsks(server), 1);
+
+    await tester.pump(const Duration(seconds: 10));
+    expect(statusAsks(server), 1);
+    // 오래 걸린다는 안내로 바꾸지 않는다 (60초를 다 물은 것이 아니다)
+    expect(find.textContaining('오래 걸리고 있어요'), findsNothing);
+  });
+
+  testWidgets(
+    '분석이 끝났다는데 다시 받은 글이 아직 분석 중이면, 멈추지 않고 다음 차례에 다시 묻는다 (JM-130 검토)',
+    (tester) async {
+      final server = await showPost(tester, pendingPost());
+      // 상태는 끝났다고 하는데, 글은 아직 분석 중으로 온다 (상태와 글이 잠깐 어긋남)
+      server.answerJson(statusKey, {'status': 'DONE'});
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(statusAsks(server), 1);
+      expect(find.text('칼로리를 분석하고 있어요…'), findsOneWidget);
+
+      // 다음 차례에 다시 묻고, 이번에는 끝난 글이 온다
+      server.answerJson('GET /api/posts/203', confirmedPostJson());
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(statusAsks(server), 2);
+      expect(find.textContaining('데친굴'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+      expect(statusAsks(server), 2);
+    },
+  );
+
+  testWidgets('상태의 답을 기다리는 사이에 화면을 나가면, 답이 와도 오류 없이 더 부르지 않는다 (JM-130 검토)', (
+    tester,
+  ) async {
+    final server = await showPost(tester, pendingPost());
+    final answer = Completer<http.Response>();
+    server.held[statusKey] = answer.future;
+    await tester.pump(const Duration(seconds: 2));
+    expect(statusAsks(server), 1);
+    final before = server.received.length;
+
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    answer.complete(jsonResponse({'status': 'DONE'}));
+    await tester.pump(const Duration(seconds: 10));
+
+    expect(server.received, hasLength(before));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('분석이 끝난 글은 묻지 않는다 (JM-130)', (tester) async {
+    final server = await showPost(tester, confirmedPostJson());
+    await tester.pump(const Duration(seconds: 10));
+    expect(statusAsks(server), 0);
+  });
+
+  testWidgets('묻는 사이에 화면을 나가면 더 묻지 않는다 (JM-130)', (tester) async {
+    final server = await showPost(tester, pendingPost());
+    server.answerJson(statusKey, {'status': 'PENDING'});
+    await tester.pump(const Duration(seconds: 2));
+    expect(statusAsks(server), 1);
+
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(seconds: 10));
+    expect(statusAsks(server), 1);
+  });
+
+  testWidgets('방금 올린 글의 상세(recordView: false)는 앱 조회 기록을 보내지 않는다 (JM-130)', (
+    tester,
+  ) async {
+    final server = await showPost(
+      tester,
+      confirmedPostJson(),
+      recordView: false,
+    );
+    expect(server.received, [
+      'GET /api/posts/203',
+      'GET /api/posts/203/comments',
+    ]);
   });
 
   testWidgets('분석에 실패한 글', (tester) async {

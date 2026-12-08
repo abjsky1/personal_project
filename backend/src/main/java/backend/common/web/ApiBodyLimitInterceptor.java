@@ -15,7 +15,7 @@ import jakarta.servlet.http.HttpServletResponse;
 // 웹의 form은 Tomcat이 2MB에서 끊어서 이 일이 없다. 앱의 댓글 본문은 가장 커도 몇 KB라 64KB면 넉넉하다
 // 본문 길이는 Content-Length로 본다. 운영에서는 nginx가 본문을 다 받은 뒤 길이를 붙여 넘기므로 늘 있다
 // (길이 없이 나눠 보내는 본문은 nginx를 거치지 않는 로컬에서만 생기고, 그때는 이 검사를 건너뛴다)
-// 걸어 두는 주소는 ApiBodyLimitConfig에 있다. 앱의 사진 올리기 API를 만들면 그 주소는 빼고 사진의 한도를 따로 둔다
+// 걸어 두는 주소는 ApiBodyLimitConfig에 있다. 앱의 글 올리기(POST /api/posts, JM-130)는 빼고, 사진의 한도(multipart)를 따로 둔다
 //
 // HandlerInterceptor: Controller 메서드가 실행되기 직전에 끼어든다. @RequestBody는 Controller 메서드를 부를 때 읽으므로,
 // preHandle에서 예외를 던지면 본문은 읽히지 않는다. 예외는 ApiExceptionHandler가 JSON으로 바꾼다

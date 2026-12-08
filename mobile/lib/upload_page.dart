@@ -1,0 +1,466 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'api_client.dart';
+import 'comment_forms.dart';
+import 'common_widgets.dart';
+import 'models.dart';
+import 'photo_picker.dart';
+import 'styles.dart';
+
+// 사진 올리기 화면 (JM-130). 웹의 글쓰기 화면(posts/new.jsp)과 같은 칸, 같은 문구, 같은 차례다
+// 사진과 안내 둘, 닉네임, 비밀번호와 안내, 메모 (선택), 위치와 촬영 시각 제공 동의 (선택)와 안내, [올리기]
+// 웹에 있는 칼로리 확정 방식은 아직 두지 않는다: 앱에서 올린 글은 AI가 바로 확정이다 (확정은 뒤의 조각에서 함께 붙인다)
+// 동의 안내의 개인정보처리방침 링크도 뒤의 조각(약관 링크)에서 붙인다
+// 칸 검사(빈칸, 길이, 회원이 쓰는 닉네임, 진짜 사진인지)는 서버가 웹과 같은 규칙으로 하고, 앱은 서버가 준 문구를 그 칸 아래에 보여 준다
+// 올리면 이 화면을 그 글의 상세로 바꾼다 (웹이 올린 뒤 그 글의 상세로 가는 것과 같다)
+class UploadPage extends StatefulWidget {
+  const UploadPage({
+    super.key,
+    required this.api,
+    required this.picker,
+    required this.detailPage,
+    required this.onFeedChanged,
+    this.initialPhoto,
+  });
+
+  final ApiClient api;
+  // 사진 찍기와 앨범에서 고르기 (테스트는 가짜를 넣는다)
+  final PhotoPicker picker;
+  // 처음부터 골라 둔 사진. 안드로이드가 사진을 고르는 동안 앱을 닫았다가 다시 열었을 때, 그때의 사진을 넣는다 (JM-130 검토)
+  final PickedPhoto? initialPhoto;
+  // 올린 글의 상세 화면을 만든다 (피드가 만든다: 카드 숫자를 맞추는 알림을 달아 준다)
+  final Widget Function(int postId) detailPage;
+  // 글이 올라갔거나, 답을 받지 못해 올라갔는지 모를 때 부른다. 피드가 1쪽부터 다시 받아 새 글을 맨 위에 보인다
+  final VoidCallback onFeedChanged;
+
+  @override
+  State<UploadPage> createState() => _UploadPageState();
+}
+
+class _UploadPageState extends State<UploadPage> {
+  // 고른 사진 (고르기 전에는 null)
+  PickedPhoto? _photo;
+  final TextEditingController _nickname = TextEditingController();
+  final TextEditingController _password = TextEditingController();
+  final TextEditingController _memo = TextEditingController();
+  // 위치와 촬영 시각 제공 동의 (처음에는 동의하지 않음, 웹과 같다)
+  bool _consent = false;
+  // 칸마다의 문구 (칸 이름 image, nickname, password, memo → 문구들). 서버가 준 것과, 보내기 전에 앱이 본 사진 크기
+  Map<String, List<String>> _fieldErrors = {};
+  // 칸과 상관없는 실패 문구 (예: 너무 자주 올림, 답을 받지 못함). 없으면 null
+  String? _failure;
+  // 보내고 답을 기다리는 중인지 (그동안 또 보내지 못하게 단추를 막는다)
+  bool _sending = false;
+  // 고르기 창이 열려 있는지 (두 번 눌러 창이 둘 열리지 않게)
+  bool _picking = false;
+  // 첫 문구를 그린 자리. 실패하면 이 문구가 보이게 화면을 움직인다 (댓글 칸과 같다)
+  final GlobalKey _messageKey = GlobalKey();
+
+  // 사진 한도 (서버의 spring.servlet.multipart.max-file-size와 같다)
+  static const int maxPhotoBytes = 10 * 1024 * 1024;
+  // 문구를 보일 칸의 이름, 위에서부터 (서버의 PostCreateForm 칸 가운데 이 화면에 있는 것)
+  static const List<String> _shownFields = [
+    'image',
+    'nickname',
+    'password',
+    'memo',
+    'locationConsent',
+  ];
+  // 사진 칸 아래의 크기 문구 (웹이 보내기 전에 띄우는 알림과 같은 글)
+  static const String _tooLargeText = '사진은 10MB까지 올릴 수 있어요.';
+
+  @override
+  void initState() {
+    super.initState();
+    _photo = widget.initialPhoto;
+  }
+
+  @override
+  void dispose() {
+    _nickname.dispose();
+    _password.dispose();
+    _memo.dispose();
+    super.dispose();
+  }
+
+  // 사진을 찍거나 고른다. 새 사진을 고르면 사진 칸의 지난 문구를 지운다
+  Future<void> _pick(PhotoSource source) async {
+    if (_picking || _sending) {
+      return;
+    }
+    _picking = true;
+    FocusScope.of(context).unfocus();
+    try {
+      final photo = await widget.picker.pick(source);
+      if (!mounted || photo == null) {
+        return;
+      }
+      setState(() {
+        _photo = photo;
+        _fieldErrors = Map.of(_fieldErrors)..remove('image');
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _fieldErrors = {
+          ..._fieldErrors,
+          'image': [pickFailureText(error)],
+        };
+      });
+    } finally {
+      _picking = false;
+    }
+  }
+
+  // [올리기]: 보내는 동안 단추를 막는다. 올라가면 이 화면을 그 글의 상세로 바꾼다
+  // 올리지 못했으면 쓴 것과 고른 사진을 그대로 두고 문구를 보인다
+  Future<void> _submit() async {
+    if (_sending) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    final photo = _photo;
+    // 1. 10MB가 넘는 사진은 보내기 전에 막는다 (웹과 같다. 큰 파일을 끝까지 보낸 뒤에 거절당하면 그동안 기다려야 한다)
+    if (photo != null && photo.bytes.length > maxPhotoBytes) {
+      setState(() {
+        _fieldErrors = {
+          'image': [_tooLargeText],
+        };
+        _failure = null;
+      });
+      _showMessage();
+      return;
+    }
+    // 2. 보낸다
+    setState(() {
+      _sending = true;
+      _fieldErrors = {};
+      _failure = null;
+    });
+    final upload = PostUpload(
+      photo: photo,
+      nickname: _nickname.text,
+      password: _password.text,
+      memo: _memo.text,
+      locationConsent: _consent,
+    );
+    try {
+      final id = await widget.api.uploadPost(upload);
+      // 3. 올라갔다: 피드가 새 글을 받게 하고, 이 화면을 그 글의 상세로 바꾼다
+      //    (답을 기다리는 사이에 이 화면을 나갔어도 피드는 새로 받는다)
+      widget.onFeedChanged();
+      // 나가는 중인 화면은 아직 mounted다. 이때 바꾸면 이 화면 대신 아래의 피드가 상세로 바뀌어,
+      // 피드로 돌아갈 수 없게 된다 (JM-130 검토). 맨 위의 화면일 때만 바꾼다 (피드의 _openFilter와 같다)
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) {
+        return;
+      }
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (context) => widget.detailPage(id)),
+      );
+    } catch (error) {
+      // 4. 올라갔을 수도 있으면 피드를 새로 받게 해 두고 확인하라고 알린다 (uploadMaybeSaved)
+      if (uploadMaybeSaved(error)) {
+        widget.onFeedChanged();
+      }
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _sending = false;
+        _showError(error);
+      });
+      _showMessage();
+    }
+  }
+
+  // 실패를 보일 문구로 바꾼다. 칸 검사에 걸렸으면 칸마다, 사진이 너무 크면 사진 칸에, 아니면 단추 아래에 하나
+  void _showError(Object error) {
+    if (error is ApiException && _firstField(error.fieldErrors) != null) {
+      _fieldErrors = error.fieldErrors;
+      _failure = null;
+    } else if (error is ApiException && error.statusCode == 413) {
+      // 서버의 FILE_TOO_LARGE, 또는 더 커서 서버 앞단(nginx)이 HTML로 답한 413
+      _fieldErrors = {
+        'image': [_tooLargeText],
+      };
+      _failure = null;
+    } else {
+      _fieldErrors = {};
+      _failure = uploadFailureText(error);
+    }
+  }
+
+  // 첫 문구가 보이게 화면을 움직인다 (댓글 칸의 _showFailure와 같다: 이미 보이면 그대로 둔다)
+  void _showMessage() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      _messageKey.currentContext?.findRenderObject()?.showOnScreen(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  // 문구가 있는 첫 칸의 이름 (위에서부터. 칸 문구가 없으면 null)
+  static String? _firstField(Map<String, List<String>> errors) {
+    for (final field in _shownFields) {
+      if (errors[field]?.isNotEmpty ?? false) {
+        return field;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 첫 문구에만 키를 단다 (칸 문구가 있으면 위의 첫 칸, 없으면 단추 아래의 문구)
+    final first = _firstField(_fieldErrors);
+    Key? keyOf(String? field) => field == first ? _messageKey : null;
+    return Scaffold(
+      appBar: AppBar(title: const Text('사진 올리기')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+        children: [
+          // 웹의 글쓰기 칸 폭(560)을 넘지 않게 가운데에 둔다 (태블릿, 가로 화면)
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // 1. 사진
+                  const FormLabel('사진', first: true),
+                  _photoField(),
+                  const Hint(
+                    'JPEG 또는 PNG, 10MB까지. 올린 사진의 위치 정보(EXIF)는 지우고 저장해요.',
+                  ),
+                  const Hint('칼로리 분석을 위해 위치 정보를 지운 사진을 Google(Gemini)로 보내요.'),
+                  FieldErrors(_fieldErrors['image'], key: keyOf('image')),
+                  // 2. 닉네임
+                  const FormLabel('닉네임'),
+                  CommentInputField(
+                    controller: _nickname,
+                    maxLength: 20,
+                    label: '닉네임',
+                  ),
+                  FieldErrors(_fieldErrors['nickname'], key: keyOf('nickname')),
+                  // 3. 비밀번호
+                  const FormLabel('비밀번호'),
+                  CommentInputField(
+                    controller: _password,
+                    maxLength: 20,
+                    label: '비밀번호',
+                    password: true,
+                  ),
+                  const Hint('메모를 고치거나 글을 지울 때 필요해요. 잊으면 직접 고치거나 지울 수 없어요.'),
+                  FieldErrors(_fieldErrors['password'], key: keyOf('password')),
+                  // 4. 메모 (선택)
+                  const FormLabel('메모 (선택)'),
+                  CommentInputField(
+                    controller: _memo,
+                    maxLength: 300,
+                    label: '메모',
+                    lines: 3,
+                  ),
+                  FieldErrors(_fieldErrors['memo'], key: keyOf('memo')),
+                  // 5. 위치와 촬영 시각 제공 동의 (선택)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: _ConsentBox(
+                      value: _consent,
+                      onChanged: (value) => setState(() {
+                        _consent = value;
+                      }),
+                    ),
+                  ),
+                  const Hint(
+                    '사진에 담긴 위치(GPS)와 찍은 시각을 지역별, 시간대별 음식 통계에 써요. '
+                    '위치는 다른 사람에게 공개되지 않고, 글을 지우면 함께 지워져요. '
+                    '동의하지 않아도 글을 올릴 수 있어요.',
+                  ),
+                  FieldErrors(
+                    _fieldErrors['locationConsent'],
+                    key: keyOf('locationConsent'),
+                  ),
+                  // 6. [올리기] (웹의 form button: 가득 채우고 위로 24)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 24),
+                    child: GreenButton(
+                      text: _sending ? '올리는 중…' : '올리기',
+                      onPressed: _sending ? null : _submit,
+                    ),
+                  ),
+                  FieldErrors(
+                    _failure == null ? null : [_failure!],
+                    key: keyOf(null),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 고른 사진(있으면)과 그 아래에 [사진 찍기] [앨범에서 고르기]
+  // 웹은 사진 칸 하나를 누르면 휴대폰이 "사진 찍기 / 앨범에서 고르기"를 묻는다. 앱은 둘을 단추로 바로 보인다
+  Widget _photoField() {
+    final photo = _photo;
+    final enabled = !_sending;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (photo != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _PickedPreview(photo: photo),
+          ),
+        Row(
+          children: [
+            Expanded(
+              child: _PickButton(
+                icon: Icons.photo_camera_outlined,
+                text: '사진 찍기',
+                onPressed: enabled ? () => _pick(PhotoSource.camera) : null,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _PickButton(
+                icon: Icons.photo_library_outlined,
+                text: '앨범에서 고르기',
+                onPressed: enabled ? () => _pick(PhotoSource.gallery) : null,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+// 실패했지만 글이 올라갔을 수도 있는지 (JM-130 검토). 그렇다면 피드를 새로 받게 해 두고 확인하라고 알린다
+// - 사진까지 다 보낸 뒤에 답을 받지 못함 (UploadInterrupted.sentAll): 서버가 글을 만들고 답만 오지 못했을 수 있다.
+//   2분에 끊었어도 운영체제가 받아 둔 바이트가 뒤늦게 닿아 몇 분 뒤에 글이 생길 수 있다 (에뮬레이터에서 2분 26초 뒤)
+// - 서버 앞단(nginx)의 502, 504: 뒤의 서버가 글을 저장한 뒤에 연결이 끊겼거나, 아직 저장하는 중일 수 있다
+// - 그 밖의 뜻밖의 오류 (예: 201의 답을 읽지 못함): 올라갔을 수 있다고 본다
+// 올라가지 않은 것이 확실한 실패: 사진을 다 보내기 전에 끊김(인터넷이 꺼짐 포함), 서버가 거절한 답(400, 413, 429 등)
+bool uploadMaybeSaved(Object error) {
+  if (error is UploadInterrupted) {
+    return error.sentAll;
+  } else if (error is ApiException) {
+    return error.statusCode == 502 || error.statusCode == 504;
+  } else {
+    return true;
+  }
+}
+
+// 올리지 못했을 때 단추 아래에 보일 문구 (칸 검사와 사진 크기가 아닌 실패)
+// 너무 자주 올렸으면(429) 서버의 문구를 그대로 (웹의 에러 화면과 같은 문구: 잠시 뒤에, 또는 내일 다시)
+// 올라갔을 수도 있으면 피드를 새로 받아 두니, 보고 다시 올리라고 한다 (그대로 다시 누르면 같은 글이 둘 올라갈 수 있다)
+// 사진을 다 보내지 못했으면 올라가지 않은 것이 확실하니 연결을 보고 다시 올리라고 한다
+String uploadFailureText(Object error) {
+  if (error is ApiException && error.tooMany && error.message != null) {
+    return error.message!;
+  } else if (uploadMaybeSaved(error)) {
+    return '답을 받지 못해 글이 올라갔는지 알 수 없어요. 피드에 없으면 다시 올려 주세요.';
+  } else if (error is UploadInterrupted) {
+    return '사진을 다 보내지 못해 글이 올라가지 않았어요. 인터넷 연결을 확인하고 다시 올려 주세요.';
+  } else {
+    return '글을 올리지 못했어요. 잠시 뒤에 다시 시도해 주세요.';
+  }
+}
+
+// 고른 사진 보기 (상세 사진처럼 폭에 맞추고 다 보이게 줄인다. 높이는 280까지)
+// cacheWidth: 2560 사진을 그대로 펼치지 않고 보일 만큼(폭 1080)만 펼쳐 메모리를 아낀다
+class _PickedPreview extends StatelessWidget {
+  const _PickedPreview({required this.photo});
+
+  final PickedPhoto photo;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: ColoredBox(
+        color: AppColors.detailPhotoBack,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 280),
+          child: Image.memory(
+            photo.bytes,
+            width: double.infinity,
+            fit: BoxFit.contain,
+            cacheWidth: 1080,
+            semanticLabel: '고른 사진',
+            // 펼치지 못한 사진(서버도 받지 않을 파일)은 빈 회색 칸만 남긴다
+            errorBuilder: (context, error, stackTrace) =>
+                const AspectRatio(aspectRatio: 4 / 3),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// [사진 찍기], [앨범에서 고르기]: 초록 테두리와 글자, 높이 48 (누르는 자리의 기준)
+// 누를 수 없을 때(보내는 동안)는 글자처럼 테두리도 흐리게 한다. 초록 테두리가 남으면 눌리는 단추로 보인다
+class _PickButton extends StatelessWidget {
+  const _PickButton({
+    required this.icon,
+    required this.text,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String text;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 20),
+      label: Text(text),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: AppColors.green,
+        side: BorderSide(
+          color: enabled ? AppColors.green : AppColors.disabledLine,
+        ),
+        minimumSize: const Size(0, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        textStyle: const TextStyle(fontSize: 15),
+      ),
+    );
+  }
+}
+
+// 동의 칸 (웹의 label.checkbox: 네모 칸과 글을 한 줄에, 글을 눌러도 칸이 바뀐다)
+class _ConsentBox extends StatelessWidget {
+  const _ConsentBox({required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return CheckboxListTile(
+      value: value,
+      onChanged: (checked) => onChanged(checked ?? false),
+      controlAffinity: ListTileControlAffinity.leading,
+      contentPadding: EdgeInsets.zero,
+      dense: true,
+      activeColor: AppColors.green,
+      title: const Text(
+        '위치와 촬영 시각 제공에 동의해요 (선택)',
+        style: TextStyle(fontSize: 16, color: AppColors.text),
+      ),
+    );
+  }
+}
