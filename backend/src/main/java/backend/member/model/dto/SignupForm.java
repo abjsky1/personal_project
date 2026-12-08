@@ -2,6 +2,7 @@ package backend.member.model.dto;
 
 import java.nio.charset.StandardCharsets;
 
+import backend.member.web.MemberNicknames;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -31,6 +32,7 @@ public class SignupForm {
 
     @NotBlank(message = "닉네임을 입력해 주세요.")
     @Size(max = 20 , message = "닉네임은 20자까지 쓸 수 있어요.")
+    @Pattern(regexp = MemberNicknames.ALLOWED , message = MemberNicknames.ALLOWED_MESSAGE)
     private String nickname;
 
     @AssertTrue(message = "만 14세 이상만 가입할 수 있어요.")

@@ -35,6 +35,7 @@ import backend.mail.model.repository.MailEventRepository;
 import backend.member.model.entity.Member;
 import backend.member.model.repository.MemberLoginRepository;
 import backend.member.model.repository.MemberRepository;
+import backend.member.model.repository.PasswordCodeTryRepository;
 import backend.member.model.repository.PasswordResetRepository;
 import backend.member.model.repository.PendingSignupRepository;
 import backend.member.service.FindAccountService;
@@ -73,6 +74,9 @@ class FindAccountPagesTest {
 
     @Autowired
     private PasswordResetRepository passwordResetRepository;
+
+    @Autowired
+    private PasswordCodeTryRepository passwordCodeTryRepository;
 
     @Autowired
     private MailEventRepository mailEventRepository;
@@ -115,18 +119,82 @@ class FindAccountPagesTest {
         mockMvc.perform(get("/find/id")).andExpect(status().isOk()).andExpect(view().name("member/find-id"));
     }
 
-    // 남의 메일함을 채우지 못하게 가입 메일과 같은 한도를 쓴다 (같은 이메일로 하루 10통)
+    // 남의 메일함을 채우지 못하게 가입 메일과 같은 한도를 쓴다: 같은 이메일로 IP마다 하루 10통, 이메일 전체로 30통
+    // 남이 IP 하나로 10통을 다 써도 주인은 다른 IP에서 비밀번호 찾기 메일을 받는다 (12-08 전에는 이메일 전체 10통 하나라 막혔다)
     @Test
-    void 같은_이메일로는_하루_10통까지만_보낸다() throws Exception{
+    void 같은_이메일로는_IP마다_하루_10통_모두_30통까지만_보낸다() throws Exception{
         for(int i = 1; i <= 10; i++){
-            mockMvc.perform(from("198.51.100.42" , findId("jmtest42@example.com"))).andExpect(redirectedUrl("/find/id"));
+            mockMvc.perform(from("198.51.100.142" , findId("jmtest42@example.com"))).andExpect(redirectedUrl("/find/id"));
         }
-        mockMvc.perform(from("198.51.100.43" , findId("jmtest42@example.com"))).andExpect(view().name("member/find-id"))
+        mockMvc.perform(from("198.51.100.142" , findId("jmtest42@example.com"))).andExpect(view().name("member/find-id"))
                 .andExpect(model().attributeHasFieldErrorCode("form" , "email" , "limited"));
-        mockMvc.perform(from("198.51.100.43" , findPassword("jmtest42" , "jmtest42@example.com"))).andExpect(view().name("member/find-password"))
+        // 다른 IP에서는 보낸다
+        mockMvc.perform(from("198.51.100.143" , findPassword("jmtest42" , "jmtest42@example.com"))).andExpect(redirectedUrl("/find/password/code"));
+        verify(mailer).sendNoAccountForPassword("jmtest42@example.com");
+
+        // 이메일 전체로는 30통: 둘째 IP가 9통을 더 보내고 셋째 IP가 10통을 보내면 넷째 IP도 막힌다
+        for(int i = 1; i <= 9; i++){
+            mockMvc.perform(from("198.51.100.143" , findId("jmtest42@example.com"))).andExpect(redirectedUrl("/find/id"));
+        }
+        for(int i = 1; i <= 10; i++){
+            mockMvc.perform(from("198.51.100.144" , findId("jmtest42@example.com"))).andExpect(redirectedUrl("/find/id"));
+        }
+        mockMvc.perform(from("198.51.100.145" , findPassword("jmtest42" , "jmtest42@example.com"))).andExpect(view().name("member/find-password"))
                 .andExpect(model().attributeHasFieldErrorCode("form" , "email" , "limited"));
-        verify(mailer , times(10)).sendNoAccountForId("jmtest42@example.com");
-        verify(mailer , never()).sendNoAccountForPassword(any());
+        verify(mailer , times(29)).sendNoAccountForId("jmtest42@example.com");
+        verify(mailer , times(1)).sendNoAccountForPassword(any());
+    }
+
+    // 같은 이메일의 코드는 IP마다 하루 10번까지 넣는다. 찾기를 새로 시작해 새 코드를 받아도 같이 센다 (12-08 전에는 하루 50번)
+    // 남이 한 IP에서 다 써도 주인은 자기 IP에서 코드를 넣는다
+    @Test
+    void 같은_이메일의_코드는_IP마다_하루_10번까지_넣는다() throws Exception{
+        save("jmtest52" , "jmtest52@example.com" , "찍먹시험오십이");
+        String other = "198.51.100.152";
+        for(int round = 1; round <= 2; round++){
+            Cookie ticket = start(other , "jmtest52" , "jmtest52@example.com");
+            for(int i = 1; i <= 5; i++){
+                // 6자리가 아닌 값은 어떤 코드와도 맞지 않는다
+                confirm(other , ticket , "x").andExpect(flash().attributeExists("codeError"));
+            }
+        }
+        Cookie third = start(other , "jmtest52" , "jmtest52@example.com");
+        confirm(other , third , "x").andExpect(flash().attribute("codeError" , "오늘은 코드를 여러 번 넣어서 더 넣을 수 없어요. 내일 다시 해 주세요."));
+        // 맞는 코드라도 그 IP에서는 오늘 더 넣을 수 없다
+        confirm(other , third , sentPasswordCodes("jmtest52@example.com" , 3))
+                .andExpect(flash().attribute("codeError" , "오늘은 코드를 여러 번 넣어서 더 넣을 수 없어요. 내일 다시 해 주세요."));
+
+        // 주인은 다른 IP에서 코드를 맞힌다
+        Cookie mine = start("198.51.100.153" , "jmtest52" , "jmtest52@example.com");
+        confirm("198.51.100.153" , mine , sentPasswordCodes("jmtest52@example.com" , 4)).andExpect(redirectedUrl("/find/password/new"));
+        assertThat(triesOf("jmtest52@example.com" , other)).isEqualTo(12);
+        assertThat(triesOf("jmtest52@example.com" , "198.51.100.153")).isEqualTo(1);
+        // 이메일 전체는 IP 한도 안에서 넣은 것만 센다 (10번과 주인의 1번)
+        assertThat(triesOf("jmtest52@example.com" , "")).isEqualTo(11);
+    }
+
+    // 이메일 전체로는 하루 30번. 맞는 계정이 없는 찾기도 똑같이 센다 (걸리는지로 아이디와 이메일이 맞는지 드러나지 않게)
+    // 하루가 지나면 다시 1부터 센다
+    @Test
+    void 같은_이메일의_코드는_모두_하루_30번까지_넣고_맞는_계정이_없어도_같다() throws Exception{
+        String email = "nobody53@example.com";
+        for(String ip : new String[] {"198.51.100.154", "198.51.100.155", "198.51.100.156"}){
+            for(int round = 1; round <= 2; round++){
+                Cookie ticket = start(ip , "nobody53" , email);
+                for(int i = 1; i <= 5; i++){
+                    confirm(ip , ticket , "x").andExpect(flash().attributeExists("codeError"));
+                }
+            }
+        }
+        assertThat(triesOf(email , "")).isEqualTo(30);
+        Cookie fourth = start("198.51.100.157" , "nobody53" , email);
+        confirm("198.51.100.157" , fourth , "x")
+                .andExpect(flash().attribute("codeError" , "오늘은 코드를 여러 번 넣어서 더 넣을 수 없어요. 내일 다시 해 주세요."));
+
+        // 세기 시작한 지 하루가 지나면 다시 넣을 수 있다
+        jdbcTemplate.update("UPDATE password_code_tries SET window_start = window_start - INTERVAL 1 DAY WHERE email = ?" , email);
+        confirm("198.51.100.157" , fourth , "x").andExpect(flash().attribute("codeError" , "코드가 달라요. 앞으로 3번 더 넣을 수 있어요."));
+        assertThat(triesOf(email , "")).isEqualTo(1);
     }
 
     @Test
@@ -379,11 +447,27 @@ class FindAccountPagesTest {
         jdbcTemplate.update("UPDATE password_resets SET created_at = created_at - INTERVAL 1 DAY WHERE ticket_hash = ?" , MemberTokens.sha256(old));
 
         // 운영에서 한 시간마다 도는 지우기를 직접 부른다 (테스트에서는 일정이 꺼져 있다)
-        new MemberCleaner(pendingSignupRepository , passwordResetRepository , memberLoginRepository , mailEventRepository)
+        new MemberCleaner(pendingSignupRepository , passwordResetRepository , passwordCodeTryRepository , memberLoginRepository ,
+                mailEventRepository)
                 .clean();
 
         assertThat(findAccountService.find(old)).isEmpty();
         assertThat(findAccountService.find(fresh)).isPresent();
+    }
+
+    @Test
+    void 하루가_지난_코드_횟수는_지운다(){
+        jdbcTemplate.update("INSERT INTO password_code_tries (email, ip, window_start, tries) VALUES (?, '', UTC_TIMESTAMP(6) - INTERVAL 1 DAY, 3)" ,
+                "jmtest54a@example.com");
+        jdbcTemplate.update("INSERT INTO password_code_tries (email, ip, window_start, tries) VALUES (?, '', UTC_TIMESTAMP(6), 3)" ,
+                "jmtest54b@example.com");
+
+        new MemberCleaner(pendingSignupRepository , passwordResetRepository , passwordCodeTryRepository , memberLoginRepository ,
+                mailEventRepository).clean();
+
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM password_code_tries WHERE email = ?" , Integer.class , "jmtest54a@example.com"))
+                .isZero();
+        assertThat(triesOf("jmtest54b@example.com" , "")).isEqualTo(3);
     }
 
     private Member save(String loginId , String email , String nickname){
@@ -398,6 +482,16 @@ class FindAccountPagesTest {
 
     private ResultActions confirm(Cookie ticket , String code) throws Exception{
         return mockMvc.perform(csrf(post("/find/password/code")).cookie(ticket).param("code" , code));
+    }
+
+    // 이 IP에서 코드를 넣는다
+    private ResultActions confirm(String ip , Cookie ticket , String code) throws Exception{
+        return mockMvc.perform(from(ip , csrf(post("/find/password/code")).cookie(ticket).param("code" , code)));
+    }
+
+    // 이 이메일과 IP의 코드를 넣어 본 횟수 (ip가 빈 값이면 이메일 전체)
+    private int triesOf(String email , String ip){
+        return jdbcTemplate.queryForObject("SELECT tries FROM password_code_tries WHERE email = ? AND ip = ?" , Integer.class , email , ip);
     }
 
     // 코드를 맞히고 새로 받은 찾기표 쿠키를 돌려준다

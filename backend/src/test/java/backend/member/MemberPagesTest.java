@@ -38,6 +38,7 @@ import backend.mail.model.repository.MailEventRepository;
 import backend.member.model.entity.Member;
 import backend.member.model.repository.MemberLoginRepository;
 import backend.member.model.repository.MemberRepository;
+import backend.member.model.repository.PasswordCodeTryRepository;
 import backend.member.model.repository.PasswordResetRepository;
 import backend.member.model.repository.PendingSignupRepository;
 import backend.member.service.LoginService;
@@ -75,6 +76,9 @@ class MemberPagesTest {
 
     @Autowired
     private PasswordResetRepository passwordResetRepository;
+
+    @Autowired
+    private PasswordCodeTryRepository passwordCodeTryRepository;
 
     @Autowired
     private LoginService loginService;
@@ -408,7 +412,8 @@ class MemberPagesTest {
         loginService.start(member.getId() , true , REQUESTER);
 
         // 운영에서 한 시간마다 도는 지우기를 직접 부른다 (테스트에서는 일정이 꺼져 있다)
-        new MemberCleaner(pendingSignupRepository , passwordResetRepository , memberLoginRepository , mailEventRepository)
+        new MemberCleaner(pendingSignupRepository , passwordResetRepository , passwordCodeTryRepository , memberLoginRepository ,
+                mailEventRepository)
                 .clean();
 
         assertThat(eventsOf(member.getId())).containsExactly("LOGIN" , "LOGIN");

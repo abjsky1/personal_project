@@ -97,7 +97,7 @@ public class FindAccountController {
     @PostMapping("/find/password/code")
     public String confirm(@RequestParam(required = false) String code , HttpServletRequest request , HttpServletResponse response ,
             RedirectAttributes redirectAttributes){
-        FindAccountService.Confirm confirm = findAccountService.confirm(ticketOf(request) , code);
+        FindAccountService.Confirm confirm = findAccountService.confirm(ticketOf(request) , code , request.getRemoteAddr());
         switch(confirm.outcome()){
             case DONE -> {
                 if(confirm.ticket() != null){
@@ -107,6 +107,7 @@ public class FindAccountController {
             }
             case WRONG -> redirectAttributes.addFlashAttribute("codeError" , "코드가 달라요. 앞으로 " + confirm.triesLeft() + "번 더 넣을 수 있어요.");
             case USED_UP -> redirectAttributes.addFlashAttribute("codeError" , "이 코드는 더 쓸 수 없어요. 코드를 다시 받아 주세요.");
+            case LIMITED -> redirectAttributes.addFlashAttribute("codeError" , "오늘은 코드를 여러 번 넣어서 더 넣을 수 없어요. 내일 다시 해 주세요.");
             case NONE -> {
                 return "redirect:/find/password";
             }

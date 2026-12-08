@@ -316,7 +316,7 @@ class AccountPagesTest {
         Post post = postRepository.save(new Post("테스터" , passwordEncoder.encode("1234") , null , "test.jpg" , "test-thumb.jpg" , null));
         int comments = countComments(post);
 
-        // 앞뒤 공백과 영문 대소문자가 달라도 같은 닉네임이다. 줄바꿈 없는 공백(U+00A0)을 끝에 붙여도 같다
+        // 앞뒤 공백과 영문 대소문자가 달라도 같은 닉네임이다. 줄바꿈 없는 공백(U+00A0)을 끝에 붙인 것은 쓸 수 없는 글자로 막힌다 (12-08, NicknameCharactersTest)
         for(String nickname : new String[] {"Jmacct-ten", "  JMACCT-TEN ", "Jmacct-ten\u00A0"}){
             mockMvc.perform(post("/posts/" + post.getId() + "/comments").param("nickname" , nickname).param("password" , "1234")
                     .param("content" , "회원 닉네임 시험")).andExpect(flash().attributeExists(BINDING + "commentForm"));
