@@ -145,6 +145,10 @@ public class PostController {
     // BindingResult: 검사 결과(어긋난 칸과 메시지)를 담는다. 반드시 @Valid 붙은 값 바로 뒤에 둬야 한다.
     @PostMapping("/posts")
     public String create(@Valid @ModelAttribute("form") PostCreateForm form , BindingResult bindingResult , HttpServletRequest request){
+        // 웹 글쓰기는 올리기 열쇠(JM-131, 앱이 보낸다)를 쓰지 않는다. 손으로 만든 요청이 실어 와도 버린다 (JM-131 검토)
+        // → 남의 글의 열쇠로 그 글의 번호를 받아, 아래에서 이 브라우저가 올린 글로 적는 일이 없다. 웹은 늘 새 글이다
+        // (모양이 틀린 열쇠는 위의 검사에 걸려 글쓰기 화면이 다시 나온다. 화면에 열쇠 칸이 없어 문구는 보이지 않는다)
+        form.setUploadKey(null);
         // 사진을 골랐는지 (앱의 글 올리기 API와 같은 검사, PostImageField)
         PostImageField.rejectIfMissing(form.getImage() , bindingResult);
         // 비회원은 회원이 쓰는 닉네임을 쓰지 못한다 (JM-114)

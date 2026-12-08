@@ -40,6 +40,13 @@ class UploadPage extends StatefulWidget {
 class _UploadPageState extends State<UploadPage> {
   // 고른 사진 (고르기 전에는 null)
   PickedPhoto? _photo;
+  // 이 사진의 올리기 열쇠 (JM-131). 처음 [올리기]를 누를 때 만들고, 답을 받지 못해 다시 누르면 같은 열쇠를 보낸다
+  // → 첫 요청이 이미 글을 만들었거나 늦게 닿아도 글은 하나다. 사진을 새로 고르면(같은 사진을 다시 골라도) 지워서
+  //   다음 [올리기]에 새로 만든다. 고르다 그만두거나 사진을 가져오지 못했으면 그대로 둔다
+  String? _uploadKey;
+  // 이 열쇠로 보낸 올리기 가운데 올라갔을 수도 있는 것이 있었는지 (JM-131 검토)
+  // 있었으면 그 뒤의 실패가 "올라가지 않았어요"로 확실해도 다시 누르라는 문구를 보인다: 앞서 보낸 것이 올라갔을 수 있다
+  bool _maybeSaved = false;
   final TextEditingController _nickname = TextEditingController();
   final TextEditingController _password = TextEditingController();
   final TextEditingController _memo = TextEditingController();
@@ -97,6 +104,8 @@ class _UploadPageState extends State<UploadPage> {
       }
       setState(() {
         _photo = photo;
+        _uploadKey = null;
+        _maybeSaved = false;
         _fieldErrors = Map.of(_fieldErrors)..remove('image');
       });
     } catch (error) {
@@ -116,8 +125,9 @@ class _UploadPageState extends State<UploadPage> {
 
   // [올리기]: 보내는 동안 단추를 막는다. 올라가면 이 화면을 그 글의 상세로 바꾼다
   // 올리지 못했으면 쓴 것과 고른 사진을 그대로 두고 문구를 보인다
+  // 고르기 창이 열려 있는 동안에도 보내지 않는다: 보내는 사이에 사진이 바뀌면 열쇠가 어느 사진의 것인지 어긋난다 (JM-131 검토)
   Future<void> _submit() async {
-    if (_sending) {
+    if (_sending || _picking) {
       return;
     }
     FocusScope.of(context).unfocus();
@@ -133,7 +143,8 @@ class _UploadPageState extends State<UploadPage> {
       _showMessage();
       return;
     }
-    // 2. 보낸다
+    // 2. 보낸다. 열쇠는 단추를 막기 전에 만든다: 만들다 실패해도 단추가 막힌 채로 남지 않는다
+    final uploadKey = _uploadKey ??= newUploadKey();
     setState(() {
       _sending = true;
       _fieldErrors = {};
@@ -145,6 +156,7 @@ class _UploadPageState extends State<UploadPage> {
       password: _password.text,
       memo: _memo.text,
       locationConsent: _consent,
+      uploadKey: uploadKey,
     );
     try {
       final id = await widget.api.uploadPost(upload);
@@ -160,8 +172,9 @@ class _UploadPageState extends State<UploadPage> {
         MaterialPageRoute(builder: (context) => widget.detailPage(id)),
       );
     } catch (error) {
-      // 4. 올라갔을 수도 있으면 피드를 새로 받게 해 두고 확인하라고 알린다 (uploadMaybeSaved)
+      // 4. 올라갔을 수도 있으면 피드를 새로 받게 해 두고, 다시 누르라고 알린다 (uploadMaybeSaved, 같은 열쇠라 글은 하나. JM-131)
       if (uploadMaybeSaved(error)) {
+        _maybeSaved = true;
         widget.onFeedChanged();
       }
       if (!mounted) {
@@ -188,7 +201,7 @@ class _UploadPageState extends State<UploadPage> {
       _failure = null;
     } else {
       _fieldErrors = {};
-      _failure = uploadFailureText(error);
+      _failure = uploadFailureText(error, earlierMaybeSaved: _maybeSaved);
     }
   }
 
@@ -344,7 +357,7 @@ class _UploadPageState extends State<UploadPage> {
   }
 }
 
-// 실패했지만 글이 올라갔을 수도 있는지 (JM-130 검토). 그렇다면 피드를 새로 받게 해 두고 확인하라고 알린다
+// 실패했지만 글이 올라갔을 수도 있는지 (JM-130 검토). 그렇다면 피드를 새로 받게 해 두고 다시 누르라고 알린다 (uploadFailureText)
 // - 사진까지 다 보낸 뒤에 답을 받지 못함 (UploadInterrupted.sentAll): 서버가 글을 만들고 답만 오지 못했을 수 있다.
 //   2분에 끊었어도 운영체제가 받아 둔 바이트가 뒤늦게 닿아 몇 분 뒤에 글이 생길 수 있다 (에뮬레이터에서 2분 26초 뒤)
 // - 서버 앞단(nginx)의 502, 504: 뒤의 서버가 글을 저장한 뒤에 연결이 끊겼거나, 아직 저장하는 중일 수 있다
@@ -362,13 +375,15 @@ bool uploadMaybeSaved(Object error) {
 
 // 올리지 못했을 때 단추 아래에 보일 문구 (칸 검사와 사진 크기가 아닌 실패)
 // 너무 자주 올렸으면(429) 서버의 문구를 그대로 (웹의 에러 화면과 같은 문구: 잠시 뒤에, 또는 내일 다시)
-// 올라갔을 수도 있으면 피드를 새로 받아 두니, 보고 다시 올리라고 한다 (그대로 다시 누르면 같은 글이 둘 올라갈 수 있다)
+// 올라갔을 수도 있으면 이 화면에서 다시 누르라고 한다: 같은 올리기 열쇠를 보내서 (JM-131),
+// 이미 올라갔으면 서버가 그 글의 번호를 주고 이 화면이 그 글로 바뀐다. 올라가지 않았으면 이번에 올라간다. 어느 쪽이든 글은 하나다
+// earlierMaybeSaved: 같은 열쇠로 앞서 보낸 것이 올라갔을 수도 있다. 이번 실패가 확실해도 다시 누르라고 한다 (JM-131 검토)
 // 사진을 다 보내지 못했으면 올라가지 않은 것이 확실하니 연결을 보고 다시 올리라고 한다
-String uploadFailureText(Object error) {
+String uploadFailureText(Object error, {bool earlierMaybeSaved = false}) {
   if (error is ApiException && error.tooMany && error.message != null) {
     return error.message!;
-  } else if (uploadMaybeSaved(error)) {
-    return '답을 받지 못해 글이 올라갔는지 알 수 없어요. 피드에 없으면 다시 올려 주세요.';
+  } else if (earlierMaybeSaved || uploadMaybeSaved(error)) {
+    return '답을 받지 못했어요. [올리기]를 다시 눌러 주세요. 이미 올라갔으면 그 글이 열려요.';
   } else if (error is UploadInterrupted) {
     return '사진을 다 보내지 못해 글이 올라가지 않았어요. 인터넷 연결을 확인하고 다시 올려 주세요.';
   } else {

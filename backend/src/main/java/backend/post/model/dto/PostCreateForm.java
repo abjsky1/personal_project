@@ -41,6 +41,12 @@ public class PostCreateForm {
     // 기본값은 처음부터 있던 방식(AI가 바로 확정)이다. 고르지 않고 보내도 이 값이 된다.
     private ConfirmMode confirmMode = ConfirmMode.AUTO;
 
+    // 올리기 열쇠 (JM-131, 앱만 보낸다): 앱이 사진을 고른 뒤 처음 [올리기]를 누를 때 만드는 32글자 (0 ~ 9, a ~ f, 128비트의 난수)
+    // 답을 받지 못한 올리기를 다시 보낼 때 같은 열쇠가 와서, 서버가 이미 만든 글을 알아본다 (PostService.create)
+    // 보내지 않으면(웹 글쓰기, 예전 앱) 예전처럼 올릴 때마다 새 글이다. @Pattern은 값이 없으면(null) 검사하지 않는다
+    @Pattern(regexp = "[0-9a-f]{32}" , message = "올리기 열쇠가 올바르지 않아요.")
+    private String uploadKey;
+
     // Spring이 form 값을 채울 때 setter를, JSP가 값을 다시 보여 줄 때 getter를 쓴다.
     public String getNickname(){
         return nickname;
@@ -80,6 +86,14 @@ public class PostCreateForm {
 
     public void setConfirmMode(ConfirmMode confirmMode){
         this.confirmMode = confirmMode;
+    }
+
+    public String getUploadKey(){
+        return uploadKey;
+    }
+
+    public void setUploadKey(String uploadKey){
+        this.uploadKey = uploadKey;
     }
 
     // boolean 필드의 getter는 get 대신 is로 시작하는 것이 자바의 관례다.

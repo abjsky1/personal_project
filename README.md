@@ -215,6 +215,7 @@ erDiagram
         int like_count
         int view_count
         datetime photo_approved_at "NOT_FOOD 검토"
+        varchar upload_key UK "앱의 같은 올리기는 한 번만"
     }
     food_analyses {
         bigint post_id PK, FK
