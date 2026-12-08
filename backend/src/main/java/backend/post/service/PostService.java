@@ -7,6 +7,8 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.springframework.core.task.TaskRejectedException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -100,6 +102,15 @@ public class PostService {
     // 사진 처리는 수백 ms가 걸리는데, 트랜잭션 안에서 하면 그동안 DB 연결을 붙잡고 있게 된다. (기획서 9.2절, LLM 호출과 같은 이유)
     // 그래서 사진 처리를 먼저 끝내고, DB에 저장하는 부분만 트랜잭션으로 묶는다(아래 transactionTemplate).
     public Long create(PostCreateForm form , LoginMember member){
+        // 같은 올리기가 다시 왔는지 먼저 본다 (JM-131). 앱이 답을 받지 못해 다시 보냈거나, 늦게 닿은 첫 요청이다.
+        // 그 열쇠로 만든 글이 이미 있으면 사진을 다시 만들지 않고 그 글의 번호를 준다 (처음 올렸을 때와 같은 답)
+        String uploadKey = form.getUploadKey();
+        Long alreadySaved = savedByUploadKey(uploadKey);
+        if(alreadySaved != null){
+            log.info("Same upload came again: postId={}" , alreadySaved);
+            return alreadySaved;
+        }
+
         // 사진 검사, 위치 읽기, 회전 보정, EXIF 제거, 크기 줄이기. 사진이 아니거나 너무 크면 BusinessException이 난다.
         ProcessedImage image = imageProcessor.process(form.getImage());
 
@@ -136,16 +147,34 @@ public class PostService {
         // @Transactional을 붙인 메서드를 따로 만들어 같은 클래스 안에서 부르면 트랜잭션이 걸리지 않는다.
         // (Spring은 클래스 바깥에서 들어오는 호출에만 트랜잭션을 씌우기 때문 = "self-invocation" 문제)
         // 그래서 코드로 직접 트랜잭션 범위를 정하는 TransactionTemplate을 쓴다. execute(...) 안이 트랜잭션 범위다.
-        Long postId = transactionTemplate.execute(status -> {
-            Post post = (readyGuestPost != null)
-                    ? readyGuestPost
-                    : memberPost(member , form , imageKey , thumbnailKey , metadata);
-            post.addSmallThumbnail(smallThumbnailKey);
-            Post saved = postRepository.save(post);
-            saveLocation(saved , consent , metadata);
-            foodAnalysisRepository.save(new FoodAnalysis(saved , confirmMode));
-            return saved.getId();
-        });
+        Long postId;
+        try{
+            postId = transactionTemplate.execute(status -> {
+                Post post = (readyGuestPost != null)
+                        ? readyGuestPost
+                        : memberPost(member , form , imageKey , thumbnailKey , metadata);
+                post.addSmallThumbnail(smallThumbnailKey);
+                post.addUploadKey(uploadKey);
+                Post saved = postRepository.save(post);
+                saveLocation(saved , consent , metadata);
+                foodAnalysisRepository.save(new FoodAnalysis(saved , confirmMode));
+                return saved.getId();
+            });
+        }catch(DataIntegrityViolationException | PessimisticLockingFailureException e){
+            // 같은 열쇠의 두 요청이 함께 왔다 (JM-131): 둘 다 위에서 글을 찾지 못하고 사진을 만들었고, 먼저 저장한 쪽이 이겼다.
+            // MySQL은 진 쪽의 INSERT를 이긴 쪽의 트랜잭션이 끝날 때까지 기다리게 했다가, 유일 조건(uk_posts_upload_key)에 겹친다고 거절한다
+            // 셋 이상이 함께 와서 먼저 쪽이 되돌려지면 MySQL이 교착으로 기다리던 쪽 하나를 되돌린다 (잠금 실패. 회원가입의 SignupService와 같다)
+            // → 이긴 글의 번호를 준다. 그런 글이 아직 없으면 열쇠와 상관없는 오류이거나 이긴 쪽이 아직 저장 중이라 그대로 던진다
+            //   (앱은 실패를 보이고, 다시 누르면 같은 열쇠라 그 글이 열린다)
+            // 진 쪽이 저장한 사진 파일 셋은 남는다: 서버에는 S3의 파일을 지울 권한을 주지 않았고(기획서 10절, 읽기와 쓰기만),
+            // 글이 없는 사진은 주소로 나가지 않는다 (PhotoVisibility, JM-95). 위의 "DB 저장이 실패하면"과 같은 파일이다
+            Long winner = savedByUploadKey(uploadKey);
+            if(winner == null){
+                throw e;
+            }
+            log.info("Same upload came together, the other request saved it: postId={}" , winner);
+            return winner;
+        }
 
         // 분석은 트랜잭션이 끝난(DB에 확정된) 뒤에 시작한다. 먼저 시작하면 일꾼이 아직 확정되지 않은 글을 찾지 못한다.
         startAnalysis(postId , imageKey);
@@ -164,6 +193,14 @@ public class PostService {
         PostVisibility visibility = form.getVisibility() == null ? PostVisibility.PUBLIC : form.getVisibility();
         return Post.byMember(member.id() , nickname , visibility , normalizeMemo(form.getMemo()) , imageKey , thumbnailKey ,
                 metadata.takenAt());
+    }
+
+    // 이 올리기 열쇠로 이미 만든 글의 번호 (JM-131). 열쇠가 없거나(웹 글쓰기, 예전 앱) 그런 글이 없으면 null
+    private Long savedByUploadKey(String uploadKey){
+        if(uploadKey == null){
+            return null;
+        }
+        return postRepository.findIdByUploadKey(uploadKey).orElse(null);
     }
 
     // 분석 줄이 가득 차 있어도 글 올리기는 성공시킨다. 그 글은 PENDING으로 남았다가, 몇 분 뒤 PendingAnalysisRequeuer가 다시 줄에 넣는다 (JM-110, 기획서 6.1절)

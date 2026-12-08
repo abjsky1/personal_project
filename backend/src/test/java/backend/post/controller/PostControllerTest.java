@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 import javax.imageio.ImageIO;
 
@@ -767,6 +768,37 @@ class PostControllerTest {
         mockMvc.perform(post("/posts/" + others.getId() + "/confirm").session(browser).param("pick" , "1" , "0").param("amount" , "300" , "105"))
                 .andExpect(flash().attribute("confirmError" , ErrorCode.INVALID_PASSWORD.getMessage()));
         assertThat(foodAnalysisRepository.findById(others.getId()).orElseThrow().isConfirmed()).isFalse();
+    }
+
+    // 웹 글쓰기는 올리기 열쇠(JM-131, 앱이 보낸다)를 쓰지 않는다 (JM-131 검토)
+    // 열쇠를 받아 주면, 남의 앱 글의 열쇠를 실은 요청이 그 글의 번호를 받고 그 글을 이 브라우저가 올린 글로 적어 비밀번호 없이 확정할 수 있게 된다
+    @Test
+    void 웹_글쓰기에_앱_글의_올리기_열쇠가_실려_와도_새_글이고_그_앱_글은_이_브라우저의_글이_되지_않는다() throws Exception{
+        String key = UUID.randomUUID().toString().replace("-" , "");
+        mockMvc.perform(multipart("/api/posts").file(photo)
+                .param("nickname" , "앱러")
+                .param("password" , "1234")
+                .param("confirmMode" , "USER")
+                .param("uploadKey" , key))
+                .andExpect(status().isCreated());
+        Long appPostId = postRepository.findIdByUploadKey(key).orElseThrow();
+
+        MockHttpSession browser = new MockHttpSession();
+        mockMvc.perform(multipart("/posts").file(photo).session(browser)
+                .param("nickname" , "웹러")
+                .param("password" , "5678")
+                .param("confirmMode" , "USER")
+                .param("uploadKey" , key))
+                .andExpect(status().is3xxRedirection());
+
+        // 새 글이 생겼고 열쇠는 적지 않았다
+        Post webPost = latestPost();
+        assertThat(webPost.getId()).isNotEqualTo(appPostId);
+        assertThat(webPost.getNickname()).isEqualTo("웹러");
+        assertThat(webPost.getUploadKey()).isNull();
+        // 이 브라우저가 비밀번호 없이 확정할 수 있는 글은 방금 올린 웹 글뿐이다
+        mockMvc.perform(get("/posts/" + webPost.getId()).session(browser)).andExpect(model().attribute("confirmTrusted" , true));
+        mockMvc.perform(get("/posts/" + appPostId).session(browser)).andExpect(model().attribute("confirmTrusted" , false));
     }
 
     // "내가 보고 확정"으로 올려서 분석이 끝난 글의 분석 기록을 새로 만든다

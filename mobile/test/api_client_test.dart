@@ -358,6 +358,7 @@ void main() {
         password: '1234',
         memo: '점심',
         locationConsent: true,
+        uploadKey: '0123456789abcdef0123456789abcdef',
       ),
     );
 
@@ -377,6 +378,7 @@ void main() {
         'password',
         'memo',
         'locationConsent',
+        'uploadKey',
         'image',
       ]),
     );
@@ -384,6 +386,8 @@ void main() {
     expect(parts['password']!.text, '1234');
     expect(parts['memo']!.text, '점심');
     expect(parts['locationConsent']!.text, 'true');
+    // 올리기 열쇠 (JM-131): 받은 그대로 보낸다
+    expect(parts['uploadKey']!.text, '0123456789abcdef0123456789abcdef');
     // 한글이 든 칸에는 UTF-8이라고 적는다 (서버가 글자를 바르게 읽는다)
     expect(parts['nickname']!.headers, contains('charset=utf-8'));
     // 사진은 파일 이름이 있는 칸이고, 바이트를 그대로 보낸다
@@ -407,12 +411,19 @@ void main() {
         password: '',
         memo: '',
         locationConsent: false,
+        uploadKey: '0123456789abcdef0123456789abcdef',
       ),
     );
     final parts = multipartParts(sent.single);
     expect(
       parts.keys,
-      unorderedEquals(['nickname', 'password', 'memo', 'locationConsent']),
+      unorderedEquals([
+        'nickname',
+        'password',
+        'memo',
+        'locationConsent',
+        'uploadKey',
+      ]),
     );
     expect(parts['locationConsent']!.text, 'false');
   });
@@ -453,6 +464,7 @@ void main() {
       password: '1234',
       memo: '',
       locationConsent: false,
+      uploadKey: '0123456789abcdef0123456789abcdef',
     );
 
     await expectLater(

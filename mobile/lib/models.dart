@@ -1,3 +1,4 @@
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 // 서버가 JSON으로 준 값을 담는 클래스들 (JM-90, 기획서 13절 JSON API 표)
@@ -492,6 +493,7 @@ class PostUpload {
     required this.password,
     required this.memo,
     required this.locationConsent,
+    required this.uploadKey,
   });
 
   // 고른 사진. 고르지 않았으면 null (서버가 "사진을 골라 주세요."로 답한다)
@@ -502,6 +504,9 @@ class PostUpload {
   final String memo;
   // 위치와 촬영 시각 제공 동의 (웹의 체크박스처럼 true나 false를 보낸다)
   final bool locationConsent;
+  // 올리기 열쇠 (JM-131, newUploadKey): 같은 올리기를 다시 보낼 때 같은 값을 보낸다.
+  // 서버는 이 열쇠로 이미 만든 글이 있으면 새 글을 만들지 않고 그 글의 번호를 준다 (웹 글쓰기는 보내지 않는다)
+  final String uploadKey;
 
   // 사진 밖의 글자 칸들
   Map<String, String> fields() {
@@ -510,8 +515,21 @@ class PostUpload {
       'password': password,
       'memo': memo,
       'locationConsent': '$locationConsent',
+      'uploadKey': uploadKey,
     };
   }
+}
+
+// 올리기 열쇠를 새로 만든다 (JM-131): 16바이트(128비트)의 난수를 32글자의 16진수(0 ~ 9, a ~ f)로 (서버가 받는 모양)
+// Random.secure(): 운영체제가 주는 예측할 수 없는 난수. 다른 기기, 다른 올리기의 열쇠와 겹칠 일이 없다
+// random은 테스트가 정해진 난수를 넣을 때만 쓴다
+String newUploadKey([Random? random]) {
+  final source = random ?? Random.secure();
+  final key = StringBuffer();
+  for (var i = 0; i < 16; i++) {
+    key.write(source.nextInt(256).toRadixString(16).padLeft(2, '0'));
+  }
+  return key.toString();
 }
 
 // 댓글이나 답글을 달 때 보내는 세 칸 (JM-129, 웹의 댓글 폼과 같은 칸)

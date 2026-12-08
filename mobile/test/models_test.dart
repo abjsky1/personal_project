@@ -1,10 +1,48 @@
+import 'dart:math' show Random;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jjikmuk/models.dart';
 
 import 'fake_server.dart';
 
+// 정해 둔 수를 차례로 주는 난수 (올리기 열쇠의 글자를 미리 알고 보려고)
+class _FixedRandom implements Random {
+  _FixedRandom(this.values);
+
+  final List<int> values;
+  int _next = 0;
+
+  @override
+  int nextInt(int max) {
+    // 열쇠는 한 바이트(0 ~ 255)씩 달라고 해야 한다 (nextInt(256))
+    expect(max, 256);
+    return values[_next++ % values.length];
+  }
+
+  @override
+  double nextDouble() {
+    return 0;
+  }
+
+  @override
+  bool nextBool() {
+    return false;
+  }
+}
+
 // 서버의 JSON을 클래스로 읽는다. null이 오는 칸도 본다 (JM-90, 기획서 13절 JSON API 표)
 void main() {
+  test('올리기 열쇠는 32글자의 16진수이고 만들 때마다 다르다 (JM-131)', () {
+    final keys = List.generate(100, (_) => newUploadKey());
+    expect(keys, everyElement(matches(RegExp(r'^[0-9a-f]{32}$'))));
+    expect(keys.toSet(), hasLength(100));
+    // 난수 한 바이트를 두 글자로 적는다: 0은 00, 10은 0a (앞의 0을 빠뜨리지 않는다)
+    expect(
+      newUploadKey(_FixedRandom([0, 255, 10, 1])),
+      '00ff0a0100ff0a0100ff0a0100ff0a01',
+    );
+  });
+
   test('피드 한 쪽: 카드의 값과 null 칸', () {
     final page = FeedPage.fromJson(
       feedPageJson(

@@ -17,6 +17,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Index;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 
 // 게시글 엔티티: 이 클래스 하나가 DB의 posts 테이블 하나와 짝을 이룬다.
 // ddl-auto=update 설정 덕분에, 서버가 켜질 때 JPA가 이 클래스를 보고 posts 테이블을 자동으로 만든다.
@@ -30,6 +31,8 @@ import jakarta.persistence.Table;
 // 인덱스 (member_id, id): 마이페이지의 내 글 (JM-115)
 // 인덱스 image_key, thumbnail_key, small_thumbnail_key: 사진 주소(/images/파일이름)마다 그 사진의 글을 찾는다 (JM-95, PhotoVisibility).
 //   색인이 없으면 글을 모두 훑는다: 글 10만 개에서 13 ~ 25 ms, 색인 둘이면 0.3 ms (로컬 MySQL, 기록 저장소 JM-95)
+// 유일 조건 upload_key (JM-131): 같은 올리기 열쇠의 글이 둘 생기지 않게 DB가 막는다 (아래 uploadKey)
+//   이름을 정해 둔다: ddl-auto=update는 같은 이름의 색인이 이미 있으면 넘어가서, 서버를 켤 때마다 지우고 다시 만들지 않는다
 // @DynamicUpdate: 바뀐 칸만 UPDATE에 넣는다 (JM-102). 없으면 JPA가 글을 읽었을 때의 값으로 모든 칸을 다시 쓴다
 //   → 메모를 고치는 사이에 작은 썸네일 이름이 채워지거나 조회수가 오르면, 읽었을 때의 값(빈 이름, 옛 숫자)으로 되돌려 버린다
 @Entity
@@ -40,7 +43,8 @@ import jakarta.persistence.Table;
         @Index(name = "idx_posts_thumbnail_key" , columnList = "thumbnail_key"),
         @Index(name = "idx_posts_small_thumbnail_key" , columnList = "small_thumbnail_key"),
         @Index(name = "idx_posts_member_id_id" , columnList = "member_id, id"),
-        @Index(name = "idx_posts_status_visibility_id" , columnList = "status, visibility, id")})
+        @Index(name = "idx_posts_status_visibility_id" , columnList = "status, visibility, id")} ,
+        uniqueConstraints = @UniqueConstraint(name = "uk_posts_upload_key" , columnNames = "upload_key"))
 public class Post {
 
     // @Id: 기본 키(PK) / IDENTITY: 번호는 MySQL의 AUTO_INCREMENT가 1, 2, 3...으로 매긴다.
@@ -125,6 +129,13 @@ public class Post {
     // 빈 값을 허용하는 컬럼이라 ddl-auto=update가 예전 글에는 null로 더한다 → 배포 전에 AI가 음식이 아니라고 본 글도 바로 검토 중이 된다
     private Instant photoApprovedAt;
 
+    // 올리기 열쇠 (JM-131): 앱이 사진을 고른 뒤 처음 [올리기]를 누를 때 만드는 32글자 (0 ~ 9, a ~ f)
+    // 답을 받지 못한 올리기를 다시 보내면 같은 열쇠가 온다. 그때는 새 글을 만들지 않고 이 글의 번호를 준다 (PostService.create)
+    // 웹 글쓰기와 예전 글은 비어 있다(null). 빈 값을 허용하는 컬럼이라 ddl-auto=update가 예전 글에는 null로 더하고,
+    // 유일 조건(uk_posts_upload_key)은 null끼리는 겹쳐도 된다 (MySQL은 null을 서로 같은 값으로 보지 않는다)
+    @Column(length = 32)
+    private String uploadKey;
+
     // JPA는 DB에서 읽은 값을 채울 때 빈 객체부터 만들기 때문에, 매개변수 없는 생성자가 꼭 있어야 한다.
     // protected: 우리 코드에서는 실수로 빈 게시글을 만들지 못하게 막는다.
     protected Post(){
@@ -201,6 +212,11 @@ public class Post {
     // 새 글의 작은 썸네일을 적는다 (JM-102). 예전 글의 것은 PostRepository.fillSmallThumbnail이 채운다
     public void addSmallThumbnail(String smallThumbnailKey){
         this.smallThumbnailKey = smallThumbnailKey;
+    }
+
+    // 앱이 보낸 올리기 열쇠를 적는다 (JM-131). 웹 글쓰기는 부르지 않는다
+    public void addUploadKey(String uploadKey){
+        this.uploadKey = uploadKey;
     }
 
     // 사진 검토 (JM-80): AI가 음식이 아니라고 본 글은 운영자가 확인하고 올리기 전까지 사진을 가린다.
@@ -286,5 +302,10 @@ public class Post {
 
     public PostVisibility getVisibility(){
         return visibility;
+    }
+
+    // 웹 글쓰기와 예전 글은 null
+    public String getUploadKey(){
+        return uploadKey;
     }
 }

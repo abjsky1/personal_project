@@ -113,6 +113,12 @@ public interface PostRepository extends JpaRepository<Post,Long> {
     // 번호, 상태, 공개 여부가 모두 맞는 글이 있는지 (JM-115). 댓글은 지우지 않은 공개 글에만 단다 (CommentService)
     boolean existsByIdAndStatusAndVisibility(Long id , PostStatus status , PostVisibility visibility);
 
+    // 올리기 열쇠(JM-131)로 그 글의 번호만 찾는다 → SELECT p.id FROM posts p WHERE p.upload_key = ?
+    // 앱이 답을 받지 못해 같은 올리기를 다시 보냈을 때, 이미 만든 글이 있는지 본다 (PostService.create)
+    // 지운 글도 찾는다: 같은 올리기에는 같은 답을 준다. 열쇠는 유일 조건의 색인(uk_posts_upload_key)으로 바로 찾는다
+    @Query("select p.id from Post p where p.uploadKey = :uploadKey")
+    Optional<Long> findIdByUploadKey(@Param("uploadKey") String uploadKey);
+
     // 사진을 가린 글 (JM-80): 지우지 않은 글 중 AI가 음식이 아니라고 봤고 운영자가 아직 올리지 않은 글, 최신순.
     // 기준은 Post.isPhotoHeld()와 같다. 분석 기록은 글과 번호가 같아서(FoodAnalysis의 postId) 번호로 잇는다
     @Query("select p from Post p, FoodAnalysis a where a.postId = p.id and p.status = :status"
