@@ -296,7 +296,7 @@ class _FeedPageState extends State<FeedPage> {
     }
   }
 
-  // 카드를 누르면 글 상세 화면으로 간다. 상세에서 좋아요를 누르면 이 카드의 숫자도 바꾼다 (JM-127)
+  // 카드를 누르면 글 상세 화면으로 간다. 상세에서 좋아요를 누르거나 댓글을 받으면 이 카드의 숫자도 바꾼다 (JM-127, JM-129)
   void _open(FeedPost post) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -304,9 +304,25 @@ class _FeedPageState extends State<FeedPage> {
           api: widget.api,
           postId: post.id,
           onLiked: (count) => _setLikeCount(post.id, count),
+          onCommentCount: (count) => _setCommentCount(post.id, count),
         ),
       ),
     );
+  }
+
+  // 받아 둔 글 가운데 그 번호의 카드만 댓글 수를 상세가 받은 수로 바꾼다 (JM-129)
+  // 댓글은 지울 수 있어서 수가 줄기도 한다 (좋아요와 달리 큰 쪽을 두지 않는다). 그 글이 목록에 없으면 그대로 둔다
+  void _setCommentCount(int id, int count) {
+    if (!mounted) {
+      return;
+    }
+    final index = _posts.indexWhere((post) => post.id == id);
+    if (index < 0 || _posts[index].commentCount == count) {
+      return;
+    }
+    setState(() {
+      _posts[index] = _posts[index].withCommentCount(count);
+    });
   }
 
   // 받아 둔 글 가운데 그 번호의 카드만 좋아요 수를 서버가 답한 수로 바꾼다 (다시 받지 않는다)

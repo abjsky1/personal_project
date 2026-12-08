@@ -7,10 +7,11 @@ import java.util.List;
 import backend.comment.model.entity.Comment;
 
 // 앱의 댓글 하나 (GET /api/posts/{id}/comments, JM-128, 기획서 19.2). 웹 상세의 댓글(CommentView)과 같은 댓글이다
+// 댓글이나 답글을 단 응답(201, JM-129)도 이 모양이다 (단 것 하나, replies는 빈 목록)
 // createdAt: 단 시각 (AppPostDetail과 같다: UTC의 ISO-8601, 초까지). 웹은 서버가 "M월 d일 HH:mm"으로 바꿔 보내지만, 앱은 휴대폰이 바꿔 보여 준다
 // deletedMessage: 지운 댓글이면 내용 대신 보여 줄 안내 글 (웹과 같은 글), 살아 있는 댓글이면 null. 지운 댓글은 nickname, content, createdAt이 null이다
 // replies: 이 댓글에 달린 살아 있는 답글 (오래된 순). 답글은 한 단계만이라 답글의 replies는 늘 빈 목록이다
-// 보내지 않는 값: 비밀번호 해시, 글 번호(주소에 있다), parentId(답글은 달린 댓글의 replies 안에 들어 있다)
+// 보내지 않는 값: 비밀번호 해시, 글 번호(주소에 있다), parentId(목록에서는 답글이 달린 댓글의 replies 안에 있고, 답글을 단 응답은 앱이 단 자리를 안다)
 public record AppComment(Long id , String nickname , String content , Instant createdAt , String deletedMessage ,
         List<AppComment> replies) {
 

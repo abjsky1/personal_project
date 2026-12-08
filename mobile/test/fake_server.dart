@@ -12,6 +12,8 @@ class FakeServer {
   final Map<String, http.Response> answers = {};
   // 받은 요청의 열쇠 (받은 순서)
   final List<String> received = [];
+  // 받은 요청의 본문 (received와 같은 순서, 본문이 없으면 빈 글자). 댓글 쓰기가 보낸 JSON을 본다 (JM-129)
+  final List<String> bodies = [];
   // 붙잡아 둔 답 (테스트가 Completer로 원하는 때에 돌려준다). 한 번 쓰면 지워서, 같은 열쇠의 다음 요청은 answers로 답한다
   final Map<String, Future<http.Response>> held = {};
 
@@ -28,6 +30,7 @@ class FakeServer {
           : '';
       final key = '${request.method} ${request.url.path}$query';
       received.add(key);
+      bodies.add(request.body);
       final waiting = held.remove(key);
       if (waiting != null) {
         return waiting;
@@ -35,6 +38,15 @@ class FakeServer {
       return answers[key] ?? http.Response('', 404);
     });
   }
+}
+
+// 그 열쇠로 마지막에 받은 요청의 본문을 JSON으로 읽는다 (받지 않았으면 null)
+Object? lastJsonBody(FakeServer server, String key) {
+  final index = server.received.lastIndexOf(key);
+  if (index < 0) {
+    return null;
+  }
+  return jsonDecode(server.bodies[index]);
 }
 
 // 서버처럼 Content-Type에 charset 없이 UTF-8 바이트로 보낸다 (기획서 19.2절)

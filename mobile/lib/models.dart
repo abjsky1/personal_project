@@ -101,6 +101,22 @@ class FeedPost {
       createdAt: createdAt,
     );
   }
+
+  // 댓글 수만 바꾼 같은 글. 상세에서 댓글을 달거나 지운 뒤 피드 카드의 숫자를 맞춘다 (JM-129)
+  FeedPost withCommentCount(int count) {
+    return FeedPost(
+      id: id,
+      nickname: nickname,
+      thumbnailPath: thumbnailPath,
+      photoHeld: photoHeld,
+      analysisStatus: analysisStatus,
+      totalKcal: totalKcal,
+      likeCount: likeCount,
+      commentCount: count,
+      viewCount: viewCount,
+      createdAt: createdAt,
+    );
+  }
 }
 
 // GET /api/posts/{id}의 답 (웹 글 상세에 보이는 값)
@@ -419,5 +435,24 @@ class PostComment {
           .map((reply) => PostComment.fromJson(reply as Map<String, dynamic>))
           .toList(),
     );
+  }
+}
+
+// 댓글이나 답글을 달 때 보내는 세 칸 (JM-129, 웹의 댓글 폼과 같은 칸)
+// 쓴 그대로 보낸다: 앞뒤 빈칸을 떼는 것과 길이 검사는 서버가 웹과 같은 규칙으로 한다
+class CommentInput {
+  CommentInput({
+    required this.nickname,
+    required this.password,
+    required this.content,
+  });
+
+  final String nickname;
+  // 지울 때 필요한 비밀번호 (서버는 해시로만 남긴다)
+  final String password;
+  final String content;
+
+  Map<String, String> toJson() {
+    return {'nickname': nickname, 'password': password, 'content': content};
   }
 }

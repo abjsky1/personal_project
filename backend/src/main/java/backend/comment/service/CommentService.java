@@ -41,24 +41,27 @@ public class CommentService {
     // 댓글 저장. 없거나 삭제된 글에는 달 수 없다 (POST_NOT_FOUND → 404 화면).
     @Transactional
     public Long create(Long postId , CommentCreateForm form){
-        requireActivePost(postId);
+        return saveComment(postId , form).getId();
+    }
 
-        Comment saved = save(postId , null , form);
-        log.info("Comment created: postId={}, commentId={}" , postId , saved.getId());
-        return saved.getId();
+    // 앱의 댓글 달기 (POST /api/posts/{id}/comments, JM-129). 웹과 같은 저장이고, 단 댓글을 목록의 댓글과 같은 모양으로 돌려준다
+    @Transactional
+    public AppComment createForApp(Long postId , CommentCreateForm form){
+        // 방금 단 댓글이라 답글이 없다
+        return AppComment.from(saveComment(postId , form) , List.of());
     }
 
     // 답글 저장. 답글은 한 단계만 달 수 있어서, 이 글의 살아 있는 일반 댓글에만 달린다.
     // 답글에 답글을 달거나 지운 댓글에 달려고 하면 댓글을 찾지 못한 것으로 본다 (COMMENT_NOT_FOUND → 404 화면).
     @Transactional
     public Long createReply(Long postId , Long parentId , CommentCreateForm form){
-        requireActivePost(postId);
-        commentRepository.findByIdAndPostIdAndStatusAndParentIdIsNull(parentId , postId , PostStatus.ACTIVE)
-                .orElseThrow(() -> new BusinessException(ErrorCode.COMMENT_NOT_FOUND));
+        return saveReply(postId , parentId , form).getId();
+    }
 
-        Comment saved = save(postId , parentId , form);
-        log.info("Comment reply created: postId={}, parentId={}, commentId={}" , postId , parentId , saved.getId());
-        return saved.getId();
+    // 앱의 답글 달기 (POST /api/posts/{id}/comments/{commentId}/replies, JM-129). 웹과 같은 저장과 같은 규칙이다
+    @Transactional
+    public AppComment createReplyForApp(Long postId , Long parentId , CommentCreateForm form){
+        return AppComment.from(saveReply(postId , parentId , form) , List.of());
     }
 
     // 한 글의 댓글 목록. cursor가 없으면 처음부터, 있으면 그 번호 다음 댓글부터 (오래된 순)
@@ -117,6 +120,26 @@ public class CommentService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.COMMENT_NOT_FOUND));
         comment.deleteByAdmin();
         log.info("Admin deleted comment: commentId={}, postId={}" , commentId , comment.getPostId());
+    }
+
+    // 웹과 앱이 함께 쓰는 댓글 저장: 글을 확인하고 저장한 뒤 한 줄 남긴다
+    private Comment saveComment(Long postId , CommentCreateForm form){
+        requireActivePost(postId);
+
+        Comment saved = save(postId , null , form);
+        log.info("Comment created: postId={}, commentId={}" , postId , saved.getId());
+        return saved;
+    }
+
+    // 웹과 앱이 함께 쓰는 답글 저장: 글과 달릴 댓글을 확인하고 저장한 뒤 한 줄 남긴다
+    private Comment saveReply(Long postId , Long parentId , CommentCreateForm form){
+        requireActivePost(postId);
+        commentRepository.findByIdAndPostIdAndStatusAndParentIdIsNull(parentId , postId , PostStatus.ACTIVE)
+                .orElseThrow(() -> new BusinessException(ErrorCode.COMMENT_NOT_FOUND));
+
+        Comment saved = save(postId , parentId , form);
+        log.info("Comment reply created: postId={}, parentId={}, commentId={}" , postId , parentId , saved.getId());
+        return saved;
     }
 
     private Comment save(Long postId , Long parentId , CommentCreateForm form){

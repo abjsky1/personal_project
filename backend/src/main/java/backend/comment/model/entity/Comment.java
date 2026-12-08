@@ -36,7 +36,7 @@ public class Comment {
     @Column(nullable = false)
     private Long postId;
 
-    // 답글이면 달린 댓글의 번호, 일반 댓글이면 null. 답글은 한 단계만 달 수 있다 (CommentService.createReply).
+    // 답글이면 달린 댓글의 번호, 일반 댓글이면 null. 답글은 한 단계만 달 수 있다 (CommentService.saveReply).
     // postId와 같은 이유로 객체 대신 번호만 둔다.
     private Long parentId;
 

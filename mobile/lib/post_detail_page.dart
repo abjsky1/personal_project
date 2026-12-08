@@ -8,7 +8,8 @@ import 'liked_posts.dart';
 import 'models.dart';
 import 'styles.dart';
 
-// 글 하나의 사진, 닉네임, 올린 시각, 조회수, 메모, AI 분석 결과, 좋아요 단추, 댓글 (JM-90, JM-127, JM-128, 기획서 19.1절)
+// 글 하나의 사진, 닉네임, 올린 시각, 조회수, 메모, AI 분석 결과, 좋아요 단추, 댓글과 댓글 쓰기
+// (JM-90, JM-127, JM-128, JM-129, 기획서 19.1절)
 // 웹 글 상세(posts/detail.jsp)의 휴대폰 모양을 따른다. 처음 열 때 한 번 앱 조회 기록을 보낸다 (기획서 19.3절)
 class PostDetailPage extends StatefulWidget {
   const PostDetailPage({
@@ -16,12 +17,15 @@ class PostDetailPage extends StatefulWidget {
     required this.api,
     required this.postId,
     this.onLiked,
+    this.onCommentCount,
   });
 
   final ApiClient api;
   final int postId;
   // 좋아요를 누르면 서버가 센 수를 알린다. 피드가 그 글 카드의 숫자를 맞춘다 (JM-127)
   final ValueChanged<int>? onLiked;
+  // 댓글을 받을 때마다(달거나 지운 뒤 포함) 서버가 센 댓글 수를 알린다. 피드가 그 글 카드의 숫자를 맞춘다 (JM-129)
+  final ValueChanged<int>? onCommentCount;
 
   @override
   State<PostDetailPage> createState() => _PostDetailPageState();
@@ -54,6 +58,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
   bool _moreCommentsFailed = false;
   // 댓글을 처음부터 다시 받을 때마다 1씩 올린다. 그 전에 보낸 요청의 답이 늦게 오면 버린다 (피드의 _generation과 같다)
   int _commentsGeneration = 0;
+  // 지금 받아 둔 댓글 쪽 수 (첫 쪽이 1, "댓글 더 보기"마다 1씩). 달거나 지운 뒤 이만큼 다시 받는다 (JM-129)
+  int _commentPages = 0;
+
+  // 끝까지 다시 받을 때도 한 번에 이 쪽 수(댓글 1,000개)까지만 받는다. 더 있으면 "댓글 더 보기"로 이어 받는다
+  static const int _maxCommentPages = 50;
 
   @override
   void initState() {
@@ -118,27 +127,55 @@ class _PostDetailPageState extends State<PostDetailPage> {
     }
   }
 
-  // 댓글 첫 쪽을 받는다 (JM-128). 처음 열 때, 당겨서 새로 고칠 때, 받지 못해 다시 받을 때
-  // 받은 쪽으로 처음부터 바꾼다. 받지 못했으면 false (더 새로 받는 중이라 이 답을 버릴 때는 알릴 것이 없어 true)
-  Future<bool> _loadComments() async {
+  // 댓글을 처음부터 다시 받아 받은 쪽들로 바꾼다 (JM-128, JM-129)
+  // 처음 열 때, 당겨서 새로 고칠 때, 받지 못해 다시 받을 때는 첫 쪽만 받는다
+  // 댓글을 달거나 지운 뒤에는 보던 쪽 수(pages)만큼, 끝까지(toEnd) 받을 때는 다음 쪽이 없을 때까지 받는다
+  // 받지 못했으면 false (더 새로 받는 중이라 이 답을 버릴 때는 알릴 것이 없어 true)
+  // 화면을 나간 뒤에도 불릴 수 있다 (달거나 지운 답을 기다리는 사이에 나갔을 때). 그때는 첫 쪽만 받아 피드 카드의 수만 맞춘다
+  Future<bool> _loadComments({int pages = 1, bool toEnd = false}) async {
     _commentsGeneration++;
     final generation = _commentsGeneration;
     // 받던 다음 쪽의 답은 번호가 달라져 버려지므로, 받는 중 표시와 실패 안내를 여기서 내린다
-    if (_loadingMoreComments || _moreCommentsFailed) {
+    if (mounted && (_loadingMoreComments || _moreCommentsFailed)) {
       setState(() {
         _loadingMoreComments = false;
         _moreCommentsFailed = false;
       });
     }
     try {
-      final page = await widget.api.fetchComments(widget.postId);
-      if (!mounted || generation != _commentsGeneration) {
+      // 1. 첫 쪽을 받고, 받을 쪽이 남았고 다음 쪽이 있으면 이어 받는다
+      var page = await widget.api.fetchComments(widget.postId);
+      final comments = [...page.comments];
+      var loaded = 1;
+      while (page.nextCursor != null &&
+          (toEnd || loaded < pages) &&
+          loaded < _maxCommentPages) {
+        // 그사이 처음부터 다시 받기 시작했거나 화면을 나갔으면 더 받지 않는다
+        if (!mounted || generation != _commentsGeneration) {
+          break;
+        }
+        page = await widget.api.fetchComments(
+          widget.postId,
+          cursor: page.nextCursor,
+        );
+        comments.addAll(page.comments);
+        loaded++;
+      }
+      if (generation != _commentsGeneration) {
         return true;
       }
+      // 2. 피드 카드의 댓글 수를 맞춘다 (수는 마지막에 받은 쪽의 값)
+      //    화면을 나간 뒤에 온 답이어도 알린다 (좋아요처럼. 달거나 지운 답을 기다리다 나가도 카드의 수가 맞는다)
+      widget.onCommentCount?.call(page.totalCount);
+      if (!mounted) {
+        return true;
+      }
+      // 3. 받은 쪽들로 바꾼다
       setState(() {
-        _comments = page.comments;
+        _comments = comments;
         _commentTotal = page.totalCount;
         _commentCursor = page.nextCursor;
+        _commentPages = loaded;
         _commentsFailed = false;
       });
       return true;
@@ -184,7 +221,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
       if (!mounted || generation != _commentsGeneration) {
         return;
       }
-      // 새로 고치는 동안 눌러서, 그사이 받은 첫 쪽이 끝나는 자리가 달라졌으면 이어 붙일 자리가 아니다. 버리고 단추를 다시 보인다
+      // 처음부터 다시 받는 동안(당겨서 새로 고침, 달거나 지운 뒤) 눌러서, 그사이 받은 쪽들이 끝나는 자리가 달라졌으면
+      // 이어 붙일 자리가 아니다. 버리고 단추를 다시 보인다
       if (_commentCursor != cursor) {
         setState(() {
           _loadingMoreComments = false;
@@ -195,8 +233,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
         _comments = [...?_comments, ...page.comments];
         _commentTotal = page.totalCount;
         _commentCursor = page.nextCursor;
+        _commentPages++;
         _loadingMoreComments = false;
       });
+      widget.onCommentCount?.call(page.totalCount);
     } catch (error) {
       if (!mounted || generation != _commentsGeneration) {
         return;
@@ -206,6 +246,86 @@ class _PostDetailPageState extends State<PostDetailPage> {
         _moreCommentsFailed = true;
       });
     }
+  }
+
+  // 댓글을 단다 (JM-129). 달지 못하면 오류를 그대로 던져 쓰기 칸이 까닭을 보인다
+  // 달았으면 목록을 끝까지 다시 받아 새 댓글(맨 끝)을 쓰기 칸 바로 위에 보이고, 화면을 맨 아래로 내린다
+  // (웹은 단 뒤 상세 화면을 댓글 칸 첫머리로 다시 연다. 댓글이 20개를 넘으면 새 댓글은 "댓글 더 보기" 뒤에 있다)
+  Future<void> _writeComment(CommentInput input) async {
+    try {
+      await widget.api.writeComment(widget.postId, input);
+    } catch (error) {
+      await _reloadIfUnknown(error, toEnd: true);
+      rethrow;
+    }
+    final loaded = await _reloadAfterChange(
+      '댓글을 남겼지만 목록을 새로 받지 못했어요. 당겨서 새로 고쳐 주세요.',
+      toEnd: true,
+    );
+    if (!mounted || !loaded) {
+      return;
+    }
+    // 다시 그린 뒤라야 늘어난 길이를 안다
+    // 글 목록은 화면의 기본 스크롤(PrimaryScrollController)을 쓴다. 따로 만들면 아이폰에서 위 상태 막대를 눌러 맨 위로 가는 것이 멈춘다
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final scroll = PrimaryScrollController.maybeOf(context);
+      if (scroll != null && scroll.hasClients) {
+        scroll.animateTo(
+          scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  // 답글을 단다. 달지 못하면 오류를 던져 답글 칸이 까닭을 보인다 (그사이 그 댓글이 지워졌으면 COMMENT_NOT_FOUND)
+  // 달았으면 보던 만큼 다시 받아 새 답글을 그 댓글의 답글 끝에 보인다
+  Future<void> _writeReply(int parentId, CommentInput input) async {
+    try {
+      await widget.api.writeReply(widget.postId, parentId, input);
+    } catch (error) {
+      await _reloadIfUnknown(error);
+      rethrow;
+    }
+    await _reloadAfterChange('답글을 남겼지만 목록을 새로 받지 못했어요. 당겨서 새로 고쳐 주세요.');
+  }
+
+  // 답을 받지 못한 쓰기(시간 초과, 끊긴 연결)는 서버에 남았을 수도 있다. 다시 남기기 전에 볼 수 있게 목록을 다시 받는다
+  // 서버가 답한 실패(ApiException)는 남지 않았으니 받지 않는다. 받지 못해도 따로 알리지 않는다 (칸이 까닭을 보인다)
+  Future<void> _reloadIfUnknown(Object error, {bool toEnd = false}) async {
+    if (error is ApiException) {
+      return;
+    }
+    await _loadComments(
+      pages: _commentPages,
+      toEnd: toEnd || _commentCursor == null,
+    );
+  }
+
+  // 댓글이나 답글을 지운다. 비밀번호가 틀렸거나 지우지 못하면 오류를 던져 삭제 칸이 까닭을 보인다
+  // 지웠으면 보던 만큼 다시 받는다 (답글이 남은 댓글은 서버가 "작성자에 의해 삭제된 댓글입니다."로 자리를 남긴다)
+  Future<void> _deleteComment(int commentId, String password) async {
+    await widget.api.deleteComment(widget.postId, commentId, password);
+    await _reloadAfterChange('지웠지만 목록을 새로 받지 못했어요. 당겨서 새로 고쳐 주세요.');
+  }
+
+  // 달거나 지운 뒤 댓글을 처음부터 보던 쪽 수만큼 다시 받는다. 끝까지 보고 있었으면 끝까지 받는다
+  // 목록을 고쳐 쓰지 않고 서버에서 다시 받는 까닭: 지운 댓글을 남길지, 수가 얼마인지는 서버가 정한다 (그사이 다른 사람이 단 것도 보인다)
+  // 받지 못하면 보던 목록을 두고 알린다. 달거나 지운 것은 서버에 이미 됐으니 칸에는 실패로 알리지 않는다
+  Future<bool> _reloadAfterChange(String failText, {bool toEnd = false}) async {
+    final loaded = await _loadComments(
+      pages: _commentPages,
+      toEnd: toEnd || _commentCursor == null,
+    );
+    if (mounted && !loaded) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(failText)));
+    }
+    return loaded;
   }
 
   // 이 휴대폰에서 이 글에 좋아요를 눌렀는지 정한다 (JM-127). 정하기 전에는 단추를 누를 수 없다
@@ -358,8 +478,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
             liked: _liked == true,
             onPressed: _liked == false && !_liking ? _like : null,
           ),
-          // 6. 댓글 (JM-128, 웹처럼 좋아요 단추 아래). 이번 조각은 보기만 한다
+          // 6. 댓글과 쓰기 칸 (JM-128, JM-129, 웹처럼 좋아요 단추 아래)
+          // key: 위의 메모가 새로 생기거나 없어져 자리가 바뀌어도 쓰던 칸을 잃지 않고 같은 칸으로 찾게 한다
           CommentSection(
+            key: const ValueKey('comments'),
             comments: _comments,
             totalCount: _commentTotal,
             failed: _commentsFailed,
@@ -368,6 +490,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
             moreFailed: _moreCommentsFailed,
             onRetry: _retryComments,
             onMore: _loadMoreComments,
+            onWrite: _writeComment,
+            onReply: _writeReply,
+            onDelete: _deleteComment,
           ),
         ],
       ),

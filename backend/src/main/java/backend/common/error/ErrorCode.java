@@ -21,6 +21,8 @@ public enum ErrorCode {
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED , "지원하지 않는 요청 방식입니다."),
     // 413: 업로드한 파일이 너무 큼 (application.properties의 max-file-size)
     FILE_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE , "사진은 10MB까지 올릴 수 있습니다."),
+    // 413: 앱 API의 요청 본문이 한도(64KB)를 넘음 (ApiBodyLimitInterceptor, JM-129)
+    REQUEST_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE , "요청 내용이 너무 큽니다."),
     // 500: 서버 코드에서 예상하지 못한 예외가 남 (원인은 사용자에게 보내지 않고 로그로만 남긴다)
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR , "서버에 문제가 생겼습니다. 잠시 후 다시 시도해 주세요."),
 
