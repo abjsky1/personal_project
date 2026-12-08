@@ -15,6 +15,8 @@
 	     사진 주소를 쓰지 않아서 페이지 소스에도 남지 않는다. 자리는 썸네일과 같은 정사각형이다 (app.css의 .photo-held) --%>
 	<%-- 나만 보기 글 (JM-115): 사진 왼쪽 위에 "나만 보기". 내 글 격자에만 나온다 (피드와 검색에는 나만 보기 글이 없다) --%>
 	<c:if test="${post.privatePost}"><span class="card-private">나만 보기</span></c:if>
+	<%-- 끼니 (JM-51, 회원의 글): 사진 왼쪽 아래에 작게. 공개 값이라 피드와 검색에도 나온다. 비회원의 글은 없다 --%>
+	<c:if test="${not empty post.meal}"><span class="card-meal">${post.meal.label}</span></c:if>
 	<c:choose>
 		<c:when test="${post.photoHeld}"><span class="photo-held card-held">관리자가 사진을 검토 중입니다</span></c:when>
 		<c:when test="${empty post.smallThumbnailUrl}"><img src="${post.thumbnailUrl}" alt="음식 사진" loading="lazy"></c:when>

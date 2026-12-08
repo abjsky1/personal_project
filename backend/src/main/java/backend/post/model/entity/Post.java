@@ -1,6 +1,7 @@
 package backend.post.model.entity;
 
 import java.time.Instant;
+import java.time.LocalDate;
 
 import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.DynamicUpdate;
@@ -8,6 +9,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import backend.analysis.model.entity.AnalysisStatus;
+import backend.post.model.vo.MealDay;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -29,6 +31,7 @@ import jakarta.persistence.UniqueConstraint;
 // 인덱스 (status, visibility, id): 피드는 공개 글만 센다 (JM-115). (status, id)만으로는 전체 쪽 수를 세는 COUNT가 글마다 줄을 읽어서
 //   글 10만 개에서 12.9 ms가 91.4 ms가 됐다. 이 색인이면 색인만 읽고 13.2 ms (로컬 MySQL, 기록 저장소 JM-115)
 // 인덱스 (member_id, id): 마이페이지의 내 글 (JM-115)
+// 인덱스 (member_id, eaten_on): 마이페이지의 내 기록, 한 회원의 하루 글 (JM-51). 색인 끝에 글 번호가 함께 있어서 번호 순으로 읽는다
 // 인덱스 image_key, thumbnail_key, small_thumbnail_key: 사진 주소(/images/파일이름)마다 그 사진의 글을 찾는다 (JM-95, PhotoVisibility).
 //   색인이 없으면 글을 모두 훑는다: 글 10만 개에서 13 ~ 25 ms, 색인 둘이면 0.3 ms (로컬 MySQL, 기록 저장소 JM-95)
 // 유일 조건 upload_key (JM-131): 같은 올리기 열쇠의 글이 둘 생기지 않게 DB가 막는다 (아래 uploadKey)
@@ -43,7 +46,8 @@ import jakarta.persistence.UniqueConstraint;
         @Index(name = "idx_posts_thumbnail_key" , columnList = "thumbnail_key"),
         @Index(name = "idx_posts_small_thumbnail_key" , columnList = "small_thumbnail_key"),
         @Index(name = "idx_posts_member_id_id" , columnList = "member_id, id"),
-        @Index(name = "idx_posts_status_visibility_id" , columnList = "status, visibility, id")} ,
+        @Index(name = "idx_posts_status_visibility_id" , columnList = "status, visibility, id"),
+        @Index(name = "idx_posts_member_id_eaten_on" , columnList = "member_id, eaten_on")} ,
         uniqueConstraints = @UniqueConstraint(name = "uk_posts_upload_key" , columnNames = "upload_key"))
 public class Post {
 
@@ -74,6 +78,16 @@ public class Post {
     @ColumnDefault("'PUBLIC'")
     @Column(nullable = false , length = 10)
     private PostVisibility visibility;
+
+    // 끼니와 먹은 날 (JM-51): 회원의 글에만 있다. 비회원의 글은 비어 있다(null)
+    // 끼니는 공개 (피드 카드와 글 화면), 먹은 날은 내 기록에만 쓴다. 올릴 때 시각으로 미리 골라지고 글쓴 회원이 고친다 (MealDay)
+    // 빈 값을 허용하는 칸이라 ddl-auto=update가 예전 글에는 null로 더한다. 예전 회원의 글은 MemberMealFiller가 채운다
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(length = 12)
+    private Meal meal;
+
+    private LocalDate eatenOn;
 
     // 메모는 선택이라 비어 있을 수 있다 (nullable 기본값이 true)
     @Column(length = 300)
@@ -154,12 +168,14 @@ public class Post {
         this.createdAt = Instant.now();
     }
 
-    // 회원의 글 (JM-115): 닉네임은 그 회원의 닉네임, 비밀번호는 없다
-    public static Post byMember(Long memberId , String nickname , PostVisibility visibility , String memo , String imageKey , String thumbnailKey ,
-            Instant photoTakenAt){
+    // 회원의 글 (JM-115): 닉네임은 그 회원의 닉네임, 비밀번호는 없다. 끼니와 먹은 날이 있다 (JM-51)
+    public static Post byMember(Long memberId , String nickname , PostVisibility visibility , MealDay mealDay , String memo , String imageKey ,
+            String thumbnailKey , Instant photoTakenAt){
         Post post = new Post(nickname , MEMBER_POST_PASSWORD , memo , imageKey , thumbnailKey , photoTakenAt);
         post.memberId = memberId;
         post.visibility = visibility;
+        post.meal = mealDay.meal();
+        post.eatenOn = mealDay.eatenOn();
         return post;
     }
 
@@ -302,6 +318,15 @@ public class Post {
 
     public PostVisibility getVisibility(){
         return visibility;
+    }
+
+    // 비회원의 글과 끼니를 채우기 전의 예전 회원 글은 null
+    public Meal getMeal(){
+        return meal;
+    }
+
+    public LocalDate getEatenOn(){
+        return eatenOn;
     }
 
     // 웹 글쓰기와 예전 글은 null

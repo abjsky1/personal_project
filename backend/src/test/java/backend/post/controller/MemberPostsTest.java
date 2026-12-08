@@ -51,6 +51,7 @@ import backend.post.model.entity.Post;
 import backend.post.model.entity.PostStatus;
 import backend.post.model.entity.PostVisibility;
 import backend.post.model.repository.PostRepository;
+import backend.post.model.vo.MealDay;
 import backend.post.service.PostService;
 import backend.userevent.model.vo.Requester;
 import jakarta.persistence.EntityManager;
@@ -350,6 +351,9 @@ class MemberPostsTest {
         Post openAfter = reload(open);
         assertThat(openAfter.getStatus()).isEqualTo(PostStatus.ACTIVE);
         assertThat(openAfter.getMemberId()).isNull();
+        // 먹은 날(그 회원만 보던 값)도 비우고, 공개였던 끼니는 남긴다 (JM-51)
+        assertThat(openAfter.getEatenOn()).isNull();
+        assertThat(openAfter.getMeal()).isNotNull();
         // 남는 공개 글은 탈퇴한 뒤에 아무도 지울 수 없어서 (동의를 거둘 길이 없어서) 위치를 같이 지운다. 남의 글 위치는 그대로
         assertThat(postLocationRepository.findById(open.getId())).isEmpty();
         assertThat(postLocationRepository.findById(guest.getId())).isPresent();
@@ -378,7 +382,7 @@ class MemberPostsTest {
 
     // 사진 파일까지 저장한 회원의 글과 분석 기록 (분석 중)
     private Post saveMemberPost(Member member , PostVisibility visibility){
-        Post post = Post.byMember(member.getId() , member.getNickname() , visibility , null , imageStorage.saveJpeg(TestImages.jpeg(40 , 40)) ,
+        Post post = Post.byMember(member.getId() , member.getNickname() , visibility , MealDay.guess(Instant.now()) , null , imageStorage.saveJpeg(TestImages.jpeg(40 , 40)) ,
                 imageStorage.saveJpeg(TestImages.jpeg(20 , 20)) , null);
         Post saved = postRepository.saveAndFlush(post);
         foodAnalysisRepository.saveAndFlush(new FoodAnalysis(saved));

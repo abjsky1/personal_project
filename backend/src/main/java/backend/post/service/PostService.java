@@ -1,6 +1,7 @@
 package backend.post.service;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -41,16 +42,19 @@ import backend.post.model.dto.AppPostCard;
 import backend.post.model.dto.AppPostDetail;
 import backend.post.model.dto.FeedFilter;
 import backend.post.model.dto.FeedPage;
+import backend.post.model.dto.MyDay;
 import backend.post.model.dto.PostCreateForm;
 import backend.post.model.dto.PostSummary;
 import backend.post.model.dto.SearchResult;
 import backend.post.model.entity.AppPostView;
+import backend.post.model.entity.Meal;
 import backend.post.model.entity.Post;
 import backend.post.model.entity.PostStatus;
 import backend.post.model.entity.PostVisibility;
 import backend.post.model.repository.AppPostViewRepository;
 import backend.post.model.repository.PostFilterQuery;
 import backend.post.model.repository.PostRepository;
+import backend.post.model.vo.MealDay;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -191,8 +195,20 @@ public class PostService {
             return new BusinessException(ErrorCode.FORM_EXPIRED);
         });
         PostVisibility visibility = form.getVisibility() == null ? PostVisibility.PUBLIC : form.getVisibility();
-        return Post.byMember(member.id() , nickname , visibility , normalizeMemo(form.getMemo()) , imageKey , thumbnailKey ,
-                metadata.takenAt());
+        return Post.byMember(member.id() , nickname , visibility , chosenMealDay(form) , normalizeMemo(form.getMemo()) , imageKey ,
+                thumbnailKey , metadata.takenAt());
+    }
+
+    // 회원이 고른 끼니와 먹은 날 (JM-51). 화면은 늘 미리 골라서 보내고, 틀린 값은 Controller가 먼저 돌려보낸다 (MealFields)
+    // 비어 있으면 (이 칸을 모르는 예전 화면이 열려 있던 경우) 지금 시각으로 고른다. 먹은 날이 고를 수 없는 날이어도 그렇다
+    private static MealDay chosenMealDay(PostCreateForm form){
+        MealDay guess = MealDay.guess(Instant.now());
+        Meal meal = Meal.parse(form.getMeal());
+        LocalDate day = MealDay.parseDay(form.getEatenOn());
+        if(day == null || !MealDay.isAllowed(day , MealDay.today())){
+            day = guess.eatenOn();
+        }
+        return new MealDay(meal == null ? guess.meal() : meal , day);
     }
 
     // 이 올리기 열쇠로 이미 만든 글의 번호 (JM-131). 열쇠가 없거나(웹 글쓰기, 예전 앱) 그런 글이 없으면 null
@@ -518,6 +534,35 @@ public class PostService {
                 && postRepository.changeVisibility(id , viewerId , visibility , PostStatus.ACTIVE) == 1){
             log.info("Post visibility changed: postId={}, visibility={}" , id , visibility);
         }
+    }
+
+    // 끼니와 먹은 날 고치기 (JM-51): 글쓴 회원만. 비회원의 글은 끼니가 없다
+    // 공개 바꾸기처럼, 아직 이 회원의 살아 있는 글일 때만 바꾸는 UPDATE 한 문장으로 쓴다 (읽은 뒤 다른 기기에서 탈퇴할 수 있다)
+    // 먹은 날은 오늘부터 1년 전까지만 고른다. 다만 글의 지금 날짜 그대로면 받는다 (1년이 지난 글도 날짜는 두고 끼니만 고칠 수 있게).
+    // 고를 수 없는 날이면 바꾸지 않고 false
+    @Transactional
+    public boolean changeMealDay(Long id , MealDay mealDay , Long viewerId){
+        Post post = findVisiblePost(id , viewerId);
+        if(!post.isOwnedBy(viewerId)){
+            log.warn("Not post owner: postId={}" , id);
+            throw new BusinessException(ErrorCode.NOT_POST_OWNER);
+        }
+        if(!MealDay.isAllowed(mealDay.eatenOn() , MealDay.today()) && !mealDay.eatenOn().equals(post.getEatenOn())){
+            return false;
+        }
+        if(postRepository.changeMealDay(id , viewerId , mealDay.meal() , mealDay.eatenOn() , PostStatus.ACTIVE) == 1){
+            log.info("Post meal changed: postId={}" , id);
+        }
+        return true;
+    }
+
+    // 마이페이지의 내 기록 (JM-51, 기획서 20.5): 이 회원이 이날 먹은 글(지우지 않은 것, 공개와 나만 보기 모두)과 분석 기록
+    // 쿼리 둘: 그날의 글 (색인 member_id, eaten_on), 그 글들의 분석 기록. 합계는 MyDay가 계산한다 (저장하지 않는다)
+    @Transactional(readOnly = true)
+    public MyDay getMyDay(Long memberId , LocalDate day){
+        List<Post> posts = postRepository.findByMemberIdAndStatusAndEatenOnOrderByIdAsc(memberId , PostStatus.ACTIVE , day);
+        Map<Long,FoodAnalysis> analyses = posts.isEmpty() ? Map.of() : analysesOf(posts.stream().map(Post::getId).toList());
+        return MyDay.of(day , MealDay.currentDay() , posts , analyses);
     }
 
     // 운영자 삭제 (관리자 API). 비밀번호 확인 없이 상태를 DELETED_BY_ADMIN으로 바꾸고, 위치 정보는 작성자 삭제 때와 같이 완전히 지운다.

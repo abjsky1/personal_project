@@ -8,6 +8,7 @@ import java.time.format.DateTimeFormatter;
 
 import backend.analysis.model.entity.AnalysisStatus;
 import backend.analysis.model.entity.FoodAnalysis;
+import backend.post.model.entity.Meal;
 import backend.post.model.entity.Post;
 
 // 목록 화면에 글 하나를 보여 줄 때 필요한 값만 담는 객체 (DTO)
@@ -25,6 +26,8 @@ import backend.post.model.entity.Post;
 // memberId: 회원의 글이면 그 회원의 번호, 비회원의 글이면 null (JM-115). 글쓴 회원인지 Controller가 견준다. 화면에 적지 않는다
 // privatePost: 나만 보기 글인지 (JM-115). 내 글 격자와 관리자 화면에 "나만 보기"로 보인다
 // passwordPost: 글 비밀번호로 고치고 지우는 글인지 (비회원의 글, JM-115). 회원의 글과, 탈퇴로 회원 번호가 비워진 글은 false라 비밀번호 칸을 보이지 않는다
+// meal: 끼니 (JM-51, 공개). 피드 카드와 글 화면에 작게 보인다. 비회원의 글은 null
+// eatenOn: 먹은 날 (JM-51). 글쓴 회원만 본다: 글 화면의 끼니와 날짜 고치기 칸에만 쓴다 (남에게 보이는 화면에 적지 않는다)
 public record PostSummary(
         Long id ,
         String nickname ,
@@ -43,7 +46,9 @@ public record PostSummary(
         boolean photoHeld ,
         Long memberId ,
         boolean privatePost ,
-        boolean passwordPost) {
+        boolean passwordPost ,
+        Meal meal ,
+        LocalDate eatenOn) {
 
     private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
 
@@ -77,7 +82,9 @@ public record PostSummary(
                 post.isPhotoHeld(analysis == null ? null : analysis.getStatus()) ,
                 post.getMemberId() ,
                 post.isPrivate() ,
-                post.hasPassword());
+                post.hasPassword() ,
+                post.getMeal() ,
+                post.getEatenOn());
     }
 
     // 회원의 글인지 (JSP에서 ${post.memberPost}). 이름을 record의 칸처럼 짓는다: JSP는 record에서 isXxx()를 찾지 않는다

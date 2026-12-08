@@ -3,6 +3,7 @@ package backend.post.controller;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
@@ -40,7 +41,9 @@ import backend.post.model.dto.PostCreateForm;
 import backend.post.model.dto.PostMemoForm;
 import backend.post.model.dto.PostSummary;
 import backend.post.model.dto.SearchResult;
+import backend.post.model.entity.Meal;
 import backend.post.model.entity.PostVisibility;
+import backend.post.model.vo.MealDay;
 import backend.post.service.PostService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -145,9 +148,17 @@ public class PostController {
     // 글쓰기 화면
     // 빈 form 객체를 넘겨 두면, JSP의 입력칸들이 이 객체와 연결된다.
     // 로그인한 회원이면 닉네임과 비밀번호 칸 대신 공개와 나만 보기를 고른다 (JM-115). 그 form에 넣을 CSRF 값도 준비한다
+    // 회원이면 끼니와 먹은 날을 지금 시각으로 미리 골라 둔다 (JM-51). 사진을 고르면 화면의 script가 사진의 찍은 시각으로 다시 고른다
     @GetMapping("/posts/new")
     public String newForm(Model model , HttpServletRequest request , HttpServletResponse response){
-        model.addAttribute("form" , new PostCreateForm());
+        PostCreateForm form = new PostCreateForm();
+        if(LoginMemberInterceptor.loginMemberOf(request) != null){
+            MealDay guess = MealDay.guess(Instant.now());
+            form.setMeal(guess.meal().name());
+            form.setEatenOn(guess.eatenOn().toString());
+            addMealChoices(model);
+        }
+        model.addAttribute("form" , form);
         issueFormTokenIfMember(request , response);
         return "posts/new";
     }
@@ -159,7 +170,7 @@ public class PostController {
     // 회원이면 (JM-115) 로그인한 닉네임으로 올리고 비밀번호가 없다. 닉네임과 비밀번호 칸의 검사는 비회원일 때만 한다
     @PostMapping("/posts")
     public String create(@Valid @ModelAttribute("form") PostCreateForm form , BindingResult bindingResult , HttpServletRequest request ,
-            HttpServletResponse response){
+            HttpServletResponse response , Model model){
         // 웹 글쓰기는 올리기 열쇠(JM-131, 앱이 보낸다)를 쓰지 않는다. 손으로 만든 요청이 실어 와도 버린다 (JM-131 검토)
         // → 남의 글의 열쇠로 그 글의 번호를 받아, 아래에서 이 브라우저가 올린 글로 적는 일이 없다. 웹은 늘 새 글이다
         // (모양이 틀린 열쇠는 위의 검사에 걸려 글쓰기 화면이 다시 나온다. 화면에 열쇠 칸이 없어 문구는 보이지 않는다)
@@ -172,6 +183,13 @@ public class PostController {
             new SpringValidatorAdapter(validator).validate(form , bindingResult , PostCreateForm.Guest.class);
             // 비회원은 회원이 쓰는 닉네임을 쓰지 못한다 (JM-114)
             memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
+        }
+        else{
+            // 끼니와 먹은 날 (JM-51): 틀린 값이면 그 칸 아래에 문구
+            MealFields.rejectIfInvalid(form.getMeal() , form.getEatenOn() , bindingResult);
+            addMealChoices(model);
+            // 검사에 걸려 다시 보여 줄 때: 칸에 회원이 보낸 끼니와 날짜가 있으니 화면의 script가 사진의 시각으로 바꾸지 않게 (posts/new.jsp)
+            model.addAttribute("mealKept" , true);
         }
 
         // 어긋난 칸이 있으면 저장하지 않고 글쓰기 화면을 다시 보여 준다. (입력한 닉네임, 메모는 그대로 남고, 각 칸 아래에 메시지가 나온다)
@@ -224,14 +242,21 @@ public class PostController {
         boolean owner = post.isOwnedBy(viewerId);
         model.addAttribute("post" , post);
         model.addAttribute("owner" , owner);
+        if(owner){
+            // 끼니와 날짜 고치기 칸 (JM-51)
+            addMealChoices(model);
+        }
         model.addAttribute("analysis" , foodAnalysisService.getView(id));
         // 이 글을 방금 올린 브라우저인지 (JM-74). 그러면 화면이 확정 칸을 펼쳐서 보여 주고 비밀번호 칸을 빼 준다.
         // 회원의 글은 글쓴 회원이면 같다 (JM-115)
         model.addAttribute("confirmTrusted" , owner || (post.passwordPost() && isUploader(request , id)));
         issueFormTokenIfMember(request , response);
-        if(post.privatePost()){
-            // 나만 보기 글: 댓글을 받지 않고 보여 주지도 않는다. 화면을 브라우저에 남기지 않는다 (함께 쓰는 PC에서 로그아웃한 뒤 뒤로 가기)
+        if(owner || post.privatePost()){
+            // 글쓴이가 보는 화면(먹은 날과 고치기 칸이 있다, JM-51)과 나만 보기 글은 브라우저에 남기지 않는다 (함께 쓰는 PC에서 로그아웃한 뒤 뒤로 가기)
             response.setHeader(HttpHeaders.CACHE_CONTROL , CacheControl.noStore().getHeaderValue());
+        }
+        if(post.privatePost()){
+            // 나만 보기 글: 댓글을 받지 않고 보여 주지도 않는다
             return "posts/detail";
         }
         model.addAttribute("comments" , commentService.getComments(id , commentCursor));
@@ -247,6 +272,24 @@ public class PostController {
     @PostMapping("/posts/{id}/visibility")
     public String changeVisibility(@PathVariable Long id , @RequestParam PostVisibility visibility , HttpServletRequest request){
         postService.changeVisibility(id , visibility , formMemberId(request));
+        return "redirect:/posts/" + id;
+    }
+
+    // 끼니와 먹은 날 고치기 (JM-51): 글쓴 회원만. 고친 뒤 그 글로 돌아간다
+    // 칸이 비었거나 틀리면 고치지 않고, 칸을 펼친 채로 문구를 보여 준다 (mealError, 메모 수정과 같은 방식)
+    @PostMapping("/posts/{id}/meal")
+    public String changeMeal(@PathVariable Long id , @RequestParam(required = false) String meal ,
+            @RequestParam(required = false) String eatenOn , HttpServletRequest request , RedirectAttributes redirectAttributes){
+        Long memberId = formMemberId(request);
+        String problem = MealFields.problemOf(meal , eatenOn);
+        if(problem == null && !postService.changeMealDay(id , new MealDay(Meal.parse(meal) , MealDay.parseDay(eatenOn)) , memberId)){
+            problem = MealFields.DAY_RANGE_MESSAGE;
+        }
+        if(problem != null){
+            redirectAttributes.addFlashAttribute("mealError" , problem);
+            // #post-meal: 돌아간 화면에서 끼니와 날짜 칸 자리로 바로 내려간다 (메모 수정의 #memo-edit처럼)
+            return "redirect:/posts/" + id + "#post-meal";
+        }
         return "redirect:/posts/" + id;
     }
 
@@ -404,6 +447,13 @@ public class PostController {
     private Long formMemberId(HttpServletRequest request){
         LoginMember member = formMember(request);
         return member == null ? null : member.id();
+    }
+
+    // 끼니 칸과 먹은 날 칸의 고를 수 있는 값 (JM-51): 끼니 다섯, 오늘(가장 늦은 날)과 1년 전(가장 이른 날)
+    private static void addMealChoices(Model model){
+        model.addAttribute("meals" , Meal.values());
+        model.addAttribute("today" , MealDay.today().toString());
+        model.addAttribute("firstDay" , MealDay.today().minusDays(MealDay.MAX_DAYS_BACK).toString());
     }
 
     // 로그인한 회원이 보는 화면이면 form에 넣을 CSRF 값을 준비한다 (${csrf}). 비회원에게는 쿠키를 더 주지 않는다

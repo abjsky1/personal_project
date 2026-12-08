@@ -33,7 +33,8 @@
 		<div>
 			<%-- 조회수 (JM-72): 사람이 이 화면을 열 때마다 1 오른다. 댓글을 쓰고 돌아온 화면, 봇은 세지 않는다 (PostController) --%>
 			<%-- 나만 보기 글 (JM-115): 글쓴 회원에게만 보이는 글이라 조회수 대신 "나만 보기"를 둔다 (조회수를 세지 않는다) --%>
-			<p class="meta"><strong><c:out value="${post.nickname}" /></strong><span><c:out value="${post.createdAt}" /></span><c:choose><c:when test="${post.privatePost}"><span class="private-tag">나만 보기</span></c:when><c:otherwise><span>조회 ${post.viewCount}</span></c:otherwise></c:choose></p>
+			<%-- 끼니 (JM-51, 회원의 글): 올린 때 다음에. 먹은 날은 남에게 보이지 않는다 (글쓴 회원은 아래 "끼니와 날짜"에서 본다) --%>
+			<p class="meta"><strong><c:out value="${post.nickname}" /></strong><span><c:out value="${post.createdAt}" /></span><c:if test="${not empty post.meal}"><span class="meal-tag">${post.meal.label}</span></c:if><c:choose><c:when test="${post.privatePost}"><span class="private-tag">나만 보기</span></c:when><c:otherwise><span>조회 ${post.viewCount}</span></c:otherwise></c:choose></p>
 			<%-- id="memo-text": 메모 수정 칸이 펼쳐져 있는 동안 아래 script가 이 글자를 숨긴다 --%>
 			<c:if test="${not empty post.memo}">
 				<p class="memo" id="memo-text"><c:out value="${post.memo}" /></p>
@@ -88,6 +89,34 @@
 						</c:if>
 					</form>
 				</details>
+
+				<%-- 끼니와 날짜 (JM-51): 글쓴 회원만. 끼니 다섯 가운데 하나와 먹은 날 (1년 전부터 오늘까지)
+				     mealError: 칸이 틀렸을 때 Controller가 redirect하면서 넘긴 문구 (한 번만). 그때는 칸을 펼친 채로 보여 준다
+				     끼니를 채우기 전의 예전 글(끼니가 비어 있음)은 아무것도 골라져 있지 않다 --%>
+				<c:if test="${owner}">
+					<details class="post-meal" id="post-meal" name="post-action"<c:if test="${not empty mealError}"> open</c:if>>
+						<summary>끼니와 날짜<c:if test="${not empty post.eatenOn}"> (<c:out value="${post.meal.label}" />, ${post.eatenOn.monthValue}월 ${post.eatenOn.dayOfMonth}일)</c:if></summary>
+						<form class="post-meal-form" action="/posts/${post.id}/meal" method="post">
+							<c:if test="${not empty csrf}"><input type="hidden" name="_csrf" value="${csrf}"></c:if>
+							<fieldset class="choice meal-choice">
+								<legend class="sr-only">끼니</legend>
+								<c:forEach var="meal" items="${meals}">
+									<label class="checkbox"><input type="radio" name="meal" value="${meal}"<c:if test="${post.meal == meal}"> checked</c:if>> ${meal.label}</label>
+								</c:forEach>
+							</fieldset>
+							<%-- 가장 이른 날: 1년 전. 1년이 지난 글이면 그 글의 날짜 (날짜는 그대로 두고 끼니만 고칠 수 있게. 서버도 그 날짜는 받는다)
+							     날짜 글자("2026-12-09")는 글자끼리 비교해도 날짜 차례와 같다 --%>
+							<c:set var="mealMin" value="${firstDay}" />
+							<c:if test="${not empty post.eatenOn and post.eatenOn.toString() lt firstDay}"><c:set var="mealMin" value="${post.eatenOn}" /></c:if>
+							<input type="date" name="eatenOn" value="${post.eatenOn}" min="${mealMin}" max="${today}" aria-label="먹은 날" required>
+							<button type="submit">저장</button>
+							<p class="hint">끼니는 피드에도 보이고, 먹은 날은 마이페이지의 내 기록에만 써요.</p>
+							<c:if test="${not empty mealError}">
+								<p class="error"><c:out value="${mealError}" /></p>
+							</c:if>
+						</form>
+					</details>
+				</c:if>
 
 				<%-- 공개 바꾸기 (JM-115): 글쓴 회원만. 나만 보기 글이면 공개로, 공개 글이면 나만 보기로 바꾼다 --%>
 				<c:if test="${owner}">
