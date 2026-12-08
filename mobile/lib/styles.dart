@@ -37,6 +37,10 @@ class AppColors {
   static const Color likeText = Color(0xFF444444);
   // 누른 뒤의 테두리, 글자, 채운 하트 (웹의 .like-button.liked)
   static const Color liked = Color(0xFFD6455D);
+  // 오류 문구와 지우기 단추 (웹의 .error, button.danger, JM-129)
+  static const Color danger = Color(0xFFC62828);
+  // 입력 칸의 테두리 (웹은 브라우저 기본 테두리라 크롬의 기본 색, JM-129)
+  static const Color inputBorder = Color(0xFF767676);
 }
 
 // 숫자마다 폭이 같은 글꼴 모양 (웹의 font-variant-numeric: tabular-nums)

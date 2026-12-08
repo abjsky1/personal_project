@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 // 상세 화면의 댓글 입력 form에서 보낸 값을 받는 클래스 (PostCreateForm과 같은 방식)
+// 앱의 댓글 쓰기 API(JM-129)도 같은 세 칸을 JSON으로 받아 이 클래스에 담는다 (같은 검사, 같은 문구)
 // 글자 수 규칙은 기획서 5절: 닉네임 20자, 비밀번호 4~20자, 내용 500자
 public class CommentCreateForm {
 

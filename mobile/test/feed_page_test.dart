@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:jjikmuk/api_client.dart';
+import 'package:jjikmuk/comment_forms.dart';
 import 'package:jjikmuk/common_widgets.dart';
 import 'package:jjikmuk/feed_page.dart';
 import 'package:jjikmuk/formats.dart';
@@ -596,4 +597,120 @@ void main() {
       expect(statsLabeled('좋아요 7, 댓글 1, 조회 11'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    '상세에서 댓글을 달거나 지우고 돌아오면 그 글 카드의 댓글 수만 바뀐다 (피드를 다시 받지 않는다, JM-129)',
+    (tester) async {
+      final server = await showFeedForLike(tester);
+      server.answerJson(
+        'GET /api/posts/203/comments',
+        commentPageJson([commentJson(9)]),
+      );
+      await tester.tap(find.text('찍먹러203'));
+      await tester.pumpAndSettle();
+
+      // 1. 댓글을 달면 다시 받은 수(2)로
+      server.answerJson(
+        'POST /api/posts/203/comments',
+        commentJson(12),
+        status: 201,
+      );
+      server.answerJson(
+        'GET /api/posts/203/comments',
+        commentPageJson([commentJson(9), commentJson(12)]),
+      );
+      final fields = find.descendant(
+        of: find.byType(CommentWriteForm),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(fields.at(0), '찍먹러');
+      await tester.enterText(fields.at(1), '1234');
+      await tester.enterText(fields.at(2), '맛있겠다');
+      await tester.tap(find.text('댓글 남기기'));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(statsLabeled('좋아요 4, 댓글 2, 조회 11'), findsOneWidget);
+      expect(statsLabeled('좋아요 4, 댓글 1, 조회 11'), findsOneWidget);
+
+      // 2. 다시 열어 9번을 지우면 줄어든 수(1)로. 좋아요와 달리 줄기도 한다
+      await tester.tap(find.text('찍먹러203'));
+      await tester.pumpAndSettle();
+      server.answers['POST /api/posts/203/comments/9/delete'] = http.Response(
+        '',
+        204,
+      );
+      server.answerJson(
+        'GET /api/posts/203/comments',
+        commentPageJson([commentJson(12)]),
+      );
+      await tester.tap(find.text('삭제').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(CommentDeleteForm),
+          matching: find.byType(TextField),
+        ),
+        '1234',
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(CommentDeleteForm),
+          matching: find.text('삭제'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      // 두 카드가 모두 댓글 1 (204는 처음부터 1)
+      expect(statsLabeled('좋아요 4, 댓글 1, 조회 11'), findsNWidgets(2));
+      expect(statsLabeled('좋아요 4, 댓글 2, 조회 11'), findsNothing);
+      expect(
+        server.received.where((key) => key == 'GET /api/posts?page=1'),
+        hasLength(1),
+      );
+    },
+  );
+
+  testWidgets('댓글을 달고 목록을 다시 받기 전에 피드로 돌아와도, 나중에 온 수로 카드를 맞춘다 (JM-129)', (
+    tester,
+  ) async {
+    final server = await showFeedForLike(tester);
+    const commentsKey = 'GET /api/posts/203/comments';
+    server.answerJson(commentsKey, commentPageJson([commentJson(9)]));
+    await tester.tap(find.text('찍먹러203'));
+    await tester.pumpAndSettle();
+
+    // 달기는 끝났는데, 다시 받는 목록의 답을 붙잡아 둔다
+    server.answerJson(
+      'POST /api/posts/203/comments',
+      commentJson(12),
+      status: 201,
+    );
+    final reload = Completer<http.Response>();
+    server.held[commentsKey] = reload.future;
+    final fields = find.descendant(
+      of: find.byType(CommentWriteForm),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.at(0), '찍먹러');
+    await tester.enterText(fields.at(1), '1234');
+    await tester.enterText(fields.at(2), '맛있겠다');
+    await tester.tap(find.text('댓글 남기기'));
+    await tester.pump();
+    expect(server.received.last, commentsKey);
+
+    // 답이 오기 전에 피드로 돌아온다: 아직 옛 수
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(statsLabeled('좋아요 4, 댓글 1, 조회 11'), findsNWidgets(2));
+
+    // 나중에 온 목록의 수(2)로 그 글 카드만 바뀐다
+    reload.complete(
+      jsonResponse(commentPageJson([commentJson(9), commentJson(12)])),
+    );
+    await tester.pumpAndSettle();
+    expect(statsLabeled('좋아요 4, 댓글 2, 조회 11'), findsOneWidget);
+    expect(statsLabeled('좋아요 4, 댓글 1, 조회 11'), findsOneWidget);
+  });
 }

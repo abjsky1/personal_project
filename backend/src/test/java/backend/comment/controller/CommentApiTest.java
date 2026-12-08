@@ -184,8 +184,7 @@ class CommentApiTest {
 
             cursor = web.nextCursor();
             pages++;
-        }
-        while(cursor != null);
+        }while(cursor != null);
 
         // 25개 가운데 답글 없이 지운 4가 빠져 24개: 첫 쪽 20개, 둘째 쪽 4개 (운영자가 지운 22는 둘째 쪽에 있다)
         assertThat(pages).isEqualTo(2);

@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:jjikmuk/api_client.dart';
 import 'package:jjikmuk/feed_query.dart';
+import 'package:jjikmuk/models.dart';
 
 import 'fake_server.dart';
 
@@ -197,6 +198,135 @@ void main() {
         isA<ApiException>()
             .having((e) => e.statusCode, 'statusCode', 404)
             .having((e) => e.code, 'code', isNull),
+      ),
+    );
+  });
+
+  test(
+    '댓글 쓰기: 세 칸을 JSON으로 보내고 201이면 끝 (본문은 읽지 않아 깨져도 된다). 답글은 그 댓글의 주소로 (JM-129)',
+    () async {
+      final sent = <http.Request>[];
+      final api = ApiClient(
+        baseUrl: 'https://test',
+        client: MockClient((request) async {
+          sent.add(request);
+          // 앱은 단 댓글을 읽지 않고 목록을 다시 받는다. 본문이 깨져 있어도 201이면 단 것이다
+          return http.Response('{not json', 201);
+        }),
+      );
+
+      await api.writeComment(
+        203,
+        CommentInput(nickname: '새댓글', password: '1234', content: '잘 먹었어요'),
+      );
+      await api.writeReply(
+        203,
+        9,
+        CommentInput(nickname: '답글러', password: '5678', content: '저도요'),
+      );
+
+      expect(sent.map((request) => '${request.method} ${request.url}'), [
+        'POST https://test/api/posts/203/comments',
+        'POST https://test/api/posts/203/comments/9/replies',
+      ]);
+      for (final request in sent) {
+        expect(request.headers['content-type'], startsWith('application/json'));
+        expect(request.headers['accept'], 'application/json');
+      }
+      expect(jsonDecode(sent[0].body), {
+        'nickname': '새댓글',
+        'password': '1234',
+        'content': '잘 먹었어요',
+      });
+      expect(jsonDecode(sent[1].body), {
+        'nickname': '답글러',
+        'password': '5678',
+        'content': '저도요',
+      });
+    },
+  );
+
+  test(
+    '댓글 지우기: 비밀번호를 JSON으로 보내고 204면 끝. 쓰기 요청은 JSON이라고 알린다 (JM-129)',
+    () async {
+      late http.Request sent;
+      final api = ApiClient(
+        baseUrl: 'https://test',
+        client: MockClient((request) async {
+          sent = request;
+          return http.Response('', 204);
+        }),
+      );
+
+      await api.deleteComment(203, 9, '비번 1234');
+
+      expect(sent.method, 'POST');
+      expect(
+        sent.url.toString(),
+        'https://test/api/posts/203/comments/9/delete',
+      );
+      expect(sent.headers['content-type'], startsWith('application/json'));
+      expect(sent.headers['accept'], 'application/json');
+      expect(jsonDecode(sent.body), {'password': '비번 1234'});
+    },
+  );
+
+  test('쓰기 오류: 칸 검사의 문구를 칸마다 모으고(한 칸에 둘도), 서버의 문구도 읽는다. 옛 서버의 405 화면은 이름 없이 (JM-129)', () async {
+    final server = FakeServer();
+    server.answerJson('POST /api/posts/1/comments', {
+      'code': 'INVALID_REQUEST',
+      'message': '요청 내용이 올바르지 않습니다.',
+      'traceId': 'abc',
+      'fieldErrors': [
+        {'field': 'password', 'message': '비밀번호는 4~20자로 입력해 주세요.'},
+        {'field': 'nickname', 'message': '닉네임을 입력해 주세요.'},
+        {'field': 'password', 'message': '두 번째 문구'},
+        {'field': 7, 'message': '모양이 다른 것은 건너뛴다'},
+      ],
+    }, status: 400);
+    server.answers['POST /api/posts/2/comments'] = http.Response(
+      '<!DOCTYPE html><title>문제가 생겼어요 - 찍먹</title>',
+      405,
+      headers: {'content-type': 'text/html;charset=UTF-8'},
+    );
+    server.answerJson('POST /api/posts/3/comments/9/delete', {
+      'code': 'INVALID_PASSWORD',
+      'message': '비밀번호가 맞지 않습니다.',
+      'traceId': 'abc',
+    }, status: 403);
+    final api = ApiClient(baseUrl: 'https://test', client: server.client());
+    final input = CommentInput(nickname: '', password: '12', content: '맛있다');
+
+    await expectLater(
+      api.writeComment(1, input),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.statusCode, 'statusCode', 400)
+            .having((e) => e.code, 'code', 'INVALID_REQUEST')
+            .having((e) => e.message, 'message', '요청 내용이 올바르지 않습니다.')
+            .having((e) => e.fieldErrors, 'fieldErrors', {
+              'password': ['비밀번호는 4~20자로 입력해 주세요.', '두 번째 문구'],
+              'nickname': ['닉네임을 입력해 주세요.'],
+            }),
+      ),
+    );
+    await expectLater(
+      api.writeComment(2, input),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.statusCode, 'statusCode', 405)
+            .having((e) => e.code, 'code', isNull)
+            .having((e) => e.message, 'message', isNull)
+            .having((e) => e.fieldErrors, 'fieldErrors', isEmpty),
+      ),
+    );
+    await expectLater(
+      api.deleteComment(3, 9, '0000'),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.statusCode, 'statusCode', 403)
+            .having((e) => e.code, 'code', 'INVALID_PASSWORD')
+            .having((e) => e.message, 'message', '비밀번호가 맞지 않습니다.'),
       ),
     );
   });

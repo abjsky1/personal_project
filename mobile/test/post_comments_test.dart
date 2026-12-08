@@ -124,12 +124,20 @@ void main() {
     expect(find.textContaining('댓글러'), findsNWidgets(2));
   });
 
-  testWidgets('댓글이 없으면 "댓글 0개"와 안내 (보기만 하는 조각이라 쓰라고 하지 않는다)', (tester) async {
+  testWidgets('댓글이 없으면 "댓글 0개"와 웹처럼 "첫 댓글을 남겨 보세요.", 그 아래에 쓰기 칸 (JM-129)', (
+    tester,
+  ) async {
     await showComments(tester, commentPageJson([]));
 
     expect(find.text('댓글 0개'), findsOneWidget);
-    expect(find.text('아직 댓글이 없어요.'), findsOneWidget);
-    expect(find.text('첫 댓글을 남겨 보세요.'), findsNothing);
+    expect(find.text('첫 댓글을 남겨 보세요.'), findsOneWidget);
+    expect(find.text('아직 댓글이 없어요.'), findsNothing);
+    expect(find.text('댓글 남기기'), findsOneWidget);
+    // 안내는 쓰기 칸 위에 있다
+    expect(
+      tester.getBottomLeft(find.text('첫 댓글을 남겨 보세요.')).dy,
+      lessThan(tester.getTopLeft(find.text('닉네임')).dy),
+    );
   });
 
   testWidgets('받는 동안은 제목 "댓글"과 도는 표시, 받으면 "댓글 N개"', (tester) async {
