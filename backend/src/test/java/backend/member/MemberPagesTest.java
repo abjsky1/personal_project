@@ -38,6 +38,7 @@ import backend.mail.model.repository.MailEventRepository;
 import backend.member.model.entity.Member;
 import backend.member.model.repository.MemberLoginRepository;
 import backend.member.model.repository.MemberRepository;
+import backend.member.model.repository.EmailCodeTryRepository;
 import backend.member.model.repository.PasswordResetRepository;
 import backend.member.model.repository.PendingSignupRepository;
 import backend.member.service.LoginService;
@@ -75,6 +76,9 @@ class MemberPagesTest {
 
     @Autowired
     private PasswordResetRepository passwordResetRepository;
+
+    @Autowired
+    private EmailCodeTryRepository emailCodeTryRepository;
 
     @Autowired
     private LoginService loginService;
@@ -214,6 +218,49 @@ class MemberPagesTest {
         movePending(ticket , "code_sent_at" , Duration.ofMinutes(5));
         mockMvc.perform(csrf(post("/signup/code/resend")).cookie(ticket))
                 .andExpect(flash().attribute("codeError" , "코드를 여러 번 보내서 더 보낼 수 없어요. 나중에 다시 가입해 주세요."));
+    }
+
+    // 가입 코드도 같은 이메일에 IP마다 하루 10번 (비밀번호 찾기 코드와 함께 센다, EmailCodeTries, PR 전 검토 12-08)
+    // 코드를 다시 받아도 이어서 센다. 다른 IP의 주인은 맞는 코드로 가입한다
+    @Test
+    void 같은_이메일의_가입_코드는_IP마다_하루_10번까지_넣는다() throws Exception{
+        String ip = "198.51.100.161";
+        Cookie ticket = mockMvc.perform(from(ip , signupForm("jmtest62" , "jmtest62@example.com" , PASSWORD , "찍먹시험육이")))
+                .andExpect(redirectedUrl("/signup/code")).andReturn().getResponse().getCookie("jm_signup");
+
+        for(int round = 1; round <= 2; round++){
+            String code = sentCodes("jmtest62@example.com" , round);
+            String wrong = code.equals("000000") ? "111111" : "000000";
+            for(int i = 0; i < 5; i++){
+                mockMvc.perform(from(ip , csrf(post("/signup/code")).cookie(ticket).param("code" , wrong))).andExpect(redirectedUrl("/signup/code"));
+            }
+            movePending(ticket , "code_sent_at" , Duration.ofSeconds(61));
+            mockMvc.perform(from(ip , csrf(post("/signup/code/resend")).cookie(ticket))).andExpect(flash().attributeExists("codeNotice"));
+        }
+        // 11번째는 맞는 코드여도 넣지 않는다
+        String code = sentCodes("jmtest62@example.com" , 3);
+        mockMvc.perform(from(ip , csrf(post("/signup/code")).cookie(ticket).param("code" , code))).andExpect(redirectedUrl("/signup/code"))
+                .andExpect(flash().attribute("codeError" , "오늘은 코드를 여러 번 넣어서 더 넣을 수 없어요. 내일 다시 해 주세요."));
+        assertThat(memberRepository.findByLoginId("jmtest62")).isEmpty();
+        assertThat(triesOf("jmtest62@example.com" , ip)).isEqualTo(11);
+        assertThat(triesOf("jmtest62@example.com" , "")).isEqualTo(10);
+
+        mockMvc.perform(from("198.51.100.162" , csrf(post("/signup/code")).cookie(ticket).param("code" , code))).andExpect(redirectedUrl("/"));
+        assertThat(memberRepository.findByLoginId("jmtest62")).isPresent();
+    }
+
+    // 이미 가입한 이메일의 가입(코드를 보내지 않은 것)도 똑같이 센다: 걸리는지로 가입 여부가 드러나지 않게
+    @Test
+    void 이미_가입한_이메일의_가입_코드도_같이_센다() throws Exception{
+        save("jmtest63" , "jmtest63@example.com" , "찍먹시험육삼");
+        String ip = "198.51.100.163";
+        Cookie ticket = mockMvc.perform(from(ip , signupForm("jmtest64" , "jmtest63@example.com" , PASSWORD , "찍먹시험육사")))
+                .andExpect(redirectedUrl("/signup/code")).andReturn().getResponse().getCookie("jm_signup");
+
+        mockMvc.perform(from(ip , csrf(post("/signup/code")).cookie(ticket).param("code" , "000000")))
+                .andExpect(flash().attribute("codeError" , "코드가 달라요. 앞으로 4번 더 넣을 수 있어요."));
+        assertThat(triesOf("jmtest63@example.com" , ip)).isEqualTo(1);
+        assertThat(triesOf("jmtest63@example.com" , "")).isEqualTo(1);
     }
 
     @Test
@@ -408,7 +455,8 @@ class MemberPagesTest {
         loginService.start(member.getId() , true , REQUESTER);
 
         // 운영에서 한 시간마다 도는 지우기를 직접 부른다 (테스트에서는 일정이 꺼져 있다)
-        new MemberCleaner(pendingSignupRepository , passwordResetRepository , memberLoginRepository , mailEventRepository)
+        new MemberCleaner(pendingSignupRepository , passwordResetRepository , emailCodeTryRepository , memberLoginRepository ,
+                mailEventRepository)
                 .clean();
 
         assertThat(eventsOf(member.getId())).containsExactly("LOGIN" , "LOGIN");
@@ -498,6 +546,11 @@ class MemberPagesTest {
         ArgumentCaptor<String> code = ArgumentCaptor.forClass(String.class);
         verify(mailer , org.mockito.Mockito.times(times)).sendSignupCode(eq(email) , code.capture());
         return code.getValue();
+    }
+
+    // 이 이메일의 코드를 이 IP에서 오늘 넣은 횟수 (ip가 빈 값이면 이메일 전체)
+    private int triesOf(String email , String ip){
+        return jdbcTemplate.queryForObject("SELECT tries FROM email_code_tries WHERE email = ? AND ip = ?" , Integer.class , email , ip);
     }
 
     // 이 가입의 시각 칸 하나를 과거로 옮긴다

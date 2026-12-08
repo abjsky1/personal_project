@@ -88,6 +88,7 @@ public class SignupController {
             }
             case WRONG -> redirectAttributes.addFlashAttribute("codeError" , "코드가 달라요. 앞으로 " + confirm.triesLeft() + "번 더 넣을 수 있어요.");
             case USED_UP -> redirectAttributes.addFlashAttribute("codeError" , "이 코드는 더 쓸 수 없어요. 코드를 다시 받아 주세요.");
+            case LIMITED -> redirectAttributes.addFlashAttribute("codeError" , "오늘은 코드를 여러 번 넣어서 더 넣을 수 없어요. 내일 다시 해 주세요.");
             case TAKEN -> {
                 MemberCookies.remove(request , response , MemberCookies.SIGNUP);
                 redirectAttributes.addFlashAttribute("signupError" , "그사이 다른 사람이 같은 아이디나 닉네임으로 가입했어요. 다시 해 주세요.");
