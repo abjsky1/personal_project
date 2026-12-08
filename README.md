@@ -475,7 +475,7 @@ personal_project/
 │     │  ├─ visit/  userevent/    방문 집계, 화면 흐름 기록
 │     │  ├─ stats/                운영 통계 (MyBatis)
 │     │  ├─ admin/                운영자 화면, 사진 검토
-│     │  ├─ member/               회원 (준비 중, 운영에서는 꺼 둠)
+│     │  ├─ member/               회원가입, 로그인, 찾기, 계정 (2026-12-08부터 운영에서 켬)
 │     │  └─ common/               비동기 설정, 예외 처리, traceId, 횟수 제한
 │     ├─ resources/
 │     └─ webapp/WEB-INF/views/    JSP 화면
