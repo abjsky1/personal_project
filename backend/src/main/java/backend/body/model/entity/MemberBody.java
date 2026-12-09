@@ -57,8 +57,15 @@ public class MemberBody {
     @Column(length = 20)
     private ExerciseBand exerciseBand;
 
-    // 근력운동을 주 2회 이상 하는지. 칼로리에는 쓰지 않고 목표(JM-117)의 근육 안내에 쓴다
+    // 근력운동을 주 2회 이상 하는지. 칼로리에는 쓰지 않고 목표(JM-117)의 단백질에 쓴다
     private Boolean strengthTraining;
+
+    // 목표 (JM-117): 건강 유지, 감량, 근육 늘리기. 비어 있으면 건강 유지로 본다
+    // JM-116 표에 칸을 더한다 (운영은 ddl-auto=update가 비울 수 있는 칸으로 더한다. 무중단 배포 동안 옛 app은 이 칸을 모르고 쓰지 않는다)
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(length = 10)
+    private Goal goal;
 
     // 몸 정보에 동의한 때 (처음 저장할 때)
     @Column(nullable = false)
@@ -82,11 +89,12 @@ public class MemberBody {
         this.workStyle = values.workStyle();
         this.exerciseBand = values.exerciseBand();
         this.strengthTraining = values.strengthTraining();
+        this.goal = values.goal();
         this.updatedAt = Instant.now();
     }
 
     public BodyValues values(){
         return new BodyValues(sex , birthYear == null ? null : birthYear.intValue() , heightCm , weightKg , workStyle , exerciseBand ,
-                strengthTraining);
+                strengthTraining , goal);
     }
 }

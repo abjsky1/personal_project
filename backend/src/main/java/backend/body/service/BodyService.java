@@ -64,14 +64,15 @@ public class BodyService {
         return new MyDayWithTarget(postService.getMyDay(memberId , day) , targetOf(memberId));
     }
 
-    // 피드 맨 위 한 줄: 먹은 날로 치는 오늘의 합계(내 기록과 같은 계산)와 하루 권장량 kcal (몸 정보가 없거나 19세 미만이면 null)
+    // 피드 맨 위 한 줄: 먹은 날로 치는 오늘의 합계(내 기록과 같은 계산)와 하루 권장량 kcal (몸 정보가 없거나 19세 미만이면 null)와 그 이름
     @Transactional(readOnly = true)
     public TodayLine todayLine(Long memberId){
         MyDayWithTarget today = dayWithTarget(memberId , MealDay.currentDay());
         BigDecimal kcal = today.day().totalKcal();
         DailyTarget target = today.target().target();
         // 반올림은 화면의 fmt:formatNumber와 같이 HALF_EVEN(0.5는 짝수 쪽)이라, 피드 카드와 내 기록에 보이는 숫자와 어긋나지 않는다
-        return new TodayLine(kcal.setScale(0 , RoundingMode.HALF_EVEN).intValue() , target == null ? null : target.kcal());
+        return new TodayLine(kcal.setScale(0 , RoundingMode.HALF_EVEN).intValue() , target == null ? null : target.kcal() ,
+                target == null ? null : target.kcalName());
     }
 
     // 몸 정보를 저장한다. 처음이면 동의한 때를 함께 남긴다

@@ -19,6 +19,8 @@ import jakarta.servlet.http.HttpServletResponse;
 //
 // HandlerInterceptor: Controller 메서드가 실행되기 직전에 끼어든다. @RequestBody는 Controller 메서드를 부를 때 읽으므로,
 // preHandle에서 예외를 던지면 본문은 읽히지 않는다. 예외는 ApiExceptionHandler가 JSON으로 바꾼다
+// 다만 multipart 본문은 Spring이 이보다 먼저(DispatcherServlet이 주소를 고르기 전에) 다 읽어 둔다 (JM-134 검토).
+// 그래서 JSON 주소에 multipart를 보내면 사진의 한도(11MB)까지 읽은 뒤에 413이다. 사진 올리기 주소도 받는 크기라 새로 늘어나는 짐은 아니다
 @Component
 public class ApiBodyLimitInterceptor implements HandlerInterceptor {
 

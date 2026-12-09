@@ -11,6 +11,7 @@ import 'package:jjikmuk/feed_page.dart';
 import 'package:jjikmuk/formats.dart';
 import 'package:jjikmuk/liked_posts.dart';
 import 'package:jjikmuk/models.dart' show PickedPhoto;
+import 'package:jjikmuk/post_edit_forms.dart';
 import 'package:jjikmuk/upload_page.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -679,6 +680,275 @@ void main() {
     expect(find.text('650 kcal'), findsOneWidget);
     expect(find.text('분석 중'), findsNothing);
   });
+
+  // 글 203의 상세를 열어 지우고 피드로 돌아온다 (비밀번호 1234)
+  // 화면이 낮으면 상세의 아래쪽 칸은 아직 그리지 않아서, 보일 때까지 목록을 올려 가며 찾는다
+  // settle: 돌아온 뒤 화면이 멈출 때까지 그릴지. 피드가 새로 고치는 중이면 돌던 표시가 멈추지 않아 false로 부른다
+  //   (false면 지운 답을 받아 카드를 뺀 데까지만 그린다)
+  Future<void> deletePost203(WidgetTester tester, {bool settle = true}) async {
+    await tester.tap(find.text('찍먹러203'));
+    await tester.pumpAndSettle();
+    // 피드는 상세 아래에 가려져 있어(offstage) 찾는 대상에 들지 않는다
+    final detailList = find.byType(ListView);
+    await tester.dragUntilVisible(
+      find.text('글 삭제'),
+      detailList,
+      const Offset(0, -200),
+    );
+    await tester.tap(find.text('글 삭제'));
+    await tester.pumpAndSettle();
+    final deleteForm = find.byType(CommentDeleteForm);
+    final deleteButton = find.descendant(
+      of: deleteForm,
+      matching: find.text('삭제'),
+    );
+    await tester.enterText(
+      find.descendant(of: deleteForm, matching: find.byType(TextField)),
+      '1234',
+    );
+    await tester.pumpAndSettle();
+    // 찾은 단추는 목록의 맨 위 끝에 붙는다. 누를 수 있게 화면 가운데 쪽으로 내린다
+    await tester.dragUntilVisible(
+      deleteButton,
+      detailList,
+      const Offset(0, -200),
+    );
+    await tester.drag(detailList, const Offset(0, 150));
+    await tester.pumpAndSettle();
+    await tester.tap(deleteButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('확인'));
+    if (settle) {
+      await tester.pumpAndSettle();
+    } else {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  // 글 203을 열고 지울 수 있게 답을 정해 둔다
+  void answerPost203(FakeServer server) {
+    server.answerJson('GET /api/posts/203', unconfirmedPostJson());
+    server.answerJson('GET /api/posts/203/comments', commentPageJson([]));
+    server.answers['POST /api/posts/203/app-view'] = http.Response('', 204);
+    server.answers['POST /api/posts/203/delete'] = http.Response('', 204);
+  }
+
+  testWidgets('상세에서 글을 지우면 피드로 돌아와 그 카드만 빠진다. 열어 보니 지운 글이어도 카드를 뺀다 (JM-135)', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final server = FakeServer();
+    server.answerJson(
+      'GET /api/posts?page=1',
+      feedPageJson([feedPostJson(203), feedPostJson(204), feedPostJson(205)]),
+    );
+    server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
+    answerPost203(server);
+    final gone = {
+      'code': 'POST_NOT_FOUND',
+      'message': '게시글을 찾을 수 없습니다.',
+      'traceId': 'a',
+    };
+    server.answerJson('GET /api/posts/205', gone, status: 404);
+    server.answerJson('GET /api/posts/205/comments', gone, status: 404);
+    await showFeed(tester, server);
+
+    // 1. 글 203을 열어 지운다: 피드로 돌아오고 그 카드만 빠진다 (피드를 다시 받지 않는다)
+    await deletePost203(tester);
+    expect(find.text('찍먹러203'), findsNothing);
+    expect(find.text('찍먹러204'), findsOneWidget);
+    expect(find.text('찍먹러205'), findsOneWidget);
+    expect(
+      server.received.where((key) => key == 'GET /api/posts?page=1'),
+      hasLength(1),
+    );
+
+    // 2. 글 205는 열어 보니 이미 지운 글이다: 안내를 보이고, 돌아오면 그 카드도 빠져 있다
+    await tester.tap(find.text('찍먹러205'));
+    await tester.pumpAndSettle();
+    expect(find.text('없는 글이거나 지운 글이에요.'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('찍먹러205'), findsNothing);
+    expect(find.text('찍먹러204'), findsOneWidget);
+  });
+
+  testWidgets(
+    '글을 지워 카드가 빠지면 다음에는 마지막으로 받은 쪽부터 다시 받아, 앞으로 당겨진 글을 건너뛰지 않는다 (JM-135 검토)',
+    (tester) async {
+      final server = FakeServer();
+      // 1쪽은 24개: 203번과 180번부터 158번까지. 2쪽도 24개: 157번부터 134번까지
+      server.answerJson(
+        'GET /api/posts?page=1',
+        feedPageJson([
+          feedPostJson(203),
+          ...List.generate(23, (index) => feedPostJson(180 - index)),
+        ], totalPages: 2),
+      );
+      answerPost203(server);
+      await showFeed(tester, server);
+      expect(server.received, ['GET /api/posts?page=1']);
+
+      // 1. 글 203을 지운다. 서버에서는 뒤의 글이 한 칸씩 당겨져, 157번이 1쪽의 끝으로 넘어간다
+      await deletePost203(tester);
+      expect(find.text('찍먹러203'), findsNothing);
+      server.answerJson(
+        'GET /api/posts?page=1',
+        feedPageJson(
+          List.generate(24, (index) => feedPostJson(180 - index)),
+          totalPages: 2,
+        ),
+      );
+      server.answerJson(
+        'GET /api/posts?page=2',
+        feedPageJson(
+          List.generate(23, (index) => feedPostJson(156 - index)),
+          page: 2,
+          totalPages: 2,
+        ),
+      );
+      server.answerJson('GET /api/posts?page=3', feedPageJson([], page: 3));
+      server.received.clear();
+
+      // 2. 아래로 내리면 1쪽을 다시 받고(이미 받은 글은 거른다), 그다음에 2쪽을 받는다
+      await tester.drag(find.byType(ListView), const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(server.received.first, 'GET /api/posts?page=1');
+      await tester.drag(find.byType(ListView), const Offset(0, -6000));
+      await tester.pumpAndSettle();
+      expect(
+        server.received.where((key) => key.startsWith('GET /api/posts?page=')),
+        [
+          'GET /api/posts?page=1',
+          'GET /api/posts?page=2',
+          'GET /api/posts?page=3',
+        ],
+      );
+      // 3. 당겨진 157번이 빠지지 않았고, 한 번만 있다
+      await tester.dragUntilVisible(
+        find.text('찍먹러157'),
+        find.byType(ListView),
+        const Offset(0, 300),
+      );
+      expect(find.text('찍먹러157'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    '지우기 전에 당겨서 보낸 새로 고침의 답이 지운 뒤에 와도, 지운 글의 카드를 다시 넣지 않는다 (JM-135 검토)',
+    (tester) async {
+      final server = FakeServer();
+      final page = feedPageJson([feedPostJson(203), feedPostJson(204)]);
+      server.answerJson('GET /api/posts?page=1', page);
+      server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
+      answerPost203(server);
+      await showFeed(tester, server);
+
+      // 1. 당겨서 새로 고친다. 서버는 지우기 전의 목록(203번이 있음)을 만들었지만 답이 늦게 온다
+      final late = Completer<http.Response>();
+      server.held['GET /api/posts?page=1'] = late.future;
+      await tester.fling(find.byType(ListView), const Offset(0, 400), 1000);
+      // 당긴 것이 새로 고침이 되기까지 몇 장을 그린다 (돌던 표시가 멈추지 않아 pumpAndSettle은 쓸 수 없다)
+      for (var frame = 0; frame < 5; frame++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(
+        server.received.where((key) => key == 'GET /api/posts?page=1'),
+        hasLength(2),
+      );
+      // 2. 그사이 글 203을 열어 지운다 (새로 고침의 답을 기다린 지 15초가 지나기 전)
+      await deletePost203(tester, settle: false);
+      expect(server.received, contains('POST /api/posts/203/delete'));
+      // 3. 늦은 답이 와도 203번은 다시 들어오지 않는다
+      late.complete(jsonResponse(page));
+      await tester.pumpAndSettle();
+      expect(find.text('찍먹러203'), findsNothing);
+      expect(find.text('찍먹러204'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    '"내가 보고 확정"으로 올린 글은 상세에서 비밀번호를 다시 묻지 않고 올릴 때의 비밀번호로 확정하고, 카드도 확정한 칼로리가 된다 (JM-135)',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 4000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final server = FakeServer();
+      server.answerJson(
+        'GET /api/posts?page=1',
+        feedPageJson([feedPostJson(1)]),
+      );
+      server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
+      final picker = FakePicker()
+        ..next = PickedPhoto.of(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]));
+      final api = ApiClient(baseUrl: 'https://test', client: server.client());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FeedPage(api: api, picker: picker),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. "내가 보고 확정"을 골라 올린다
+      await tester.tap(find.widgetWithText(FilledButton, '사진 올리기'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('앨범에서 고르기'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).at(0), '앱러');
+      await tester.enterText(find.byType(TextField).at(1), '5678');
+      await tester.tap(find.text('AI가 낸 후보를 보고 내가 확정할게요'));
+      await tester.pumpAndSettle();
+      final newPost = unconfirmedPostJson();
+      newPost['id'] = 312;
+      final confirmed = confirmedAfterEditJson();
+      confirmed['id'] = 312;
+      server.answerJson('POST /api/posts', {'id': 312}, status: 201);
+      server.answerJson('GET /api/posts/312', newPost);
+      server.answerJson('GET /api/posts/312/comments', commentPageJson([]));
+      server.answerJson('POST /api/posts/312/confirm', confirmed);
+      server.answerJson(
+        'GET /api/posts?page=1',
+        feedPageJson([feedPostJson(312, kcal: 530.8), feedPostJson(1)]),
+      );
+      await tester.tap(find.text('올리기'));
+      await tester.pumpAndSettle();
+      expect(
+        multipartParts(
+          server.requests[server.received.indexOf('POST /api/posts')],
+        )['confirmMode']!.text,
+        'USER',
+      );
+
+      // 2. 상세의 확정 칸은 펼쳐져 있고 비밀번호 칸이 없다. 확정하면 올릴 때의 비밀번호를 보낸다
+      expect(find.text('이 앱에서 방금 올린 글이라 비밀번호 없이 확정할 수 있어요.'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ConfirmForm),
+          matching: find.text('확정'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('확인'));
+      await tester.pumpAndSettle();
+      expect(
+        (lastJsonBody(server, 'POST /api/posts/312/confirm')!
+            as Map)['password'],
+        '5678',
+      );
+
+      // 3. 피드로 돌아오면 새 글의 카드가 확정한 칼로리다 (피드를 다시 받지 않아도)
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final firstCard = find.byType(FeedCard).first;
+      expect(
+        find.descendant(of: firstCard, matching: find.text('410 kcal')),
+        findsOneWidget,
+      );
+    },
+  );
 
   // 좋아요 4인 글 203과 204가 있는 피드를 그린다 (좋아요 테스트)
   // 상세의 좋아요 단추가 첫 화면에 보이게 테스트 화면을 세로로 길게 한다

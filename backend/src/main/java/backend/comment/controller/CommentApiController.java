@@ -1,6 +1,7 @@
 package backend.comment.controller;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.BindingResult;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,7 +25,7 @@ import lombok.RequiredArgsConstructor;
 // 쓰기 셋(달기, 답글, 지우기)은 웹 폼(CommentController)과 같은 검사와 같은 CommentService 처리를 쓰고, 화면 대신 결과를 JSON으로 준다
 // @RestController라서 오류도 JSON이다 (ApiExceptionHandler. 예: 없는 글은 404 POST_NOT_FOUND, 숫자가 아닌 cursor는 400 INVALID_REQUEST)
 // 쓰기의 횟수 제한은 웹처럼 두지 않는다 (기획서 18절: 도배가 생기면 웹과 함께 더한다)
-// 본문은 64KB까지만 읽는다. 넘으면 읽기 전에 413 REQUEST_TOO_LARGE (ApiBodyLimitInterceptor. 웹의 form은 Tomcat이 2MB에서 끊는다)
+// JSON 본문은 64KB까지만 읽는다. 넘으면 읽기 전에 413 REQUEST_TOO_LARGE (ApiBodyLimitInterceptor. multipart로 보내면 읽은 뒤에 413. 웹의 form은 Tomcat이 2MB에서 끊는다)
 @RestController
 @RequiredArgsConstructor
 public class CommentApiController {
@@ -52,7 +53,10 @@ public class CommentApiController {
         if(bindingResult.hasErrors()){
             return FieldErrorResponse.badRequest(bindingResult);
         }
-        return ResponseEntity.status(HttpStatus.CREATED).body(commentService.createForApp(id , form));
+        // contentType(JSON): 답의 형식을 미리 정해, 요청의 Accept에 JSON이 없어도 JSON으로 답한다 (글 올리기 API와 같다, JM-135).
+        // 정해 두지 않으면 그런 요청은 댓글을 저장한 뒤에 406이 되고, 406을 보고 다시 보내면 같은 댓글이 둘 달린다 (찾은 문제 2026-12-08)
+        return ResponseEntity.status(HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON)
+                .body(commentService.createForApp(id , form));
     }
 
     // 답글 달기 (commentId: 답글이 달릴 댓글). 보내는 값, 검사, 응답은 댓글 달기와 같다
@@ -64,7 +68,9 @@ public class CommentApiController {
         if(bindingResult.hasErrors()){
             return FieldErrorResponse.badRequest(bindingResult);
         }
-        return ResponseEntity.status(HttpStatus.CREATED).body(commentService.createReplyForApp(id , commentId , form));
+        // 답의 형식을 정해 두는 까닭은 댓글 달기와 같다 (JM-135)
+        return ResponseEntity.status(HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON)
+                .body(commentService.createReplyForApp(id , commentId , form));
     }
 
     // 댓글이나 답글 지우기. 보내는 값: {"password":"단 때의 비밀번호"}

@@ -279,12 +279,40 @@ void main() {
     }, status: 404);
     await tester.pump(const Duration(seconds: 2));
     expect(statusAsks(server), 1);
+    // 글을 한 번 받아 지운 글인지 본다. 이 글은 아직 있어서 화면을 그대로 둔다 (JM-135 검토)
+    expect(
+      server.received.where((key) => key == 'GET /api/posts/203'),
+      hasLength(2),
+    );
 
     await tester.pump(const Duration(seconds: 10));
     expect(statusAsks(server), 1);
     // 오래 걸린다는 안내로 바꾸지 않는다 (60초를 다 물은 것이 아니다)
     expect(find.textContaining('오래 걸리고 있어요'), findsNothing);
   });
+
+  testWidgets(
+    '묻는 사이에 글이 지워져 글도 없으면(404) 분석 중인 채로 두지 않고 지운 글이라는 안내로 바꾼다 (JM-135 검토)',
+    (tester) async {
+      final server = await showPost(tester, pendingPost());
+      server.answerJson(statusKey, {
+        'code': 'NOT_FOUND',
+        'message': '요청한 대상을 찾을 수 없습니다.',
+        'traceId': 'a',
+      }, status: 404);
+      server.answerJson('GET /api/posts/203', {
+        'code': 'POST_NOT_FOUND',
+        'message': '게시글을 찾을 수 없습니다.',
+        'traceId': 'a',
+      }, status: 404);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('없는 글이거나 지운 글이에요.'), findsOneWidget);
+      expect(find.text('칼로리를 분석하고 있어요…'), findsNothing);
+      await tester.pump(const Duration(seconds: 10));
+      expect(statusAsks(server), 1);
+    },
+  );
 
   testWidgets(
     '분석이 끝났다는데 다시 받은 글이 아직 분석 중이면, 멈추지 않고 다음 차례에 다시 묻는다 (JM-130 검토)',

@@ -137,12 +137,13 @@ void main() {
     );
   });
 
-  test('앱 조회 기록은 실패해도 던지지 않는다 (화면과 상관없는 기록)', () async {
+  test('앱 조회 기록은 실패해도 던지지 않는다 (화면과 상관없는 기록, 글과 공지)', () async {
     final api = ApiClient(
       baseUrl: 'https://test',
       client: MockClient((request) async => throw http.ClientException('끊김')),
     );
     await api.sendAppView(1);
+    await api.sendNoticeAppView(1);
   });
 
   test('사진 경로 앞에 서버 주소를 붙인다', () {
@@ -332,6 +333,110 @@ void main() {
     );
   });
 
+  test('메모 수정, 글 삭제, 확정: 주소와 JSON 본문, 고친 뒤의 글을 읽는다 (JM-135)', () async {
+    final sent = <http.Request>[];
+    final api = ApiClient(
+      baseUrl: 'https://test',
+      client: MockClient((request) async {
+        sent.add(request);
+        if (request.url.path.endsWith('/delete')) {
+          return http.Response('', 204);
+        } else if (request.url.path.endsWith('/confirm')) {
+          return jsonResponse(confirmedAfterEditJson());
+        } else {
+          final json = unconfirmedPostJson();
+          json['memo'] = '고친 메모';
+          return jsonResponse(json);
+        }
+      }),
+    );
+
+    final memoPost = await api.updateMemo(203, '고친 메모', '1234');
+    await api.deletePost(203, '5678');
+    final confirmed = await api.confirmAnalysis(203, '1234', [
+      ConfirmFood(pick: '1', amount: '300', name: ''),
+      ConfirmFood(pick: 'typed', amount: '105', name: '현미밥'),
+    ]);
+
+    expect(memoPost.memo, '고친 메모');
+    expect(confirmed.analysis!.confirmedTotals!.kcal, 410.4);
+    expect(confirmed.analysis!.confirmRows, isEmpty);
+    expect(sent.map((request) => '${request.method} ${request.url}'), [
+      'POST https://test/api/posts/203/memo',
+      'POST https://test/api/posts/203/delete',
+      'POST https://test/api/posts/203/confirm',
+    ]);
+    for (final request in sent) {
+      expect(request.headers['content-type'], startsWith('application/json'));
+      expect(request.headers['accept'], 'application/json');
+    }
+    expect(jsonDecode(sent[0].body), {'memo': '고친 메모', 'password': '1234'});
+    expect(jsonDecode(sent[1].body), {'password': '5678'});
+    expect(jsonDecode(sent[2].body), {
+      'password': '1234',
+      'foods': [
+        {'pick': '1', 'amount': '300', 'name': ''},
+        {'pick': 'typed', 'amount': '105', 'name': '현미밥'},
+      ],
+    });
+    // 확정은 AI를 기다릴 수 있어서 다른 요청(15초)보다 길게 기다린다
+    expect(ApiClient.confirmTimeout, const Duration(seconds: 60));
+  });
+
+  test('메모 수정, 글 삭제, 확정의 오류: 칸 문구, 서버의 문구와 오류 이름 (JM-135)', () async {
+    final answers = <http.Response>[
+      jsonResponse({
+        'code': 'INVALID_REQUEST',
+        'message': '요청 내용이 올바르지 않습니다.',
+        'traceId': 'a',
+        'fieldErrors': [
+          {'field': 'memo', 'message': '메모는 300자까지 쓸 수 있어요.'},
+        ],
+      }, status: 400),
+      jsonResponse({
+        'code': 'INVALID_PASSWORD',
+        'message': '비밀번호가 맞지 않습니다.',
+        'traceId': 'b',
+      }, status: 403),
+      jsonResponse({
+        'code': 'TYPED_NOT_FOOD',
+        'message': '직접 적은 이름을 AI가 음식으로 보지 않아서 확정하지 못했어요.',
+        'traceId': 'c',
+      }, status: 400),
+    ];
+    final api = ApiClient(
+      baseUrl: 'https://test',
+      client: MockClient((request) async => answers.removeAt(0)),
+    );
+
+    try {
+      await api.updateMemo(203, '가' * 301, '1234');
+      fail('고쳐지면 안 된다');
+    } on ApiException catch (error) {
+      expect(error.statusCode, 400);
+      expect(error.fieldErrors, {
+        'memo': ['메모는 300자까지 쓸 수 있어요.'],
+      });
+    }
+    try {
+      await api.deletePost(203, '9999');
+      fail('지워지면 안 된다');
+    } on ApiException catch (error) {
+      expect(error.statusCode, 403);
+      expect(error.code, 'INVALID_PASSWORD');
+      expect(error.message, '비밀번호가 맞지 않습니다.');
+    }
+    try {
+      await api.confirmAnalysis(203, '1234', [
+        ConfirmFood(pick: 'typed', amount: '300', name: '자동차'),
+      ]);
+      fail('확정되면 안 된다');
+    } on ApiException catch (error) {
+      expect(error.code, 'TYPED_NOT_FOOD');
+      expect(error.message, startsWith('직접 적은 이름을'));
+    }
+  });
+
   test('글 올리기: 업로드 모양으로 글자 칸과 사진을 보내고 새 글 번호를 받는다 (JM-130)', () async {
     final sent = <http.Request>[];
     final api = ApiClient(
@@ -359,6 +464,7 @@ void main() {
         memo: '점심',
         locationConsent: true,
         uploadKey: '0123456789abcdef0123456789abcdef',
+        confirmMode: 'USER',
       ),
     );
 
@@ -379,6 +485,7 @@ void main() {
         'memo',
         'locationConsent',
         'uploadKey',
+        'confirmMode',
         'image',
       ]),
     );
@@ -388,6 +495,8 @@ void main() {
     expect(parts['locationConsent']!.text, 'true');
     // 올리기 열쇠 (JM-131): 받은 그대로 보낸다
     expect(parts['uploadKey']!.text, '0123456789abcdef0123456789abcdef');
+    // 칼로리 확정 방식 (JM-135): 고른 그대로 보낸다
+    expect(parts['confirmMode']!.text, 'USER');
     // 한글이 든 칸에는 UTF-8이라고 적는다 (서버가 글자를 바르게 읽는다)
     expect(parts['nickname']!.headers, contains('charset=utf-8'));
     // 사진은 파일 이름이 있는 칸이고, 바이트를 그대로 보낸다
@@ -395,7 +504,7 @@ void main() {
     expect(parts['image']!.bytes, jpeg.bytes);
   });
 
-  test('글 올리기: 사진을 고르지 않으면 사진 칸 없이 보내고, 동의하지 않으면 false (JM-130)', () async {
+  test('글 올리기: 사진을 고르지 않으면 사진 칸 없이 보내고, 동의하지 않으면 false, 확정 방식을 정하지 않으면 AUTO (JM-130, JM-135)', () async {
     final sent = <http.Request>[];
     final api = ApiClient(
       baseUrl: 'https://test',
@@ -423,9 +532,11 @@ void main() {
         'memo',
         'locationConsent',
         'uploadKey',
+        'confirmMode',
       ]),
     );
     expect(parts['locationConsent']!.text, 'false');
+    expect(parts['confirmMode']!.text, 'AUTO');
   });
 
   test('글 올리기 오류: 칸 문구, 사진이 크면 413(서버 JSON과 nginx의 HTML), 너무 자주 올리면 429와 문구 (JM-130)', () async {
@@ -526,6 +637,143 @@ void main() {
         'GET /api/posts/203/analysis',
         'GET /api/posts/1/analysis',
       ]);
+    },
+  );
+
+  test('공지와 피드백: 쪽 번호와 글 번호로 부르고 읽는다. 공지의 앱 조회 기록. 없는 공지는 404 NOTICE_NOT_FOUND (JM-134)', () async {
+    final server = FakeServer();
+    server.answerJson(
+      'GET /api/notices?page=2',
+      noticePageJson([noticeRowJson(3)], page: 2, totalPages: 2),
+    );
+    server.answerJson('GET /api/notices/17', noticeJson(17));
+    server.answers['POST /api/notices/17/app-view'] = http.Response('', 204);
+    server.answerJson(
+      'GET /api/feedbacks?page=1',
+      feedbackPageJson([feedbackRowJson(6)]),
+    );
+    server.answerJson('GET /api/feedbacks/6', feedbackJson(6));
+    server.answers['GET /api/notices/99'] = errorResponse(
+      404,
+      'NOTICE_NOT_FOUND',
+      '공지를 찾을 수 없습니다.',
+    );
+    final api = ApiClient(baseUrl: 'https://test', client: server.client());
+
+    expect((await api.fetchNotices(2)).notices.single.id, 3);
+    expect((await api.fetchNotice(17)).title, '앱 시험 안내');
+    await api.sendNoticeAppView(17);
+    expect((await api.fetchFeedbacks(1)).feedbacks.single.nickname, '남긴이6');
+    expect((await api.fetchFeedback(6)).content, '첫 줄\n둘째 줄');
+    await expectLater(
+      api.fetchNotice(99),
+      throwsA(
+        isA<ApiException>()
+            .having((error) => error.statusCode, 'statusCode', 404)
+            .having((error) => error.code, 'code', 'NOTICE_NOT_FOUND'),
+      ),
+    );
+    expect(server.received, [
+      'GET /api/notices?page=2',
+      'GET /api/notices/17',
+      'POST /api/notices/17/app-view',
+      'GET /api/feedbacks?page=1',
+      'GET /api/feedbacks/6',
+      'GET /api/notices/99',
+    ]);
+    // 읽기는 JSON으로 달라고 한다 (오류도 JSON으로 온다)
+    expect(server.requests.first.headers['Accept'], 'application/json');
+  });
+
+  test(
+    '피드백 남기기: 네 칸을 JSON으로 보내고 201의 번호를 받는다. 칸 검사는 칸마다의 문구 (JM-134)',
+    () async {
+      final server = FakeServer();
+      server.answers['POST /api/feedbacks'] = jsonResponse({
+        'id': 31,
+      }, status: 201);
+      final api = ApiClient(baseUrl: 'https://test', client: server.client());
+      final input = FeedbackInput(
+        title: '앱 제목',
+        content: '앱 내용',
+        nickname: '앱닉',
+        password: 'pw1234',
+      );
+
+      expect(await api.writeFeedback(input), 31);
+      expect(lastJsonBody(server, 'POST /api/feedbacks'), {
+        'title': '앱 제목',
+        'content': '앱 내용',
+        'nickname': '앱닉',
+        'password': 'pw1234',
+      });
+      final headers = server.requests.single.headers;
+      expect(headers['Accept'], 'application/json');
+      expect(headers['content-type'], startsWith('application/json'));
+
+      server.answers['POST /api/feedbacks'] = errorResponse(
+        400,
+        'INVALID_REQUEST',
+        '입력값이 올바르지 않습니다.',
+        fieldErrors: [
+          {'field': 'title', 'message': '제목을 입력해 주세요.'},
+          {'field': 'password', 'message': '비밀번호는 4~20자로 입력해 주세요.'},
+        ],
+      );
+      await expectLater(
+        api.writeFeedback(input),
+        throwsA(
+          isA<ApiException>()
+              .having((error) => error.statusCode, 'statusCode', 400)
+              .having((error) => error.fieldErrors, 'fieldErrors', {
+                'title': ['제목을 입력해 주세요.'],
+                'password': ['비밀번호는 4~20자로 입력해 주세요.'],
+              }),
+        ),
+      );
+    },
+  );
+
+  test(
+    '피드백 지우기: 비밀번호를 JSON으로 보내고 204. 틀리면 403과 서버의 문구, 없으면 404 (JM-134)',
+    () async {
+      final server = FakeServer();
+      server.answers['POST /api/feedbacks/6/delete'] = http.Response('', 204);
+      server.answers['POST /api/feedbacks/7/delete'] = errorResponse(
+        403,
+        'INVALID_PASSWORD',
+        '비밀번호가 맞지 않습니다.',
+      );
+      server.answers['POST /api/feedbacks/8/delete'] = errorResponse(
+        404,
+        'FEEDBACK_NOT_FOUND',
+        '피드백을 찾을 수 없습니다.',
+      );
+      final api = ApiClient(baseUrl: 'https://test', client: server.client());
+
+      await api.deleteFeedback(6, 'pw1234');
+      expect(lastJsonBody(server, 'POST /api/feedbacks/6/delete'), {
+        'password': 'pw1234',
+      });
+      await expectLater(
+        api.deleteFeedback(7, 'wrong'),
+        throwsA(
+          isA<ApiException>()
+              .having((error) => error.statusCode, 'statusCode', 403)
+              .having((error) => error.code, 'code', 'INVALID_PASSWORD')
+              .having((error) => error.message, 'message', '비밀번호가 맞지 않습니다.'),
+        ),
+      );
+      await expectLater(
+        api.deleteFeedback(8, 'pw1234'),
+        throwsA(
+          isA<ApiException>().having(
+            (error) => error.code,
+            'code',
+            'FEEDBACK_NOT_FOUND',
+          ),
+        ),
+      );
     },
   );
 }

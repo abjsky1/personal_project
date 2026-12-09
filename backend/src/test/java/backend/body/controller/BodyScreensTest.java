@@ -36,7 +36,7 @@ import backend.post.model.repository.PostRepository;
 import backend.post.model.vo.MealDay;
 import backend.userevent.model.vo.Requester;
 
-// 몸 정보와 권장량의 화면(JSP)을 실제 Tomcat으로 끝까지 그려 본다 (JM-116)
+// 몸 정보와 권장량의 화면(JSP)을 실제 Tomcat으로 끝까지 그려 본다 (JM-116, 목표는 JM-117)
 // BodyPagesTest는 MockMvc라 JSP를 그리지 않는다. 새 화면과 새 EL 식은 여기서 200과 보이는 글자를 본다 (JM-51에서 정한 방법)
 // 실제 서버가 받은 요청은 테스트와 다른 트랜잭션이라 만든 회원, 몸 정보, 글은 @AfterEach에서 지운다
 // @TestPropertySource를 MealScreensTest와 똑같이 두어 같은 서버(스프링 컨텍스트)를 같이 쓴다
@@ -131,6 +131,32 @@ class BodyScreensTest {
         assertThat(feed.status()).isEqualTo(200);
         assertThat(feed.body()).contains("오늘 지금까지 <strong>700 kcal</strong> / 권장 1,900 kcal");
         assertThat(feed.cacheControl()).contains("no-store");
+    }
+
+    @Test
+    void 목표를_고르면_몸_화면과_내_기록과_피드가_목표의_값으로_그려진다() throws Exception{
+        Member member = memberRepository.saveAndFlush(new Member("jmbodyscr2" , "jmbodyscr2@example.com" , passwordEncoder.encode("jjikmuk-1234") ,
+                "화면목표"));
+        memberId = member.getId();
+        String login = "jm_login=" + loginService.start(memberId , true , REQUESTER);
+
+        // 40세 남 173.4 cm 68.0 kg, 근력운동 주 2회 이상, 감량: 유지 2,500에서 2,000 kcal, 단백질 109 g은 21.8%라 위 끝 22%
+        jdbcTemplate.update("insert into member_bodies (member_id, sex, birth_year, height_cm, weight_kg, strength_training, goal, consented_at, updated_at)"
+                + " values (?, 'MALE', ?, 173.4, 68.0, true, 'LOSE', ?, ?)" , memberId , MealDay.today().getYear() - 40 , Timestamp.from(Instant.now()) ,
+                Timestamp.from(Instant.now()));
+        Response body = get("/me/body" , login);
+        assertThat(body.status()).isEqualTo(200);
+        assertThat(body.body()).contains("<strong>2,000</strong> kcal <span class=\"body-goal\">감량</span>" , "단백질 109 g 이상" , "단백질 10 ~ 22%" ,
+                "2,500 kcal에서 500 kcal 줄였어요" , "22%까지" , "value=\"LOSE\" checked=\"checked\"" , "근육 늘리기")
+                .doesNotContain("0.9125 g이에요.</p>");
+
+        // 내 기록: 글이 없는 날은 목표만, 오늘 글이 있으면 목표까지 남은 칼로리와 넓힌 단백질 띠
+        assertThat(get("/me/days" , login).body()).contains("하루 감량 목표 2,000 kcal");
+        Post today = savePost(member , Meal.LUNCH , MealDay.currentDay());
+        jdbcTemplate.update("update food_analyses set status = 'DONE', total_kcal = 500, carbs_g = 60, protein_g = 30, fat_g = 15 where post_id = ?" ,
+                today.getId());
+        assertThat(get("/me/days" , login).body()).contains("/ 2,000 kcal" , "목표까지 1,500 kcal 남았어요" , "(10 ~ 22%)");
+        assertThat(get("/" , login).body()).contains("오늘 지금까지 <strong>500 kcal</strong> / 감량 목표 2,000 kcal");
     }
 
     private Post savePost(Member member , Meal meal , LocalDate eatenOn){

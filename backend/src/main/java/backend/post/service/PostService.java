@@ -448,12 +448,12 @@ public class PostService {
     }
 
     // 앱에서 글 상세를 한 번 연 기록을 한 줄 남긴다 (app_post_views). 없거나 지운 글이면 POST_NOT_FOUND (404)
-    // 오늘 받을 수 있는 기록 수를 다 썼으면 남기지 않는다 (AppViewDailyLimit). 앱이 할 일은 없으므로 응답은 그대로 둔다
+    // 오늘 받을 수 있는 기록 수를 다 썼으면 남기지 않는다 (AppViewDailyLimit, 글의 표로 센다). 앱이 할 일은 없으므로 응답은 그대로 둔다
     // agent: 앱 이름표에서 읽은 플랫폼, 빌드, 앱 버전 (모양은 Controller가 먼저 확인한다)
     @Transactional
     public void recordAppView(Long id , AppAgent agent){
         findVisiblePost(id , null);
-        if(appViewDailyLimit.tryCount()){
+        if(appViewDailyLimit.tryCount(AppViewDailyLimit.Kind.POST)){
             appPostViewRepository.save(new AppPostView(id , agent));
         }
     }

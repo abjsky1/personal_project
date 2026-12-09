@@ -71,6 +71,9 @@ public class FoodAnalysisService {
     private static final String PICK_REMOVED = "-1";
     // 직접 적는 음식 이름의 길이 (detail.jsp의 maxlength와 같다)
     private static final int MAX_TYPED_NAME_LENGTH = 30;
+    // 직접 적은 음식을 AI가 계산하는 중으로 보는 시간 (JM-135 검토). AI의 답을 기다리는 시간은 길어야 35초쯤이라
+    // (연결 5초 + 읽기 30초, GeminiConfig) 넉넉히 1분으로 둔다. 1분이 지나도 걸린 시간이 없으면 끝난 것으로 본다 (배포로 app이 꺼짐)
+    private static final Duration TYPED_IN_PROGRESS_LIMIT = Duration.ofMinutes(1);
     // 맡은 지 이보다 오래됐는데 아직 PENDING이면, 맡은 일꾼의 app이 분석 중에 꺼지거나 죽은 것으로 보고 다시 맡을 수 있게 한다 (JM-110).
     // AI 호출은 길어야 35초쯤이다 (연결 5초 + 읽기 30초, GeminiConfig). 사진 읽기(S3)는 SDK의 다시 시도까지 1~2분 걸릴 수 있다.
     // 맡는 때는 일꾼이 줄에서 꺼내 시작할 때라서 줄에서 기다린 시간은 들지 않는다.
@@ -359,6 +362,12 @@ public class FoodAnalysisService {
         if(analysis.isConfirmed()){
             throw new BusinessException(ErrorCode.ALREADY_CONFIRMED);
         }
+        // 같은 글의 앞선 확정이 직접 적은 음식으로 AI의 답을 기다리는 중이면 받지 않는다 (JM-135 검토).
+        // 앞선 요청의 답을 받지 못한 화면이 글을 다시 받으면 직접 적기가 없어진 채라(이미 쓴 것으로 보인다), 그대로 다시 누르면
+        // 후보로 먼저 확정되고, 앞선 요청은 AI를 부르고도 확정하지 못한다
+        if(analysis.isTypedInProgress(Instant.now().minus(TYPED_IN_PROGRESS_LIMIT))){
+            throw new BusinessException(ErrorCode.TYPED_IN_PROGRESS);
+        }
         if(picks == null || amounts == null || picks.size() != candidates.size() || amounts.size() != candidates.size()){
             throw new BusinessException(ErrorCode.INVALID_CONFIRMATION);
         }
@@ -540,6 +549,8 @@ public class FoodAnalysisService {
                 log.warn("Typed estimate unavailable: postId={}, reason={}, latencyMs={}" , postId , e.getMessage() , latencyMs);
                 throw new BusinessException(ErrorCode.TYPED_AI_UNAVAILABLE);
             }
+            // 답은 왔으니 걸린 시간을 적는다: 적지 않으면 1분 동안 "AI가 계산하는 중"으로 보여 후보로도 확정하지 못한다 (JM-135 검토)
+            foodAnalysisRepository.recordTypedLatency(postId , latencyMs);
             log.warn("Typed estimate failed: postId={}, reason={}, latencyMs={}" , postId , e.getMessage() , latencyMs);
             throw new BusinessException(ErrorCode.TYPED_AI_FAILED);
         }

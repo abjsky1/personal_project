@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -385,6 +386,32 @@ class CommentWriteApiTest {
 
         assertThat(commentRepository.count()).isEqualTo(before);
         assertThat(commentRepository.findById(parent.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.ACTIVE);
+    }
+
+    @Test
+    void JSON을_받지_않는다고_한_요청도_단_댓글과_답글을_JSON으로_받고_하나씩만_달린다() throws Exception{
+        // 답의 형식을 정해 두지 않으면, Accept에 JSON이 없는 요청은 댓글을 저장한 뒤에 406이 된다 (찾은 문제 2026-12-08).
+        // 그 요청을 406을 보고 다시 보내면 같은 댓글이 둘 달린다. 글 올리기 API(PostCreateApiTest)처럼 형식을 정해 둔다 (JM-135)
+        Post post = savePost();
+        Comment parent = saveComment(post , "부모 댓글");
+        long before = commentRepository.count();
+
+        ResultActions comment = mockMvc.perform(post("/api/posts/" + post.getId() + "/comments")
+                .contentType(MediaType.APPLICATION_JSON).accept(MediaType.TEXT_HTML)
+                .content(form("앱러" , PASSWORD , "HTML만 받는다고 한 댓글")));
+        ResultActions reply = mockMvc.perform(post("/api/posts/" + post.getId() + "/comments/" + parent.getId() + "/replies")
+                .contentType(MediaType.APPLICATION_JSON).accept(MediaType.TEXT_HTML)
+                .content(form("답글러" , PASSWORD , "HTML만 받는다고 한 답글")));
+
+        // 1. 하나씩 달렸다 (고치기 전에도 저장은 됐다)
+        assertThat(commentRepository.count()).isEqualTo(before + 2);
+        // 2. 답은 201과 단 댓글의 JSON이다 (고치기 전에는 저장한 뒤 406)
+        comment.andExpect(status().isCreated())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.content").value("HTML만 받는다고 한 댓글"));
+        reply.andExpect(status().isCreated())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.content").value("HTML만 받는다고 한 답글"));
     }
 
     @Test

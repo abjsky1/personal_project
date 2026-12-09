@@ -183,6 +183,13 @@ class PageFlowTest {
         assertThat(interceptors("GET" , "/api/posts")).isNotEmpty().noneMatch(PageFlowInterceptor.class::isInstance);
         assertThat(interceptors("GET" , "/api/posts/1")).isNotEmpty().noneMatch(PageFlowInterceptor.class::isInstance);
         assertThat(interceptors("POST" , "/api/posts/1/app-view")).isNotEmpty().noneMatch(PageFlowInterceptor.class::isInstance);
+        // 앱의 공지와 피드백 API (JM-134)
+        assertThat(interceptors("GET" , "/api/notices")).isNotEmpty().noneMatch(PageFlowInterceptor.class::isInstance);
+        assertThat(interceptors("GET" , "/api/notices/1")).isNotEmpty().noneMatch(PageFlowInterceptor.class::isInstance);
+        assertThat(interceptors("POST" , "/api/notices/1/app-view")).isNotEmpty().noneMatch(PageFlowInterceptor.class::isInstance);
+        assertThat(interceptors("GET" , "/api/feedbacks")).isNotEmpty().noneMatch(PageFlowInterceptor.class::isInstance);
+        assertThat(interceptors("POST" , "/api/feedbacks")).isNotEmpty().noneMatch(PageFlowInterceptor.class::isInstance);
+        assertThat(interceptors("POST" , "/api/feedbacks/1/delete")).isNotEmpty().noneMatch(PageFlowInterceptor.class::isInstance);
     }
 
     // 이 테스트만의 utm_campaign 값으로 찾은 방문의 줄 (순서대로)

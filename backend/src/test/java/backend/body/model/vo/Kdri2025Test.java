@@ -89,7 +89,7 @@ class Kdri2025Test {
         assertThat(formula.hint()).isNull();
         // 활동을 답하면 그 단계로: 주 300분 넘게 운동하면 매우 활동적 (1.48)
         BodyValues active = new BodyValues(Sex.MALE , 1986 , new BigDecimal("173.4") , new BigDecimal("68.0") , WorkStyle.SITTING ,
-                ExerciseBand.OVER_300 , true);
+                ExerciseBand.OVER_300 , true , null);
         DailyTarget veryActive = Kdri2025.of(active , TODAY).target();
         assertThat(veryActive.level()).isEqualTo(ActivityLevel.VERY_ACTIVE);
         assertThat(veryActive.kcal()).isEqualTo(Kdri2025.floorTo100(Kdri2025.formula(Sex.MALE , 40 , 173.4 , 68.0 , ActivityLevel.VERY_ACTIVE)));
@@ -109,6 +109,6 @@ class Kdri2025Test {
 
     private static BodyValues values(Sex sex , Integer birthYear , String heightCm , String weightKg){
         return new BodyValues(sex , birthYear , heightCm == null ? null : new BigDecimal(heightCm) , weightKg == null ? null : new BigDecimal(weightKg) ,
-                null , null , null);
+                null , null , null , null);
     }
 }

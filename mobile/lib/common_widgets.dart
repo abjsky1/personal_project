@@ -2,10 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'styles.dart';
 
-// 피드와 글 상세가 함께 쓰는 화면 조각: 사진, 가린 사진의 안내, 꼬리표, 안내 글, 안내 화면 (JM-90)
+// 여러 화면이 함께 쓰는 화면 조각: 사진, 가린 사진의 안내, 꼬리표, 안내 글, 안내 화면 (JM-90), 위 막대의 초록 단추 (JM-134)
 
 // 한국어 글이 단어 가운데에서 줄이 바뀌지 않게, 글자 사이에 "여기서 줄을 바꾸지 말라"는 보이지 않는 글자(U+2060)를 넣는다
-// 웹의 word-break: keep-all과 같은 일이다. 좁은 칸에 들어가는 가린 사진의 안내에 쓴다 (웹도 이 안내에만 keep-all을 쓴다)
+// 웹의 word-break: keep-all과 같은 일이다. 웹이 keep-all을 쓰는 곳에 쓴다:
+// 좁은 칸에 들어가는 가린 사진의 안내, 공지의 제목과 본문 (웹의 .notice-title, .notice-body 등, JM-134)
 String keepWords(String text) {
   return text.split(' ').map((word) => word.split('').join('\u2060')).join(' ');
 }
@@ -193,6 +194,41 @@ class MessageView extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+// 위 막대 오른쪽 끝의 초록 단추 (웹의 .button: 초록 바탕, 흰 글자, 모서리 8)
+// 피드의 [사진 올리기](JM-130)와 피드백 목록의 [피드백 남기기](JM-134)가 함께 쓴다
+// 위 막대에 들어가게 웹(안쪽 위아래 10, 높이 약 40)보다 낮은 36으로 두되, 누르는 자리는 48이다 (tapTargetSize)
+// 휴대폰의 글자 크기를 아주 크게 해도 위 막대를 넘지 않게, 단추 글자는 1.3배까지만 커진다 (카드 사진 위의 띠와 같다)
+class BarButton extends StatelessWidget {
+  const BarButton({super.key, required this.text, required this.onPressed});
+
+  final String text;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: _button(),
+    );
+  }
+
+  Widget _button() {
+    return FilledButton(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        backgroundColor: AppColors.green,
+        foregroundColor: Colors.white,
+        minimumSize: const Size(0, 36),
+        tapTargetSize: MaterialTapTargetSize.padded,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      ),
+      child: Text(text),
     );
   }
 }

@@ -20,11 +20,15 @@ class FeedPage extends StatefulWidget {
     super.key,
     required this.api,
     this.picker = const DevicePhotoPicker(),
+    this.active = true,
   });
 
   final ApiClient api;
   // 사진 올리기 화면이 쓰는 사진 찍기와 고르기 (테스트는 가짜를 넣는다)
   final PhotoPicker picker;
+  // 아래 탭 막대에서 피드 탭이 보이는지 (JM-134). 다른 탭이 보일 때는 안드로이드의 뒤로 단추가 검색 막대를 닫지 않는다
+  // (그때는 첫 화면(HomePage)이 피드 탭으로 돌린다. 검색 막대는 돌아왔을 때 그대로 열려 있다)
+  final bool active;
 
   @override
   State<FeedPage> createState() => _FeedPageState();
@@ -35,8 +39,14 @@ class _FeedPageState extends State<FeedPage> {
   final List<FeedPost> _posts = [];
   // 이미 받은 글 번호. 다음 쪽을 받기 전에 새 글이 올라오면 같은 글이 다음 쪽에 또 와서 걸러 낸다 (기획서 19.2절)
   final Set<int> _knownIds = {};
+  // 상세에서 지웠거나 없어진 것을 안 글 번호 (JM-135 검토). 지운 글은 다시 살아나지 않으므로 새로 고치거나 조건을 바꿔도 비우지 않는다:
+  // 지우기 전에 보낸 새로 고침의 답이 늦게 와도 그 카드를 다시 넣지 않는다
+  final Set<int> _goneIds = {};
   // 다음에 받을 쪽 번호
   int _nextPage = 1;
+  // 받아 둔 글이 빠졌는지 (JM-135 검토). 서버는 쪽을 차례(24개씩)로 나누어, 받아 둔 글 하나가 지워지면 뒤의 글이 한 칸씩 당겨진다.
+  // 그러면 다음 쪽의 첫 글이 이미 받은 쪽으로 넘어가 건너뛰게 되므로, 다음에는 마지막으로 받은 쪽부터 다시 받는다 (받은 글은 _addNew가 거른다)
+  bool _stepBack = false;
   // 다음 쪽을 받는 중인지 (같은 쪽을 두 번 받지 않게)
   bool _loading = false;
   // 위에서 당겨 1쪽부터 다시 받는 중인지 (그동안 다음 쪽은 받지 않는다)
@@ -111,13 +121,16 @@ class _FeedPageState extends State<FeedPage> {
       return;
     }
     final generation = _generation;
+    // 받아 둔 글이 빠졌으면 마지막으로 받은 쪽부터 다시 받는다 (_removePost)
+    final stepBack = _stepBack && _nextPage > 1;
+    final pageNumber = stepBack ? _nextPage - 1 : _nextPage;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       // 1. 다음 쪽을 받는다
-      final page = await widget.api.fetchFeed(_nextPage, query: _query);
+      final page = await widget.api.fetchFeed(pageNumber, query: _query);
       if (!mounted || generation != _generation) {
         return;
       }
@@ -128,7 +141,10 @@ class _FeedPageState extends State<FeedPage> {
         }
         // 3. 처음 보는 글만 뒤에 붙인다
         _addNew(page.posts);
-        _nextPage++;
+        _nextPage = pageNumber + 1;
+        if (stepBack) {
+          _stepBack = false;
+        }
         _loading = false;
         // 4. 조건에 맞는 글의 수 (결과 줄). 서버가 보내지 않으면 보던 값을 둔다
         _total = page.total ?? _total;
@@ -165,6 +181,7 @@ class _FeedPageState extends State<FeedPage> {
         _knownIds.clear();
         _addNew(page.posts);
         _nextPage = 2;
+        _stepBack = false;
         _ended = page.posts.isEmpty;
         _error = null;
         _refreshing = false;
@@ -180,16 +197,19 @@ class _FeedPageState extends State<FeedPage> {
       });
       // 새로 고치는 동안 버린 다음 쪽이 있으면 다시 받는다 (목록이 짧아 내릴 수 없을 때 멈춰 있지 않게)
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadMoreIfNeeded());
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('새로 고치지 못했어요. 잠시 뒤에 다시 당겨 주세요.')),
-      );
+      // 당기고 나서 다른 탭으로 갔으면 알리지 않는다: 알림은 탭 막대의 화면 아래에 떠서 다른 탭 위에 보인다 (JM-134 검토)
+      if (Visibility.of(context)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('새로 고치지 못했어요. 잠시 뒤에 다시 당겨 주세요.')),
+        );
+      }
     }
   }
 
-  // 이미 받은 번호의 글은 건너뛴다
+  // 이미 받은 번호의 글과 지운 글은 건너뛴다
   void _addNew(List<FeedPost> posts) {
     for (final post in posts) {
-      if (_knownIds.add(post.id)) {
+      if (!_goneIds.contains(post.id) && _knownIds.add(post.id)) {
         _posts.add(post);
       }
     }
@@ -219,6 +239,7 @@ class _FeedPageState extends State<FeedPage> {
       _posts.clear();
       _knownIds.clear();
       _nextPage = 1;
+      _stepBack = false;
       _ended = false;
       _error = null;
       _loading = false;
@@ -331,9 +352,10 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   // 글 상세 화면. 상세에서 좋아요를 누르거나 댓글을 받으면 그 글 카드의 숫자도 바꾼다 (JM-127, JM-129)
-  // 상세가 글을 받으면 카드의 분석 상태와 칼로리도 맞춘다 (JM-130)
+  // 상세가 글을 받으면 카드의 분석 상태와 칼로리도 맞춘다 (JM-130). 글이 없어지면(지움) 카드를 뺀다 (JM-135)
   // recordView: 앱 조회 기록을 보낼지 (방금 올린 글의 상세는 보내지 않는다, JM-130)
-  Widget _detailPage(int id, {bool recordView = true}) {
+  // password: 방금 올린 글이면 그때 넣은 비밀번호 (JM-135, 확정 칸이 비밀번호를 묻지 않는다)
+  Widget _detailPage(int id, {bool recordView = true, String? password}) {
     return PostDetailPage(
       api: widget.api,
       postId: id,
@@ -341,6 +363,8 @@ class _FeedPageState extends State<FeedPage> {
       onLiked: (count) => _setLikeCount(id, count),
       onCommentCount: (count) => _setCommentCount(id, count),
       onLoaded: (post) => _setAnalysis(id, post),
+      password: password,
+      onGone: () => _removePost(id),
     );
   }
 
@@ -353,7 +377,8 @@ class _FeedPageState extends State<FeedPage> {
         builder: (context) => UploadPage(
           api: widget.api,
           picker: widget.picker,
-          detailPage: (id) => _detailPage(id, recordView: false),
+          detailPage: (id, password) =>
+              _detailPage(id, recordView: false, password: password),
           onFeedChanged: _showNewPost,
           initialPhoto: photo,
         ),
@@ -399,6 +424,32 @@ class _FeedPageState extends State<FeedPage> {
     });
   }
 
+  // 받아 둔 글 가운데 그 번호의 카드를 뺀다 (JM-135): 상세에서 지웠거나, 상세가 받아 보니 없는 글이거나 지운 글이었다
+  // 검색이나 필터의 "N개"도 하나 줄인다. 그 글이 목록에 없으면 번호만 적어 둔다 (받는 중인 목록에 섞여 와도 넣지 않게)
+  void _removePost(int id) {
+    if (!mounted) {
+      return;
+    }
+    _goneIds.add(id);
+    final index = _posts.indexWhere((post) => post.id == id);
+    if (index < 0) {
+      return;
+    }
+    setState(() {
+      _posts.removeAt(index);
+      // 뒤의 글이 한 칸씩 당겨졌으니 다음에는 마지막으로 받은 쪽부터 다시 받는다 (다 받았으면 받을 쪽이 없다)
+      if (!_ended) {
+        _stepBack = true;
+      }
+      final total = _total;
+      if (total != null && total > 0) {
+        _total = total - 1;
+      }
+    });
+    // 목록이 짧아져 화면을 다 채우지 못하면 다음 쪽을 받는다 (내릴 수 없으면 아래 끝에 닿았는지 알 수 없다)
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadMoreIfNeeded());
+  }
+
   // 받아 둔 글 가운데 그 번호의 카드만 댓글 수를 상세가 받은 수로 바꾼다 (JM-129)
   // 댓글은 지울 수 있어서 수가 줄기도 한다 (좋아요와 달리 큰 쪽을 두지 않는다). 그 글이 목록에 없으면 그대로 둔다
   void _setCommentCount(int id, int count) {
@@ -437,10 +488,12 @@ class _FeedPageState extends State<FeedPage> {
   @override
   Widget build(BuildContext context) {
     // 검색 막대가 열려 있으면 안드로이드의 뒤로 단추가 앱을 닫지 않고 검색을 닫는다 (화면의 뒤로 화살표와 같다)
+    // 피드 탭이 보일 때만 그렇다 (JM-134): 숨은 탭의 PopScope도 같은 화면(첫 화면)에 걸려 있어서,
+    // 막지 않으면 공지 탭에서 누른 뒤로 단추가 보이지 않는 검색 막대를 닫는다
     return PopScope(
-      canPop: !_searching,
+      canPop: !_searching || !widget.active,
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) {
+        if (!didPop && widget.active) {
           _closeSearch();
         }
       },
@@ -463,7 +516,7 @@ class _FeedPageState extends State<FeedPage> {
         ),
         _FilterButton(count: _query.filterCount, onPressed: _openFilter),
         const SizedBox(width: 4),
-        _UploadButton(onPressed: _openUpload),
+        BarButton(text: '사진 올리기', onPressed: _openUpload),
         const SizedBox(width: 12),
       ],
     );
@@ -747,39 +800,6 @@ class _FilterButton extends StatelessWidget {
         backgroundColor: AppColors.green,
         child: Icon(Icons.tune, color: on ? AppColors.green : null),
       ),
-    );
-  }
-}
-
-// 위 막대의 [사진 올리기] (웹의 .button: 초록 바탕, 흰 글자, 모서리 8. JM-130)
-// 위 막대에 들어가게 웹(안쪽 위아래 10, 높이 약 40)보다 낮은 36으로 두되, 누르는 자리는 48이다 (tapTargetSize)
-// 휴대폰의 글자 크기를 아주 크게 해도 위 막대를 넘지 않게, 단추 글자는 1.3배까지만 커진다 (카드 사진 위의 띠와 같다)
-class _UploadButton extends StatelessWidget {
-  const _UploadButton({required this.onPressed});
-
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return MediaQuery.withClampedTextScaling(
-      maxScaleFactor: 1.3,
-      child: _button(),
-    );
-  }
-
-  Widget _button() {
-    return FilledButton(
-      onPressed: onPressed,
-      style: FilledButton.styleFrom(
-        backgroundColor: AppColors.green,
-        foregroundColor: Colors.white,
-        minimumSize: const Size(0, 36),
-        tapTargetSize: MaterialTapTargetSize.padded,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-      ),
-      child: const Text('사진 올리기'),
     );
   }
 }

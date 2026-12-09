@@ -319,7 +319,7 @@ public class PostController {
             error = bindingResult.getFieldErrors().get(0).getDefaultMessage();
         }
         else if(viewerId == null && (form.getPassword() == null || form.getPassword().isBlank())){
-            error = "비밀번호를 입력해 주세요.";
+            error = PostMemoForm.PASSWORD_REQUIRED;
         }
         else{
             try{
