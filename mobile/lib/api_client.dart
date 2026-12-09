@@ -5,18 +5,28 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'feed_query.dart';
+import 'login_session.dart';
 import 'models.dart';
+
+// 로그인이 끝났을 때의 문구 (서버의 ErrorCode.LOGIN_EXPIRED와 같은 문구, JM-136)
+// 회원으로 고치려는데 그사이 로그아웃해 실을 로그인 값이 없을 때도 이 문구로 알린다
+const String loginEndedText = '로그인이 끝났어요. 마이페이지에서 다시 로그인해 주세요.';
 
 // 찍먹 서버의 앱 API를 부른다 (JM-90, 기획서 19.2절, 13절 JSON API 표)
 // 앱 이름표(User-Agent)는 여기서 붙이지 않는다. 앱이 만드는 모든 연결에 main이 한 번에 붙인다 (AppHttpOverrides)
+// 로그인했으면(JM-136) 회원으로 하는 요청(글 상세, 회원으로 올리기, 내 글 고치기, 내 정보, 로그아웃)에만 로그인 값을 싣는다
 class ApiClient {
   // client: 테스트에서 가짜 서버(MockClient)를 넣을 수 있게 받는다. 앱에서는 넘기지 않아 진짜 연결을 쓴다
-  ApiClient({required this.baseUrl, http.Client? client})
-    : _client = client ?? http.Client();
+  // session: 앱의 로그인 상태 (JM-136). 앱은 휴대폰의 보관함에 남기는 것을 넣는다. 넣지 않으면(테스트) 휴대폰에 남기지 않는다
+  ApiClient({required this.baseUrl, http.Client? client, LoginSession? session})
+    : _client = client ?? http.Client(),
+      session = session ?? LoginSession();
 
   // 부를 서버 주소 (끝에 /가 없다. 예: https://jjikmuk.com)
   final String baseUrl;
   final http.Client _client;
+  // 앱의 로그인 상태 (JM-136). 서버가 로그인이 끝났다고 답하면 여기서 지운다 (_memberError)
+  final LoginSession session;
 
   // 서버가 이 시간 안에 답하지 않으면 실패로 본다
   static const Duration _timeout = Duration(seconds: 15);
@@ -30,6 +40,88 @@ class ApiClient {
   // 서버가 준 경로(/images/파일이름) 앞에 부른 서버 주소를 붙인다 (기획서 19.2절)
   String imageUrl(String path) {
     return '$baseUrl$path';
+  }
+
+  // 웹 화면의 주소 (JM-136). 마이페이지의 회원가입, 아이디 찾기, 비밀번호 찾기는 웹 화면을 연다
+  Uri webPage(String path) {
+    return Uri.parse('$baseUrl$path');
+  }
+
+  // POST /api/login (JM-136). 웹의 로그인 화면과 같은 확인, 같은 문구, 같은 횟수 제한이다. 앱의 로그인은 늘 30일 이어진다
+  // 200이면 받은 로그인 값과 닉네임을 로그인 상태(session)에 두고 휴대폰의 보관함에도 남긴다
+  // 200이 아니면 ApiException을 던진다. 문구(message)는 웹의 로그인 화면과 같다:
+  // 아이디나 비밀번호가 다르면 401 LOGIN_FAILED (막히기 3번 전부터는 남은 횟수가 붙는다), 10번 틀려 막혔으면 403 LOGIN_LOCKED,
+  // 같은 IP에서 1분에 30번을 넘으면 429 TOO_MANY_LOGINS, 회원 기능을 끈 서버면 404
+  Future<void> login(String loginId, String password) async {
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/login'),
+          headers: _jsonHeaders,
+          body: jsonEncode({'loginId': loginId, 'password': password}),
+        )
+        .timeout(_timeout);
+    final json = _readJson(response);
+    await session.save(
+      LoginUser(
+        token: json['token'] as String,
+        nickname: json['nickname'] as String,
+      ),
+    );
+  }
+
+  // POST /api/logout (JM-136). 휴대폰의 로그인을 먼저 지우고, 서버에 이 로그인을 끝내라고 알린다
+  // 먼저 지우는 까닭 (JM-136 검토): 알리는 동안(약한 신호에서 15초까지) 다른 화면이 이 로그인으로 글을 올리지 않게,
+  // 그사이 앱이 꺼져도 다음에 켤 때 로그인이 되살아나지 않게, 그사이 다시 로그인해도 늦게 끝난 로그아웃이 새 로그인을 지우지 않게
+  // 서버는 늘 204로 답한다. 알리지 못해도(인터넷이 꺼짐) 이 휴대폰에서는 로그아웃한 것이다 (서버의 로그인은 30일이 지나면 끝난다)
+  Future<void> logout() async {
+    final token = session.token;
+    if (token == null) {
+      return;
+    }
+    await session.clear();
+    try {
+      await _client
+          .post(Uri.parse('$baseUrl/api/logout'), headers: _loginHeaders(token))
+          .timeout(_timeout);
+    } catch (error) {
+      debugPrint('로그아웃을 서버에 알리지 못했다: $error');
+    }
+  }
+
+  // 앱을 켤 때 (main): 휴대폰에 남긴 로그인을 읽고(있으면 로그인한 모양으로), 서버에 아직 쓸 수 있는지 묻는다 (끝났으면 지운다)
+  Future<void> restoreLogin() async {
+    await session.restore();
+    await checkLogin();
+  }
+
+  // 묻는 중인 로그인 확인 (JM-136 검토). 앞의 확인이 끝나기 전에 또 부르면 새로 묻지 않고 그 확인을 함께 기다린다
+  // 앱으로 돌아올 때마다(제어 센터를 내렸다 올려도) 묻는데, 겹쳐 물으면 늦게 온 앞의 답이 새 닉네임을 옛 닉네임으로 되돌릴 수 있다
+  Future<void>? _checking;
+
+  // GET /api/me (JM-136). 앱을 켤 때와 앱으로 돌아올 때 휴대폰에 남긴 로그인을 아직 쓸 수 있는지 묻는다
+  // 쓸 수 있으면 닉네임을 맞춘다 (웹에서 바꿨을 수 있다). 로그인이 끝났으면(401) 휴대폰의 로그인을 지운다 (_memberError)
+  // 묻지 못했으면(인터넷이 꺼짐) 그대로 둔다. 다음에 회원으로 보내는 요청이 끝난 것을 알게 된다
+  Future<void> checkLogin() {
+    return _checking ??= _askLogin().whenComplete(() => _checking = null);
+  }
+
+  Future<void> _askLogin() async {
+    final token = session.token;
+    if (token == null) {
+      return;
+    }
+    try {
+      final response = await _client
+          .get(Uri.parse('$baseUrl/api/me'), headers: _readHeaders(token))
+          .timeout(_timeout);
+      final json = _readMemberJson(response, token);
+      final nickname = json['nickname'] as String;
+      if (session.token == token && session.user?.nickname != nickname) {
+        await session.save(LoginUser(token: token, nickname: nickname));
+      }
+    } catch (error) {
+      debugPrint('로그인을 확인하지 못했다: $error');
+    }
   }
 
   // GET /api/posts?page=N. 조건(query)을 주면 검색어와 필터도 함께 보낸다 (JM-123)
@@ -51,9 +143,16 @@ class ApiClient {
   }
 
   // GET /api/posts/{id}. 없는 글이나 지운 글이면 ApiException(404)을 던진다
+  // 로그인했으면 로그인 값을 싣는다 (JM-136): 서버가 내 글인지(mine) 알려 준다
+  // 끝난 로그인 값이어도 서버는 401로 막지 않고 로그인하지 않은 것으로 본다 (읽기는 누구나 할 수 있다)
   Future<PostDetail> fetchPost(int id) async {
-    final json = await _getJson(Uri.parse('$baseUrl/api/posts/$id'));
-    return PostDetail.fromJson(json);
+    final response = await _client
+        .get(
+          Uri.parse('$baseUrl/api/posts/$id'),
+          headers: _readHeaders(session.token),
+        )
+        .timeout(_timeout);
+    return PostDetail.fromJson(_readJson(response));
   }
 
   // GET /api/posts/{id}/comments?cursor=N (JM-128). 웹 글 상세의 댓글과 같은 댓글을 20개씩, 오래된 순으로 받는다
@@ -80,7 +179,10 @@ class ApiClient {
   // 사진이 10MB를 넘으면 413 FILE_TOO_LARGE, 너무 자주 올리면 429 (웹과 같은 횟수 제한, 문구는 message)
   // 답을 받지 못하면(끊긴 연결, 2분 넘김) UploadInterrupted를 던진다. 본문을 다 보냈는지(sentAll)를 담는다
   // 한글이 든 글자 칸은 http 패키지가 UTF-8이라고 적어 보낸다
+  // 회원으로 올리면(JM-136) 로그인 값을 싣는다. 로그인이 끝났으면 401 LOGIN_EXPIRED (글은 저장되지 않는다)
   Future<int> uploadPost(PostUpload upload) async {
+    // 0. 회원으로 올리는데 그사이 로그아웃했으면 보내지 않는다 (타이머를 만들기 전에)
+    final token = upload.asMember ? _memberToken() : null;
     // 1. 2분이 지나면 보내던 것을 끊는다 (abortTrigger). 끊으면 아직 연결에 넘기지 않은 바이트는 더 보내지 않는다 (JM-130 검토)
     //    다만 이미 넘긴 바이트는 휴대폰 운영체제가 끊은 뒤에도 마저 보낸다. 안드로이드 에뮬레이터는 1MB 사진을 처음에 다 받아 두었고,
     //    앱이 끊고 2분 26초 뒤에 서버에 다 닿아 글이 생겼다 (JM-130 draft2). 그래서 다 넘긴 뒤 끊기면 "올라갔는지 모른다"로 본다 (sentAll)
@@ -91,6 +193,9 @@ class ApiClient {
       abortTrigger: deadline.future,
     );
     request.headers['Accept'] = 'application/json';
+    if (token != null) {
+      request.headers.addAll(_loginHeaders(token));
+    }
     request.fields.addAll(upload.fields());
     final photo = upload.photo;
     if (photo != null) {
@@ -117,7 +222,7 @@ class ApiClient {
       timer.cancel();
     }
     if (response.statusCode != 201) {
-      throw _error(response);
+      throw _memberError(response, token);
     }
     final json = jsonDecode(_text(response)) as Map<String, dynamic>;
     return (json['id'] as num).toInt();
@@ -155,33 +260,38 @@ class ApiClient {
   }
 
   // POST /api/posts/{id}/memo (JM-135, 웹의 메모 수정과 같은 규칙). 메모와 글을 올릴 때 넣은 비밀번호를 보낸다
+  // password가 null이면 로그인한 글쓴이로 고친다 (JM-136, 내 글): 비밀번호 대신 로그인 값을 싣는다
   // 200이면 고친 뒤의 글(GET /api/posts/{id}와 같은 모양)을 돌려준다. 앞뒤 빈칸은 서버가 떼고, 빈 메모는 메모가 없어진다
   // 200이 아니면 ApiException을 던진다: 칸 검사에 걸리면 400과 칸마다의 문구(memo, password, 웹과 같은 문구),
-  // 비밀번호가 틀리면 403 INVALID_PASSWORD, 회원의 글이면 403 NOT_POST_OWNER, 없거나 지운 글이면 404 POST_NOT_FOUND
-  Future<PostDetail> updateMemo(int id, String memo, String password) async {
+  // 비밀번호가 틀리면 403 INVALID_PASSWORD, 남의 회원 글이면 403 NOT_POST_OWNER, 없거나 지운 글이면 404 POST_NOT_FOUND,
+  // 로그인이 끝났으면 401 LOGIN_EXPIRED (휴대폰의 로그인도 지운다)
+  Future<PostDetail> updateMemo(int id, String memo, String? password) async {
+    final token = password == null ? _memberToken() : null;
     final response = await _client
         .post(
           Uri.parse('$baseUrl/api/posts/$id/memo'),
-          headers: _jsonHeaders,
-          body: jsonEncode({'memo': memo, 'password': password}),
+          headers: _writeHeaders(token),
+          body: jsonEncode({'memo': memo, 'password': ?password}),
         )
         .timeout(_timeout);
-    return PostDetail.fromJson(_readJson(response));
+    return PostDetail.fromJson(_readMemberJson(response, token));
   }
 
   // POST /api/posts/{id}/delete (JM-135, 웹의 글 삭제와 같다). 글을 올릴 때 넣은 비밀번호를 보내 지운다
+  // password가 null이면 로그인한 글쓴이로 지운다 (JM-136, 내 글. 본문은 빈 JSON)
   // 204가 아니면 ApiException을 던진다: 비밀번호가 틀리면 403 INVALID_PASSWORD(문구는 message, 웹과 같다),
-  // 회원의 글이면 403 NOT_POST_OWNER, 없거나 이미 지운 글이면 404 POST_NOT_FOUND
-  Future<void> deletePost(int id, String password) async {
+  // 남의 회원 글이면 403 NOT_POST_OWNER, 없거나 이미 지운 글이면 404 POST_NOT_FOUND, 로그인이 끝났으면 401 LOGIN_EXPIRED
+  Future<void> deletePost(int id, String? password) async {
+    final token = password == null ? _memberToken() : null;
     final response = await _client
         .post(
           Uri.parse('$baseUrl/api/posts/$id/delete'),
-          headers: _jsonHeaders,
-          body: jsonEncode({'password': password}),
+          headers: _writeHeaders(token),
+          body: jsonEncode({'password': ?password}),
         )
         .timeout(_timeout);
     if (response.statusCode != 204) {
-      throw _error(response);
+      throw _memberError(response, token);
     }
   }
 
@@ -191,22 +301,25 @@ class ApiClient {
   // 비밀번호가 틀리면 403 INVALID_PASSWORD, 값이 맞지 않으면 400 INVALID_CONFIRMATION, 이미 확정했으면 409 ALREADY_CONFIRMED,
   // 직접 적기를 이미 썼으면 409 TYPED_ALREADY_USED, 직접 적은 것이 음식이 아니면 400 TYPED_NOT_FOOD,
   // AI가 계산하지 못했으면 502 TYPED_AI_FAILED나 503 TYPED_AI_UNAVAILABLE, 없거나 지운 글이면 404 POST_NOT_FOUND
+  // password가 null이면 로그인한 글쓴이로 확정한다 (JM-136, 내 글). 남의 회원 글이면 403 NOT_POST_OWNER,
+  // 로그인이 끝났으면 401 LOGIN_EXPIRED
   Future<PostDetail> confirmAnalysis(
     int id,
-    String password,
+    String? password,
     List<ConfirmFood> foods,
   ) async {
+    final token = password == null ? _memberToken() : null;
     final response = await _client
         .post(
           Uri.parse('$baseUrl/api/posts/$id/confirm'),
-          headers: _jsonHeaders,
+          headers: _writeHeaders(token),
           body: jsonEncode({
-            'password': password,
+            'password': ?password,
             'foods': [for (final food in foods) food.toJson()],
           }),
         )
         .timeout(confirmTimeout);
-    return PostDetail.fromJson(_readJson(response));
+    return PostDetail.fromJson(_readMemberJson(response, token));
   }
 
   // POST /api/posts/{id}/comments (JM-129). 웹 댓글 폼과 같은 세 칸을 보낸다
@@ -317,6 +430,57 @@ class ApiClient {
     'Accept': 'application/json',
     'Content-Type': 'application/json',
   };
+
+  // 로그인 값의 머리글 (JM-136): Authorization: Bearer 로그인 값 (서버의 AppLoginReader가 읽는다)
+  static Map<String, String> _loginHeaders(String token) {
+    return {'Authorization': 'Bearer $token'};
+  }
+
+  // 읽기 요청의 머리글. 로그인 값(token)이 있으면 함께 싣는다
+  static Map<String, String> _readHeaders(String? token) {
+    return {
+      'Accept': 'application/json',
+      if (token != null) ..._loginHeaders(token),
+    };
+  }
+
+  // 쓰기 요청의 머리글. 로그인 값(token)이 있으면 함께 싣는다
+  static Map<String, String> _writeHeaders(String? token) {
+    return {..._jsonHeaders, if (token != null) ..._loginHeaders(token)};
+  }
+
+  // 회원으로 하는 쓰기에 실을 로그인 값 (JM-136)
+  // 그사이 로그아웃했거나 로그인이 끝났으면 보내지 않고, 서버가 답하는 것과 같은 오류(401 LOGIN_EXPIRED)를 던진다
+  String _memberToken() {
+    final token = session.token;
+    if (token == null) {
+      throw ApiException(401, 'LOGIN_EXPIRED', message: loginEndedText);
+    }
+    return token;
+  }
+
+  // 회원으로 보낸 요청(token은 실어 보낸 로그인 값, 없으면 null)의 답을 JSON으로 읽는다
+  // 200이 아니면 ApiException을 던진다 (_memberError)
+  Map<String, dynamic> _readMemberJson(http.Response response, String? token) {
+    if (response.statusCode != 200) {
+      throw _memberError(response, token);
+    }
+    return jsonDecode(_text(response)) as Map<String, dynamic>;
+  }
+
+  // 회원으로 보낸 요청이 기다린 답이 아닐 때 던질 오류 (JM-136)
+  // 실어 보낸 로그인 값이 끝났다는 답(401 LOGIN_EXPIRED)이면 휴대폰의 로그인을 지운다.
+  // 웹에서 "다른 기기 모두 로그아웃"을 했거나, 비밀번호를 바꿨거나, 30일이 지났을 때다
+  // 지우기(보관함에서 지우기)는 기다리지 않는다. 로그인 상태는 바로 바뀌어 화면들이 로그인하지 않은 모양으로 다시 그린다
+  ApiException _memberError(http.Response response, String? token) {
+    final error = _error(response);
+    if (token != null &&
+        error.statusCode == 401 &&
+        error.code == 'LOGIN_EXPIRED') {
+      unawaited(session.expire(token));
+    }
+    return error;
+  }
 
   // GET으로 받아 JSON을 읽는다. 200이 아니면 ApiException을 던진다
   Future<Map<String, dynamic>> _getJson(Uri uri) async {

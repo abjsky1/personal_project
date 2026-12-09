@@ -23,4 +23,9 @@ public record ErrorResponse(String code , String message , String traceId) {
         // traceId는 TraceIdFilter가 요청 시작 때 MDC에 적어 둔 값을 꺼낸다.
         return new ErrorResponse(errorCode.name() , errorCode.getMessage() , MDC.get(TraceIdFilter.TRACE_ID_KEY));
     }
+
+    // 문구만 바꿔서 만든다: 상황에 따라 덧붙이는 말이 있을 때 (앱 로그인에서 남은 횟수를 붙인 문구, JM-136)
+    public static ErrorResponse of(ErrorCode errorCode , String message){
+        return new ErrorResponse(errorCode.name() , message , MDC.get(TraceIdFilter.TRACE_ID_KEY));
+    }
 }

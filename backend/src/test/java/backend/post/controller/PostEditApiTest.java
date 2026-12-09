@@ -142,7 +142,7 @@ class PostEditApiTest {
         // 답은 글 상세(GET /api/posts/{id})와 같은 모양이다. 앱은 이 값으로 화면을 바꾼다
         Map<String,Object> root = detail.read("$");
         assertThat(root).containsOnlyKeys("id" , "nickname" , "memo" , "imagePath" , "photoHeld" , "createdAt" , "viewCount" , "likeCount" ,
-                "passwordPost" , "analysis");
+                "passwordPost" , "mine" , "analysis");
         // 앞뒤 빈칸은 웹처럼 떼고 저장한다 (가운데 줄바꿈은 그대로)
         assertThat(root).containsEntry("memo" , "고친 메모\n둘째 줄").containsEntry("passwordPost" , true);
         assertThat(memoOf(post)).isEqualTo("고친 메모\n둘째 줄");

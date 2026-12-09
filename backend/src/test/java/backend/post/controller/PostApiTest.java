@@ -246,15 +246,16 @@ class PostApiTest {
         Map<String,Object> root = detail.read("$");
         // 보내는 값은 이것뿐이다 (비밀번호 해시, 위치, 촬영 시각은 없다)
         assertThat(root).containsOnlyKeys("id" , "nickname" , "memo" , "imagePath" , "photoHeld" , "createdAt" , "viewCount" , "likeCount" ,
-                "passwordPost" , "analysis");
+                "passwordPost" , "mine" , "analysis");
         assertThat(root).containsEntry("nickname" , "앱시험")
                 .containsEntry("memo" , "앱으로 보는 글")
                 .containsEntry("imagePath" , "/images/" + post.getImageKey())
                 .containsEntry("photoHeld" , false)
                 .containsEntry("viewCount" , 0)
                 .containsEntry("likeCount" , 0)
-                // 비회원의 글이라 비밀번호로 고칠 수 있다 (JM-135)
-                .containsEntry("passwordPost" , true);
+                // 비회원의 글이라 비밀번호로 고칠 수 있다 (JM-135). 로그인하지 않고 봐서 내 글이 아니다 (JM-136)
+                .containsEntry("passwordPost" , true)
+                .containsEntry("mine" , false);
         assertThat(decimal(root.get("id")).longValue()).isEqualTo(post.getId());
         assertUtcSeconds((String) root.get("createdAt") , post.getCreatedAt());
 

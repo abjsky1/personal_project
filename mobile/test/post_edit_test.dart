@@ -98,7 +98,7 @@ void main() {
   const deleteKey = 'POST /api/posts/203/delete';
   const confirmKey = 'POST /api/posts/203/confirm';
 
-  testWidgets('비회원의 글에만 "메모 수정", "글 삭제"와 확정 칸이 있다. 회원의 글은 웹에서 로그인한 글쓴이가 고친다', (
+  testWidgets('비회원의 글에는 "메모 수정", "글 삭제"와 확정 칸이 있다. 내 글이 아닌 회원의 글에는 없다', (
     tester,
   ) async {
     await showPost(tester, unconfirmedPostJson());
@@ -110,7 +110,8 @@ void main() {
     expect(find.byType(CommentDeleteForm), findsNothing);
     expect(find.byType(DropdownButton<String>), findsNothing);
 
-    // 회원의 글 (passwordPost가 false): 후보가 있어도 고치는 칸이 하나도 없다
+    // 회원의 글 (passwordPost가 false, 로그인하지 않아 내 글이 아님): 후보가 있어도 고치는 칸이 하나도 없다
+    // 로그인한 회원 자신의 글(mine)은 member_login_test.dart (JM-136)
     final member = unconfirmedPostJson();
     member['passwordPost'] = false;
     await showPost(tester, member);

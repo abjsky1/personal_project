@@ -47,6 +47,11 @@ class AccountValuesTest {
                 + " Version/18.0 Safari/605.1.15")).isEqualTo("맥 또는 아이패드, 사파리");
         assertThat(DeviceNames.of("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0"
                 + " Safari/537.36")).isEqualTo("맥, 크롬");
+        // 찍먹 앱 (JM-136): 이름표의 IOS, ANDROID로 읽는다. 앱의 이름표는 아이폰과 아이패드를 가리지 않는다
+        assertThat(DeviceNames.of("JjikmukApp/0.1.0+1 (IOS 27.2; DEBUG)")).isEqualTo("아이폰 또는 아이패드, 찍먹 앱");
+        assertThat(DeviceNames.of("JjikmukApp/1.2.0+7 (ANDROID 17; RELEASE)")).isEqualTo("안드로이드, 찍먹 앱");
+        // 모양이 조금이라도 다르면 앱으로 보지 않는다 (AppAgent.parse는 전체가 그 모양이어야 한다)
+        assertThat(DeviceNames.of("JjikmukApp/0.1.0+1 (IOS 27.2; DEBUG) extra")).isEqualTo("알 수 없는 기기");
         assertThat(DeviceNames.of("JmTest/1.0")).isEqualTo("알 수 없는 기기");
         assertThat(DeviceNames.of(null)).isEqualTo("알 수 없음");
     }

@@ -13,6 +13,9 @@ import 'styles.dart';
 // 칸 검사(빈칸, 길이, 회원이 쓰는 닉네임, 진짜 사진인지)는 서버가 웹과 같은 규칙으로 하고, 앱은 서버가 준 문구를 그 칸 아래에 보여 준다
 // 올리면 이 화면을 그 글의 상세로 바꾼다 (웹이 올린 뒤 그 글의 상세로 가는 것과 같다)
 // 그때 넣은 비밀번호를 상세에 넘긴다: 방금 올린 글은 비밀번호를 다시 묻지 않고 확정할 수 있다 (JM-135, 웹의 confirmTrusted)
+// 마이페이지에서 로그인했으면(JM-136) 닉네임과 비밀번호 칸 대신 "닉네임 님의 글로 올려요"를 보이고 회원의 글로 올린다 (웹과 같다)
+// 회원의 글은 비밀번호가 없다. 상세가 로그인으로 내 글인지 알아 비밀번호 없이 고치게 한다
+// 끼니와 먹은 날은 아직 이 화면에서 고르지 않는다: 서버가 올린 때로 정하고, 회원은 웹의 글 화면에서 고친다 (웹은 이 화면에서 고른다)
 class UploadPage extends StatefulWidget {
   const UploadPage({
     super.key,
@@ -49,10 +52,10 @@ class _UploadPageState extends State<UploadPage> {
   // 이 열쇠로 보낸 올리기 가운데 올라갔을 수도 있는 것이 있었는지 (JM-131 검토)
   // 있었으면 그 뒤의 실패가 "올라가지 않았어요"로 확실해도 다시 누르라는 문구를 보인다: 앞서 보낸 것이 올라갔을 수 있다
   bool _maybeSaved = false;
-  // 올라갔을 수도 있는 올리기(같은 열쇠)에 넣었던 비밀번호들 (JM-135 검토)
+  // 올라갔을 수도 있는 올리기(같은 열쇠)에 넣었던 비밀번호들 (JM-135 검토. 회원으로 올린 것은 null)
   // 그 올리기가 저장됐으면 서버는 다시 보낸 값을 버리고 그 글을 준다 (JM-131). 그사이 비밀번호를 바꿔 다시 보냈으면
   // 받은 글이 어느 비밀번호의 글인지 알 수 없어서, 상세에 비밀번호를 넘기지 않는다
-  final Set<String> _maybeSavedPasswords = {};
+  final Set<String?> _maybeSavedPasswords = {};
   final TextEditingController _nickname = TextEditingController();
   final TextEditingController _password = TextEditingController();
   final TextEditingController _memo = TextEditingController();
@@ -154,7 +157,9 @@ class _UploadPageState extends State<UploadPage> {
       return;
     }
     // 2. 보낸다. 열쇠는 단추를 막기 전에 만든다: 만들다 실패해도 단추가 막힌 채로 남지 않는다
+    //    로그인했으면 회원으로 올린다: 닉네임과 비밀번호는 보내지 않는다 (JM-136)
     final uploadKey = _uploadKey ??= newUploadKey();
+    final member = widget.api.session.loggedIn;
     setState(() {
       _sending = true;
       _fieldErrors = {};
@@ -162,8 +167,8 @@ class _UploadPageState extends State<UploadPage> {
     });
     final upload = PostUpload(
       photo: photo,
-      nickname: _nickname.text,
-      password: _password.text,
+      nickname: member ? null : _nickname.text,
+      password: member ? null : _password.text,
       memo: _memo.text,
       locationConsent: _consent,
       uploadKey: uploadKey,
@@ -237,9 +242,14 @@ class _UploadPageState extends State<UploadPage> {
     });
   }
 
-  // 문구가 있는 첫 칸의 이름 (위에서부터. 칸 문구가 없으면 null)
-  static String? _firstField(Map<String, List<String>> errors) {
+  // 문구가 있는 첫 칸의 이름 (위에서부터. 화면에 있는 칸에 문구가 없으면 null)
+  // 로그인했으면 닉네임과 비밀번호 칸이 없다 (JM-136). 서버가 그 칸의 문구를 주면(로그인을 모르는 서버) 단추 아래에 알린다 (JM-136 검토)
+  String? _firstField(Map<String, List<String>> errors) {
+    final member = widget.api.session.loggedIn;
     for (final field in _shownFields) {
+      if (member && (field == 'nickname' || field == 'password')) {
+        continue;
+      }
       if (errors[field]?.isNotEmpty ?? false) {
         return field;
       }
@@ -249,6 +259,15 @@ class _UploadPageState extends State<UploadPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 로그인 상태가 바뀌면 다시 그린다 (JM-136): 올리다가 로그인이 끝난 것을 알면 닉네임과 비밀번호 칸이 다시 보인다
+    return ListenableBuilder(
+      listenable: widget.api.session,
+      builder: (context, child) => _page(),
+    );
+  }
+
+  Widget _page() {
+    final member = widget.api.session.user;
     // 첫 문구에만 키를 단다 (칸 문구가 있으면 위의 첫 칸, 없으면 단추 아래의 문구)
     final first = _firstField(_fieldErrors);
     Key? keyOf(String? field) => field == first ? _messageKey : null;
@@ -272,24 +291,35 @@ class _UploadPageState extends State<UploadPage> {
                   ),
                   const Hint('칼로리 분석을 위해 위치 정보를 지운 사진을 Google(Gemini)로 보내요.'),
                   FieldErrors(_fieldErrors['image'], key: keyOf('image')),
-                  // 2. 닉네임
-                  const FormLabel('닉네임'),
-                  CommentInputField(
-                    controller: _nickname,
-                    maxLength: 20,
-                    label: '닉네임',
-                  ),
-                  FieldErrors(_fieldErrors['nickname'], key: keyOf('nickname')),
-                  // 3. 비밀번호
-                  const FormLabel('비밀번호'),
-                  CommentInputField(
-                    controller: _password,
-                    maxLength: 20,
-                    label: '비밀번호',
-                    password: true,
-                  ),
-                  const Hint('메모를 고치거나 글을 지울 때 필요해요. 잊으면 직접 고치거나 지울 수 없어요.'),
-                  FieldErrors(_fieldErrors['password'], key: keyOf('password')),
+                  // 2와 3. 로그인했으면 "닉네임 님의 글로 올려요" (웹의 .post-as, JM-136), 아니면 닉네임과 비밀번호
+                  if (member != null)
+                    _PostAs(nickname: member.nickname)
+                  else ...[
+                    // 2. 닉네임
+                    const FormLabel('닉네임'),
+                    CommentInputField(
+                      controller: _nickname,
+                      maxLength: 20,
+                      label: '닉네임',
+                    ),
+                    FieldErrors(
+                      _fieldErrors['nickname'],
+                      key: keyOf('nickname'),
+                    ),
+                    // 3. 비밀번호
+                    const FormLabel('비밀번호'),
+                    CommentInputField(
+                      controller: _password,
+                      maxLength: 20,
+                      label: '비밀번호',
+                      password: true,
+                    ),
+                    const Hint('메모를 고치거나 글을 지울 때 필요해요. 잊으면 직접 고치거나 지울 수 없어요.'),
+                    FieldErrors(
+                      _fieldErrors['password'],
+                      key: keyOf('password'),
+                    ),
+                  ],
                   // 4. 메모 (선택)
                   const FormLabel('메모 (선택)'),
                   CommentInputField(
@@ -412,6 +442,9 @@ bool uploadMaybeSaved(Object error) {
 
 // 올리지 못했을 때 단추 아래에 보일 문구 (칸 검사와 사진 크기가 아닌 실패)
 // 너무 자주 올렸으면(429) 서버의 문구를 그대로 (웹의 에러 화면과 같은 문구: 잠시 뒤에, 또는 내일 다시)
+// 회원으로 올렸는데 로그인이 끝났으면(401 LOGIN_EXPIRED, JM-136) 이 화면에 맞는 문구. 이번 것은 저장되지 않았다
+//   이 화면은 닉네임과 비밀번호 칸을 다시 보인다. 마이페이지로 가면 고른 사진과 메모가 없어지므로 비회원으로 올리는 길을 먼저 알린다 (JM-136 검토)
+//   앞서 보낸 것이 올라갔을 수도 있으면 다시 눌렀을 때 그 글이 열린다고 알린다 (같은 열쇠. 그 글은 회원의 글로 올라가 있다)
 // 올라갔을 수도 있으면 이 화면에서 다시 누르라고 한다: 같은 올리기 열쇠를 보내서 (JM-131),
 // 이미 올라갔으면 서버가 그 글의 번호를 주고 이 화면이 그 글로 바뀐다. 올라가지 않았으면 이번에 올라간다. 어느 쪽이든 글은 하나다
 // earlierMaybeSaved: 같은 열쇠로 앞서 보낸 것이 올라갔을 수도 있다. 이번 실패가 확실해도 다시 누르라고 한다 (JM-131 검토)
@@ -419,12 +452,48 @@ bool uploadMaybeSaved(Object error) {
 String uploadFailureText(Object error, {bool earlierMaybeSaved = false}) {
   if (error is ApiException && error.tooMany && error.message != null) {
     return error.message!;
+  } else if (error is ApiException && error.code == 'LOGIN_EXPIRED') {
+    return earlierMaybeSaved
+        ? '로그인이 끝났어요. 닉네임과 비밀번호를 넣고 [올리기]를 다시 눌러 주세요. 앞서 보낸 글이 올라갔으면 그 글이 열려요.'
+        : '로그인이 끝났어요. 닉네임과 비밀번호를 넣어 올리거나, 마이페이지에서 다시 로그인한 뒤 새로 올려 주세요.';
   } else if (earlierMaybeSaved || uploadMaybeSaved(error)) {
     return '답을 받지 못했어요. [올리기]를 다시 눌러 주세요. 이미 올라갔으면 그 글이 열려요.';
   } else if (error is UploadInterrupted) {
     return '사진을 다 보내지 못해 글이 올라가지 않았어요. 인터넷 연결을 확인하고 다시 올려 주세요.';
   } else {
     return '글을 올리지 못했어요. 잠시 뒤에 다시 시도해 주세요.';
+  }
+}
+
+// 로그인한 회원의 글쓴이 줄 (JM-136, 웹의 .post-as: 위 16, 닉네임을 굵게) 과 끼니 안내
+class _PostAs extends StatelessWidget {
+  const _PostAs({required this.nickname});
+
+  final String nickname;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: nickname,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const TextSpan(text: ' 님의 글로 올려요'),
+              ],
+            ),
+            style: const TextStyle(fontSize: 16, color: AppColors.text),
+          ),
+        ),
+        const Hint('끼니와 먹은 날은 올리는 때로 정해져요. 웹의 글 화면에서 고칠 수 있어요.'),
+      ],
+    );
   }
 }
 

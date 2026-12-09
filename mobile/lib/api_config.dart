@@ -13,14 +13,15 @@ class ApiConfig {
     defaultValue: realServer,
   );
 
-  // 빌드에 넣은 주소를 확인해서 돌려준다. kReleaseMode는 출시 빌드일 때 true다
+  // 빌드에 넣은 주소를 확인해서 돌려준다. kDebugMode는 개발 빌드(flutter run)일 때 true다
+  // 개발 빌드가 아니면(출시 빌드와 프로필 빌드) https 주소만 쓴다: 로그인 값(JM-136)을 http로 보내지 않게 (JM-136 검토)
   static String baseUrl() {
-    return checkBaseUrl(_fromBuild, release: kReleaseMode);
+    return checkBaseUrl(_fromBuild, release: !kDebugMode);
   }
 }
 
 // "http(s)://서버[:포트]" 모양의 주소만 받고, 끝의 / 는 뗀다 (경로를 붙일 때 //가 되지 않게)
-// 출시 빌드는 https 주소만 쓴다 (기획서 19.6절). 다른 주소면 앱이 시작하지 않아서 잘못 만든 출시 빌드를 바로 알 수 있다
+// 출시 빌드는 https 주소만 쓴다 (기획서 19.6절, JM-136부터 프로필 빌드도). 다른 주소면 앱이 시작하지 않아서 잘못 만든 출시 빌드를 바로 알 수 있다
 String checkBaseUrl(String url, {required bool release}) {
   // 1. 앞뒤 빈칸과 끝의 / 를 뗀다
   var trimmed = url.trim();

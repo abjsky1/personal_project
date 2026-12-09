@@ -11,9 +11,10 @@ import jakarta.validation.constraints.NotNull;
 //   amount: 양(g). 웹 폼처럼 글자로 받는다. 비우거나 잘못 적어도 확정 칸의 문구(400 INVALID_CONFIRMATION)로 알린다
 //   name: 직접 적은 이름 (pick이 typed일 때만 본다)
 // 값의 검사(양 1 ~ 5,000g, 이름 30자, 음식 하나 이상, 합계, 줄 수)는 웹과 같은 FoodAnalysisService.confirm이 한다
-// password나 foods 칸이 없거나 foods에 빈 줄(null)이 있으면 400 INVALID_REQUEST. 빈 비밀번호는 웹처럼 틀린 비밀번호(403)다
+// foods 칸이 없거나 foods에 빈 줄(null)이 있으면 400 INVALID_REQUEST. 빈 비밀번호는 웹처럼 틀린 비밀번호(403)다
+// password는 로그인하지 않았을 때만 있어야 한다 (없으면 400 INVALID_REQUEST, PostEditApiController). 앱에 로그인한 회원의 자기 글은 빼도 된다 (JM-136)
 // List<@NotNull Food>: 목록 안의 줄 하나하나도 검사한다 (빈 줄을 꺼내다 500이 되지 않게)
-public record AppPostConfirmForm(@NotNull String password , @NotNull List<@NotNull Food> foods) {
+public record AppPostConfirmForm(String password , @NotNull List<@NotNull Food> foods) {
 
     // 확정 칸의 한 줄
     public record Food(String pick , String amount , String name) {

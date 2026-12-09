@@ -276,11 +276,14 @@ class CommentDeleteForm extends StatelessWidget {
     required this.draft,
     this.onSubmit,
     this.buttonText = '삭제',
+    this.withPassword = true,
   });
 
   final DeleteDraft draft;
   final VoidCallback? onSubmit;
   final String buttonText;
+  // 비밀번호 칸을 그리는지. 로그인한 회원 자신의 글을 지울 때는 [삭제]만 둔다 (JM-136, 웹과 같다)
+  final bool withPassword;
 
   @override
   Widget build(BuildContext context) {
@@ -295,18 +298,19 @@ class CommentDeleteForm extends StatelessWidget {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              SizedBox(
-                width: 160,
-                child: CommentInputField(
-                  controller: draft.password,
-                  maxLength: 20,
-                  label: '비밀번호',
-                  placeholder: true,
-                  password: true,
-                  // 보내는 중(onSubmit이 null)에도 키보드는 그대로 완료를 보인다. 두 번 보내기는 댓글 칸이 막는다
-                  onSubmitted: () => onSubmit?.call(),
+              if (withPassword)
+                SizedBox(
+                  width: 160,
+                  child: CommentInputField(
+                    controller: draft.password,
+                    maxLength: 20,
+                    label: '비밀번호',
+                    placeholder: true,
+                    password: true,
+                    // 보내는 중(onSubmit이 null)에도 키보드는 그대로 완료를 보인다. 두 번 보내기는 댓글 칸이 막는다
+                    onSubmitted: () => onSubmit?.call(),
+                  ),
                 ),
-              ),
               SmallButton(
                 text: buttonText,
                 color: AppColors.danger,
@@ -444,6 +448,8 @@ class CommentInputField extends StatelessWidget {
     this.onSubmitted,
     this.number = false,
     this.hint,
+    this.autofill,
+    this.latinOnly = false,
   });
 
   final TextEditingController controller;
@@ -455,6 +461,12 @@ class CommentInputField extends StatelessWidget {
   final VoidCallback? onSubmitted;
   final bool number;
   final String? hint;
+  // 휴대폰의 비밀번호 저장과 자동 채우기에 알릴 칸의 뜻 (JM-136, 마이페이지의 로그인 칸만: 아이디, 비밀번호)
+  // 넣지 않으면 쓰지 않는다 (댓글과 글의 비밀번호는 사이트 계정이 아니라 그때마다 정하는 값)
+  final Iterable<String>? autofill;
+  // 영문 소문자와 숫자만 받는 칸 (JM-136, 로그인 아이디). 아이폰은 영문 자판으로 열고, 추천 단어를 띄우지 않는다
+  // 안드로이드도 같은 칸 종류(보이는 비밀번호)로 알려 추천 단어를 끈다. 자동 채우기는 autofill의 뜻을 따른다
+  final bool latinOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -476,8 +488,9 @@ class CommentInputField extends StatelessWidget {
         }) => null,
         obscureText: password,
         // 비밀번호 칸이어도 휴대폰의 비밀번호 저장과 자동 채우기를 쓰지 않는다 (사이트 계정이 아니라 댓글마다 정하는 값)
-        autofillHints: null,
-        enableSuggestions: !password,
+        // 로그인 칸만 쓴다 (autofill)
+        autofillHints: autofill,
+        enableSuggestions: !password && !latinOnly,
         // 자동 고침은 내용 칸에만 (닉네임과 비밀번호는 쓴 그대로)
         autocorrect: lines > 1,
         minLines: lines,
@@ -486,6 +499,8 @@ class CommentInputField extends StatelessWidget {
             ? TextInputType.multiline
             : number
             ? TextInputType.number
+            : latinOnly
+            ? TextInputType.visiblePassword
             : TextInputType.text,
         inputFormatters: number
             ? [FilteringTextInputFormatter.digitsOnly]
