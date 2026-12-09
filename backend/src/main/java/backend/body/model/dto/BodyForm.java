@@ -6,6 +6,7 @@ import org.springframework.validation.BindingResult;
 
 import backend.body.model.entity.BodyValues;
 import backend.body.model.entity.ExerciseBand;
+import backend.body.model.entity.Goal;
 import backend.body.model.entity.Sex;
 import backend.body.model.entity.WorkStyle;
 
@@ -32,6 +33,7 @@ public class BodyForm {
     private String workStyle;
     private String exerciseBand;
     private String strengthTraining;
+    private String goal;
     private boolean consent;
 
     // 저장된 값을 화면의 칸으로 (몸 정보가 없으면 빈 칸)
@@ -47,6 +49,7 @@ public class BodyForm {
         form.workStyle = values.workStyle() == null ? null : values.workStyle().name();
         form.exerciseBand = values.exerciseBand() == null ? null : values.exerciseBand().name();
         form.strengthTraining = values.strengthTraining() == null ? null : values.strengthTraining() ? "YES" : "NO";
+        form.goal = values.goal() == null ? null : values.goal().name();
         return form;
     }
 
@@ -109,7 +112,14 @@ public class BodyForm {
                 result.rejectValue("strengthTraining" , "invalid" , "근력운동을 다시 골라 주세요.");
             }
         }
-        return new BodyValues(sexValue , year , height , weight , work , exercise , strength);
+        Goal goalValue = null;
+        if(!blank(goal)){
+            goalValue = Goal.parse(goal.trim());
+            if(goalValue == null){
+                result.rejectValue("goal" , "invalid" , "목표를 다시 골라 주세요.");
+            }
+        }
+        return new BodyValues(sexValue , year , height , weight , work , exercise , strength , goalValue);
     }
 
     // 소수 첫째 자리까지의 숫자이고 범위 안이면 그 값, 아니면 null
@@ -182,6 +192,14 @@ public class BodyForm {
 
     public void setStrengthTraining(String strengthTraining){
         this.strengthTraining = strengthTraining;
+    }
+
+    public String getGoal(){
+        return goal;
+    }
+
+    public void setGoal(String goal){
+        this.goal = goal;
     }
 
     public boolean isConsent(){

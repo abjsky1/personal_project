@@ -15,6 +15,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import backend.body.model.dto.BodyForm;
 import backend.body.model.entity.BodyValues;
 import backend.body.model.entity.ExerciseBand;
+import backend.body.model.entity.Goal;
 import backend.body.model.entity.MemberBody;
 import backend.body.model.entity.WorkStyle;
 import backend.body.model.vo.Kdri2025;
@@ -97,6 +98,7 @@ public class BodyController {
         body.ifPresent(found -> model.addAttribute("consentedOn" , CONSENTED.format(found.getConsentedAt())));
         model.addAttribute("workStyles" , WorkStyle.values());
         model.addAttribute("exerciseBands" , ExerciseBand.values());
+        model.addAttribute("goals" , Goal.values());
         model.addAttribute("yearFrom" , thisYear - BodyForm.OLDEST_AGE);
         model.addAttribute("yearTo" , thisYear - BodyForm.YOUNGEST_AGE);
         model.addAttribute("adultAge" , Kdri2025.ADULT_AGE);

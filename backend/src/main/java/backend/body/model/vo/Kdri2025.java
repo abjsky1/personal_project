@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import backend.body.model.dto.DailyTarget;
 import backend.body.model.dto.MyTarget;
 import backend.body.model.entity.BodyValues;
+import backend.body.model.entity.Goal;
 import backend.body.model.entity.Sex;
 
 // 2025 한국인 영양소 섭취기준 (보건복지부, 한국영양학회, 2025-12-31)의 성인 값과 필요추정량 식 (JM-116, 영양 기준 자료 2절, 3절)
@@ -34,6 +35,10 @@ public final class Kdri2025 {
 
     // 단백질 권장섭취량 체중 1 kg당 0.9125 g = 평균필요량 0.73 × (1 + 2 × 변이계수 0.125)
     static final double PROTEIN_PER_KG = 0.9125;
+
+    // 이 칼로리 이하로 나오면 어떤 목표에서도 권장량을 내지 않는다 (의학적 감시가 필요한 초저열량식, 영양 기준 자료 5절의 막는 것, JM-117)
+    // 바른 범위의 키와 몸무게로도 아주 작고 나이 든 몸이면 식이 800 kcal 아래로 나온다 (예: 여 120세, 100 cm, 25 kg, 비활동적 464 kcal)
+    public static final int NO_TARGET_KCAL = 800;
 
     // 탄수화물 권장섭취량 (모든 성인)
     public static final int CARBS_MIN_G = 130;
@@ -99,10 +104,10 @@ public final class Kdri2025 {
 
     private static DailyTarget target(DailyTarget.Basis basis , int kcal , int protein , String band , Sex sex , ActivityLevel level){
         return new DailyTarget(basis , kcal , protein , CARBS_MIN_G , CARBS_FROM , CARBS_TO , PROTEIN_FROM , PROTEIN_TO , FAT_FROM , FAT_TO , band ,
-                sex , level);
+                sex , level , Goal.MAINTAIN , kcal);
     }
 
-    // 몸 정보로 권장량과 안내 한 줄을 고른다 (기획서 20.3의 단계)
+    // 몸 정보로 권장량과 안내를 고른다 (기획서 20.3의 단계). 목표는 단계 2에서만 넣는다 (BMI와 체중 1 kg당 단백질에 키와 몸무게가 있어야 해서)
     // values: 몸 정보 (없으면 null) / today: 나이를 셀 날 (한국 날짜)
     public static MyTarget of(BodyValues values , LocalDate today){
         if(values == null){
@@ -116,9 +121,16 @@ public final class Kdri2025 {
             return new MyTarget(null , "섭취기준의 권장량은 19세 이상 성인만 보여 드려요." , true);
         }
         if(values.heightCm() == null || values.weightKg() == null){
-            return new MyTarget(table(values.sex() , age) , "키와 몸무게를 넣으면 내 몸에 맞춰져요." , true);
+            boolean goal = values.goal() != null && values.goal() != Goal.MAINTAIN;
+            String hint = goal ? "키와 몸무게를 넣으면 내 몸과 목표(" + values.goal().getLabel() + ")에 맞춰져요." : "키와 몸무게를 넣으면 내 몸에 맞춰져요.";
+            return new MyTarget(table(values.sex() , age) , hint , true);
         }
         ActivityLevel level = ActivityLevel.of(values.workStyle() , values.exerciseBand());
-        return new MyTarget(formulaTarget(values.sex() , age , values.heightCm() , values.weightKg() , level) , null , true);
+        DailyTarget base = formulaTarget(values.sex() , age , values.heightCm() , values.weightKg() , level);
+        if(base.kcal() <= NO_TARGET_KCAL){
+            return new MyTarget(null , "식으로 구한 하루 칼로리가 800 kcal 이하로 나와 권장량을 내지 않아요. 키와 몸무게를 다시 확인해 주세요." , true);
+        }
+        GoalRule.Result withGoal = GoalRule.apply(base , values);
+        return new MyTarget(withGoal.target() , null , true , withGoal.notes());
     }
 }

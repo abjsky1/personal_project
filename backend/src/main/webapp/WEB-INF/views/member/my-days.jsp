@@ -41,7 +41,7 @@
 		<%-- empty는 EL의 예약어라 day.empty처럼 이름으로 쓸 수 없다. 끼니 묶음 목록이 비었는지로 본다 --%>
 		<c:when test="${empty day.meals}">
 			<p class="empty">이날 먹은 기록이 없어요.<br>로그인한 채 사진을 올리면 먹은 날과 끼니로 여기에 모여요.</p>
-			<c:if test="${not empty compare}"><p class="hint day-goal-only">하루 권장량 <fmt:formatNumber value="${compare.targetKcal}" /> kcal</p></c:if>
+			<c:if test="${not empty compare}"><p class="hint day-goal-only">하루 ${myTarget.target.kcalName() == '권장' ? '권장량' : myTarget.target.kcalName()} <fmt:formatNumber value="${compare.targetKcal}" /> kcal</p></c:if>
 			<%@ include file="/WEB-INF/views/member/body-link.jspf" %>
 		</c:when>
 		<c:otherwise>

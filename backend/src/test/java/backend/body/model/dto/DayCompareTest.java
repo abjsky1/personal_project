@@ -8,6 +8,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import backend.body.model.entity.Goal;
 import backend.body.model.entity.Sex;
 import backend.body.model.vo.ActivityLevel;
 import backend.post.model.dto.MyDay;
@@ -19,7 +20,7 @@ class DayCompareTest {
 
     // 2,000 kcal, 단백질 권장 60 g, 탄수화물 130 g
     private static final DailyTarget TARGET = new DailyTarget(DailyTarget.Basis.FORMULA , 2000 , 60 , 130 , 50 , 65 , 10 , 20 , 15 , 30 ,
-            "30 ~ 49세" , Sex.FEMALE , ActivityLevel.LOW_ACTIVE);
+            "30 ~ 49세" , Sex.FEMALE , ActivityLevel.LOW_ACTIVE , Goal.MAINTAIN , 2000);
 
     @Test
     void 지난_날은_칼로리를_90퍼센트와_110퍼센트로_가른다(){

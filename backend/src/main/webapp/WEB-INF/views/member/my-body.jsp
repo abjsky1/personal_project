@@ -1,4 +1,4 @@
-<%-- 마이페이지의 몸 (JM-116, 기획서 20.3, 20.10의 6, 20.11): 몸 정보를 넣은 만큼 하루 권장량이 나온다 (필수 칸 없음).
+<%-- 마이페이지의 몸 (JM-116, 기획서 20.3, 20.10의 6, 20.11): 몸 정보를 넣은 만큼 하루 권장량이 나온다 (필수 칸 없음). 목표는 JM-117.
      ${myTarget}: MyTarget (권장량과 한 줄 안내), ${bodyForm}: 칸의 값, ${hasBody}: 저장한 몸 정보가 있는지 (없으면 동의 칸을 보인다) --%>
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -31,7 +31,7 @@
 			<c:set var="target" value="${myTarget.target}" />
 			<c:choose>
 				<c:when test="${not empty target}">
-					<p class="body-target-kcal">하루 <strong><fmt:formatNumber value="${target.kcal}" /></strong> kcal</p>
+					<p class="body-target-kcal">하루 <strong><fmt:formatNumber value="${target.kcal}" /></strong> kcal<c:if test="${target.goal != 'MAINTAIN'}"> <span class="body-goal">${target.goal.label}</span></c:if></p>
 					<ul class="body-target-list">
 						<li>단백질 ${target.proteinG} g 이상, 탄수화물 ${target.carbsMinG} g 이상</li>
 						<li>에너지 비율: 탄수화물 ${target.carbsFrom} ~ ${target.carbsTo}%, 단백질 ${target.proteinFrom} ~ ${target.proteinTo}%, 지방 ${target.fatFrom} ~ ${target.fatTo}%</li>
@@ -41,9 +41,15 @@
 							<p class="hint">2025 한국인 영양소 섭취기준 표의 값이에요 (${target.ageBand} ${target.sex.label}의 기준 키와 몸무게, ${target.level.label}).</p>
 						</c:when>
 						<c:otherwise>
-							<p class="hint">2025 한국인 영양소 섭취기준의 식에 내 나이, 키, 몸무게와 활동(${target.level.label})을 넣었어요. 섭취기준처럼 100 kcal 단위로 버려요. 단백질은 몸무게 1 kg에 0.9125 g이에요.</p>
+							<p class="hint">2025 한국인 영양소 섭취기준의 식에 내 나이, 키, 몸무게와 활동(${target.level.label})을 넣었어요. 섭취기준처럼 100 kcal 단위로 버려요.<c:if test="${target.goal == 'MAINTAIN'}"> 단백질은 몸무게 1 kg에 0.9125 g이에요.</c:if></p>
 						</c:otherwise>
 					</c:choose>
+					<%-- 목표를 어떻게 넣었는지 (JM-117, GoalRule): 줄인 칼로리, 단백질의 기준, 막았으면 그 까닭 --%>
+					<c:if test="${not empty myTarget.goalNotes}">
+						<ul class="body-goal-notes">
+							<c:forEach var="note" items="${myTarget.goalNotes}"><li><c:out value="${note}" /></li></c:forEach>
+						</ul>
+					</c:if>
 				</c:when>
 				<c:otherwise>
 					<p class="body-target-kcal">아직 권장량이 없어요</p>
@@ -106,13 +112,24 @@
 				<label class="checkbox"><form:radiobutton path="strengthTraining" value="YES" /> 네</label>
 				<label class="checkbox"><form:radiobutton path="strengthTraining" value="NO" /> 아니요</label>
 			</fieldset>
-			<p class="hint">근력운동은 칼로리에는 쓰지 않고, 나중에 목표를 고를 때 근육 안내에 써요.</p>
+			<p class="hint">근력운동은 칼로리에는 쓰지 않고, 목표가 근육 늘리기나 감량일 때 단백질에 써요.</p>
 			<form:errors path="strengthTraining" cssClass="error" element="p" />
+
+			<%-- 목표 (JM-117, 영양 기준 자료 5절): 고르지 않으면 건강 유지. 키와 몸무게가 있어야 숫자에 넣는다 --%>
+			<h2>목표</h2>
+			<fieldset class="choice choice-column">
+				<legend>무엇을 바라나요</legend>
+				<c:forEach var="goal" items="${goals}">
+					<label class="checkbox"><form:radiobutton path="goal" value="${goal}" /> ${goal.label}</label>
+				</c:forEach>
+			</fieldset>
+			<p class="hint">고르지 않으면 건강 유지예요. 감량은 하루 500 kcal를 덜고(1,200 kcal 아래로는 줄이지 않아요), 근육 늘리기는 칼로리는 그대로 두고 단백질을 늘려요. 키와 몸무게를 넣어야 반영돼요.</p>
+			<form:errors path="goal" cssClass="error" element="p" />
 
 			<%-- 몸 정보는 건강에 관한 정보라서 처음 저장할 때 따로 동의를 받는다 (기획서 20.11, consented_at) --%>
 			<c:choose>
 				<c:when test="${not hasBody}">
-					<label class="checkbox body-consent"><form:checkbox path="consent" /> 몸 정보(성별, 출생 연도, 키, 몸무게, 활동)를 내 하루 권장량을 계산하는 데 쓰는 것에 동의해요. (필수)</label>
+					<label class="checkbox body-consent"><form:checkbox path="consent" /> 몸 정보(성별, 출생 연도, 키, 몸무게, 활동, 목표)를 내 하루 권장량을 계산하는 데 쓰는 것에 동의해요. (필수)</label>
 					<p class="hint">찍먹 서버에만 저장하고 AI에는 보내지 않아요. 아래의 "몸 정보 지우기"를 누르면 바로 지워져요 (동의를 거두는 것과 같아요).</p>
 					<form:errors path="consent" cssClass="error" element="p" />
 				</c:when>
