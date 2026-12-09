@@ -3,17 +3,20 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'api_client.dart';
+import 'comment_forms.dart';
 import 'comment_section.dart';
 import 'common_widgets.dart';
 import 'formats.dart';
 import 'liked_posts.dart';
 import 'models.dart';
+import 'post_edit_forms.dart';
 import 'styles.dart';
 
 // 글 하나의 사진, 닉네임, 올린 시각, 조회수, 메모, AI 분석 결과, 좋아요 단추, 댓글과 댓글 쓰기
 // (JM-90, JM-127, JM-128, JM-129, 기획서 19.1절)
 // 웹 글 상세(posts/detail.jsp)의 휴대폰 모양을 따른다. 처음 열 때 한 번 앱 조회 기록을 보낸다 (기획서 19.3절)
 // 분석 중인 글이면 웹처럼 2초마다 분석이 끝났는지 묻고, 끝나면 글을 다시 받아 결과를 보인다 (JM-130)
+// 비회원의 글에는 웹처럼 메모 수정, 글 삭제, 확정하기 칸이 있다 (JM-135, post_edit_forms.dart)
 class PostDetailPage extends StatefulWidget {
   const PostDetailPage({
     super.key,
@@ -23,6 +26,8 @@ class PostDetailPage extends StatefulWidget {
     this.onLiked,
     this.onCommentCount,
     this.onLoaded,
+    this.password,
+    this.onGone,
   });
 
   final ApiClient api;
@@ -36,7 +41,14 @@ class PostDetailPage extends StatefulWidget {
   final ValueChanged<int>? onCommentCount;
   // 글을 받을 때마다(처음, 분석이 끝난 뒤, 당겨서 새로 고침) 받은 글을 알린다.
   // 피드가 그 글 카드의 분석 상태와 칼로리, 사진 가림을 맞춘다 (JM-130)
+  // 메모를 고치거나 확정한 뒤에 서버가 준 글도 알린다 (JM-135. 확정하면 카드의 칼로리가 확정한 값이 된다)
   final ValueChanged<PostDetail>? onLoaded;
+  // 이 앱에서 방금 올린 글이면 그때 넣은 비밀번호 (JM-135, 사진 올리기 화면이 넘긴다). 아니면 null
+  // 있으면 확정 칸이 비밀번호를 묻지 않고 처음부터 펼쳐진다 (웹이 방금 올린 브라우저에 하는 것과 같다, confirmTrusted)
+  // 휴대폰에 남기지 않고 이 화면이 떠 있는 동안만 들고 있다. 메모 수정과 글 삭제는 웹처럼 늘 비밀번호를 묻는다
+  final String? password;
+  // 글이 없어지면 부른다: 이 화면에서 지웠거나, 받아 보니 없는 글이거나 지운 글일 때 (JM-135). 피드가 그 카드를 뺀다
+  final VoidCallback? onGone;
 
   @override
   State<PostDetailPage> createState() => _PostDetailPageState();
@@ -88,6 +100,15 @@ class _PostDetailPageState extends State<PostDetailPage> {
   // 60초를 물어도 끝나지 않았는지. 분석 칸의 안내가 "오래 걸리고 있어요"로 바뀐다
   bool _waitedTooLong = false;
 
+  // 메모 아래에서 펼친 칸 (JM-135, 메모 수정이나 글 삭제). 접혀 있으면 null
+  PostAction? _openAction;
+  // 메모 수정, 글 삭제, 확정 칸에 쓴 것과 상태 (JM-135)
+  // 글을 다시 받거나(당겨서 새로 고침, 분석이 끝남) 칸이 화면 밖으로 나가도 쓰던 것을 잃지 않게 이 화면이 들고 있다
+  final MemoDraft _memoDraft = MemoDraft();
+  final DeleteDraft _deleteDraft = DeleteDraft();
+  // 확정 칸이 없는 글(확정할 수 없거나 이미 확정한 글, 비밀번호로 고치지 않는 글)은 null
+  ConfirmDraft? _confirmDraft;
+
   @override
   void initState() {
     super.initState();
@@ -100,6 +121,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _memoDraft.dispose();
+    _deleteDraft.dispose();
+    _confirmDraft?.dispose();
     super.dispose();
   }
 
@@ -112,10 +136,14 @@ class _PostDetailPageState extends State<PostDetailPage> {
       if (!mounted) {
         return true;
       }
+      // 확정은 되돌릴 수 없다 (JM-135 검토): 보던 글이 확정한 글인데 받은 글이 확정 전이면, 확정하기 전에 보낸 요청
+      // (당겨서 새로 고침)의 답이 늦게 온 것이다. 그 글로 바꾸면 확정 칸이 다시 생기고 피드 카드의 칼로리도 되돌아가서 버린다
+      if ((_post?.analysis?.confirmed ?? false) &&
+          !(post.analysis?.confirmed ?? false)) {
+        return true;
+      }
       setState(() {
-        _post = post;
-        _error = null;
-        _likeCount = LikedPosts.largerCount(_likeCount, post.likeCount);
+        _setPost(post);
       });
       widget.onLoaded?.call(post);
       // 2. 처음 받았으면 앱 조회 기록을 보낸다. 기다리지 않는다 (실패해도 화면과 상관없다)
@@ -130,7 +158,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
       _watchAnalysis(post);
       return true;
     } catch (error) {
-      // 3. 처음 받지 못했으면 안내 화면. 보던 글이 있으면(당겨서 새로 고치다 실패) 그대로 둔다 (알리는 것은 _refresh)
+      // 3. 없는 글이나 지운 글(404)이면 보던 글이 있어도 안내 화면으로 바꾸고 피드에서 그 카드를 뺀다 (JM-135)
+      //    다른 기기나 웹에서 지운 글을 당겨서 새로 고쳤을 때. 전에는 지운 글을 그대로 두고 "새로 고치지 못했어요."만 알렸다
+      if (error is ApiException && error.notFound) {
+        _gone();
+        return true;
+      }
+      // 4. 처음 받지 못했으면 안내 화면. 보던 글이 있으면(당겨서 새로 고치다 실패) 그대로 둔다 (알리는 것은 _refresh)
       if (mounted && _post == null) {
         setState(() {
           _error = error;
@@ -138,6 +172,64 @@ class _PostDetailPageState extends State<PostDetailPage> {
       }
       return false;
     }
+  }
+
+  // 받은 글로 바꾼다 (setState 안에서 부른다). 좋아요 수는 큰 쪽을 두고, 확정 칸의 입력을 받은 글에 맞춘다
+  void _setPost(PostDetail post) {
+    _post = post;
+    _error = null;
+    _likeCount = LikedPosts.largerCount(_likeCount, post.likeCount);
+    _syncConfirm(post);
+  }
+
+  // 확정 칸의 입력을 받은 글에 맞춘다 (JM-135)
+  // 확정할 수 있는 글이 되면(분석이 끝남) 만들고, 확정했거나 확정할 수 없는 글이 되면 없앤다. 같은 칸이면 쓰던 것을 그대로 둔다
+  // 직접 적기를 더 쓸 수 없게 됐으면(한 번 써서) 직접 적기를 고른 줄을 첫 후보로 돌린다
+  void _syncConfirm(PostDetail post) {
+    final analysis = post.analysis;
+    final rows = post.passwordPost && analysis != null
+        ? analysis.confirmRows
+        : const <ConfirmRow>[];
+    final draft = _confirmDraft;
+    if (rows.isEmpty) {
+      if (draft != null) {
+        _confirmDraft = null;
+        _disposeLater(draft);
+      }
+      return;
+    }
+    if (draft == null || !draft.matches(rows)) {
+      if (draft != null) {
+        _disposeLater(draft);
+      }
+      _confirmDraft = ConfirmDraft(rows, trusted: widget.password != null);
+      return;
+    }
+    if (analysis != null && !analysis.typedAllowed) {
+      draft.dropTyped();
+    }
+  }
+
+  // 화면에서 빠진 확정 칸의 입력을 다음 그림을 그린 뒤에 버린다 (이번 그림까지는 칸이 그 입력을 쓰고 있을 수 있다)
+  void _disposeLater(ConfirmDraft draft) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => draft.dispose());
+  }
+
+  // 글이 없어졌다: 이 화면에서 지웠는데 닫을 수 없거나, 받아 보니 없는 글이거나 지운 글 (JM-135)
+  // "없는 글이거나 지운 글이에요." 화면으로 바꾸고, 피드에서 그 카드를 빼고, 분석이 끝났는지 묻던 것을 멈춘다
+  void _gone() {
+    widget.onGone?.call();
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _polling = false;
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _post = null;
+      _error = ApiException(404, 'POST_NOT_FOUND');
+      _openAction = null;
+    });
   }
 
   // 받은 글이 분석 중이면 2초마다 분석이 끝났는지 묻기 시작한다 (이미 묻는 중이면 그대로 둔다)
@@ -181,8 +273,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
     } catch (error) {
       // 분석 기록이 없다(404): 묻는 사이에 글이 지워졌다 (분석 중인 글만 묻고, 서버는 지운 글에 404로 답한다).
       // 더 물어도 같으니 멈춘다. 웹은 60초까지 묻지만 앱은 요청을 아낀다 (JM-130 검토)
+      // 지운 글인지 한 번 본다: 지운 글이면 "없는 글이거나 지운 글이에요." 화면이 되고 피드에서 카드를 뺀다 (JM-135 검토.
+      // 전에는 "분석 중"인 채로 멈춰 있었다)
       if (error is ApiException && error.notFound) {
         _polling = false;
+        if (mounted) {
+          await _checkGone();
+        }
         return;
       }
       // 그 밖의 실패는 다음 차례에 다시 묻는다
@@ -200,11 +297,24 @@ class _PostDetailPageState extends State<PostDetailPage> {
     _pollTimer = Timer(_pollInterval, _checkAnalysis);
   }
 
+  // 글이 지워졌는지 본다 (JM-135 검토): 받아 보아 없는 글이거나 지운 글(404)이면 안내 화면으로 바꾸고 피드에서 카드를 뺀다
+  // 글이 있으면 아무것도 바꾸지 않는다 (받은 글로 화면을 바꾸면, 아직 분석 중인 글이라 다시 묻기 시작해 되풀이된다)
+  Future<void> _checkGone() async {
+    try {
+      await widget.api.fetchPost(widget.postId);
+    } catch (error) {
+      if (error is ApiException && error.notFound) {
+        _gone();
+      }
+    }
+  }
+
   // 위에서 당기면 글과 댓글 첫 쪽을 함께 다시 받는다 (JM-128)
   // 하나라도 받지 못하면 보던 것을 그대로 두고 한 번만 알린다
   Future<void> _refresh() async {
     final results = await Future.wait([_load(), _loadComments()]);
-    if (!mounted || !results.contains(false)) {
+    // 글이 없어졌으면(_post가 null) 안내 화면이 알린다 (JM-135)
+    if (!mounted || _post == null || !results.contains(false)) {
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
@@ -424,6 +534,305 @@ class _PostDetailPageState extends State<PostDetailPage> {
     return loaded;
   }
 
+  // "메모 수정", "글 삭제"를 누르면 그 칸을 펼치거나 접는다. 하나를 펼치면 다른 하나는 접힌다 (JM-135, 웹과 같다)
+  // 메모 수정 칸을 처음 펼칠 때(저장한 뒤로는 다시 처음) 지금의 메모를 채운다
+  void _toggleAction(PostAction action) {
+    setState(() {
+      if (_openAction == action) {
+        _openAction = null;
+        return;
+      }
+      _openAction = action;
+      if (action == PostAction.memo && !_memoDraft.filled) {
+        _memoDraft.memo.text = _post?.memo ?? '';
+        _memoDraft.filled = true;
+      }
+    });
+  }
+
+  // 메모를 고친다 (JM-135). 고치면 서버가 준 글로 바꾸고 칸을 접는다 (웹은 상세 화면을 다시 연다)
+  // 고치지 못하면 칸 아래에 까닭을 보인다: 칸 검사(300자, 빈 비밀번호), 틀린 비밀번호, 보내지 못함
+  Future<void> _saveMemo() async {
+    final draft = _memoDraft;
+    if (draft.sending) {
+      return;
+    }
+    _closeKeyboard();
+    // 1. 빈 비밀번호는 보내지 않는다 (웹은 브라우저가 막는다. 서버도 같은 문구로 막는다)
+    if (draft.password.text.isEmpty) {
+      setState(() {
+        draft.clearMessages();
+        draft.fieldErrors = {
+          'password': [passwordRequiredText],
+        };
+      });
+      _showMessage(draft.messageKey);
+      return;
+    }
+    // 2. 보낸다. 보내는 동안 단추는 "저장하는 중…"이고 눌리지 않는다
+    setState(() {
+      draft.sending = true;
+      draft.clearMessages();
+    });
+    final PostDetail post;
+    try {
+      post = await widget.api.updateMemo(
+        widget.postId,
+        draft.memo.text,
+        draft.password.text,
+      );
+    } catch (error) {
+      draft.sending = false;
+      // 그사이 지운 글이면 안내 화면으로
+      if (error is ApiException && error.code == 'POST_NOT_FOUND') {
+        _gone();
+        return;
+      }
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        if (error is ApiException && error.fieldErrors.isNotEmpty) {
+          draft.fieldErrors = error.fieldErrors;
+        } else {
+          draft.failure = memoFailureText(error);
+        }
+      });
+      _showMessage(draft.messageKey);
+      return;
+    }
+    // 3. 고쳤다: 서버가 준 글로 바꾸고 칸을 접는다. 비밀번호는 지우고, 다음에 펼치면 고친 메모를 채운다
+    draft.sending = false;
+    widget.onLoaded?.call(post);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      draft.password.clear();
+      draft.filled = false;
+      _openAction = null;
+      _setPost(post);
+    });
+  }
+
+  // 글을 지운다 (JM-135). 보내기 전에 웹처럼 "정말 삭제할까요?"를 묻는다
+  // 지웠으면 피드에서 그 카드를 빼고 피드로 돌아간다 (웹은 지운 뒤 목록 화면으로 간다)
+  // 지우지 못하면 칸 아래에 까닭을 보인다 (틀린 비밀번호, 보내지 못함)
+  Future<void> _deletePost() async {
+    final draft = _deleteDraft;
+    if (draft.sending) {
+      return;
+    }
+    _closeKeyboard();
+    // 1. 빈 비밀번호는 보내지 않는다 (웹은 브라우저가 막는다)
+    if (draft.password.text.isEmpty) {
+      setState(() {
+        draft.error = passwordRequiredText;
+      });
+      _showMessage(draft.messageKey);
+      return;
+    }
+    // 2. 한 번 더 묻는다. 묻는 사이에 이미 보냈으면(두 번 누름) 그만둔다
+    final yes = await askBeforeSending(context, '정말 삭제할까요?');
+    if (!yes || !mounted || draft.sending) {
+      return;
+    }
+    setState(() {
+      draft.sending = true;
+      draft.error = null;
+    });
+    try {
+      await widget.api.deletePost(widget.postId, draft.password.text);
+    } catch (error) {
+      draft.sending = false;
+      // 이미 지운 글이면(다른 기기에서 지움) 안내 화면으로
+      if (error is ApiException && error.code == 'POST_NOT_FOUND') {
+        _gone();
+        return;
+      }
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        draft.error = postDeleteFailureText(error);
+      });
+      _showMessage(draft.messageKey);
+      // 답을 받지 못했으면 지워졌을 수도 있다: 글을 다시 받아 본다 (지워졌으면 안내 화면이 된다)
+      if (error is! ApiException) {
+        await _load();
+      }
+      return;
+    }
+    // 3. 지웠다: 피드에서 카드를 빼고 피드로 돌아간다
+    //    이 화면이 맨 위가 아니면(다른 화면을 열었거나 나가는 중) 닫지 않고 안내 화면으로 둔다
+    draft.sending = false;
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      widget.onGone?.call();
+      _pollTimer?.cancel();
+      _polling = false;
+      Navigator.of(context).pop();
+    } else {
+      _gone();
+    }
+  }
+
+  // "후보에서 고르거나 직접 적어서 확정하기"를 누르면 확정 칸을 펼치거나 접는다 (JM-135)
+  void _toggleConfirm() {
+    final draft = _confirmDraft;
+    if (draft == null) {
+      return;
+    }
+    setState(() {
+      draft.open = !draft.open;
+    });
+  }
+
+  // 확정 칸의 한 줄에서 고른 것을 바꾼다 (직접 적기를 고르면 이름 칸이 보이고, 빼기를 고르면 양과 칼로리가 흐려진다)
+  void _pick(ConfirmRowDraft row, String pick) {
+    setState(() {
+      row.pick = pick;
+    });
+  }
+
+  // 확정한다 (JM-135). 보내기 전에 값을 보고, 확정은 한 번뿐이라 웹처럼 한 번 더 묻는다
+  // 확정하면 서버가 준 글로 바꾼다: REAL 줄이 생기고 확정 칸은 없어진다. 피드 카드의 칼로리도 확정한 값이 된다 (onLoaded)
+  // 확정하지 못하면 칸 아래에 까닭을 보이고, 확정 칸이 바뀌었을 수 있으면 글을 다시 받는다
+  Future<void> _confirm() async {
+    final draft = _confirmDraft;
+    if (draft == null || draft.sending) {
+      return;
+    }
+    _closeKeyboard();
+    // 방금 올린 글이면 그때의 비밀번호, 아니면 칸에 넣은 비밀번호
+    final password = draft.trusted
+        ? widget.password ?? ''
+        : draft.password.text;
+    // 1. 빈 비밀번호와 맞지 않는 값은 보내지 않는다 (웹은 브라우저가 막는다. 서버도 같은 규칙으로 막는다)
+    final String? problem;
+    if (password.isEmpty) {
+      problem = passwordRequiredText;
+    } else if (!draft.valid) {
+      problem = invalidConfirmText;
+    } else {
+      problem = null;
+    }
+    if (problem != null) {
+      setState(() {
+        draft.error = problem;
+      });
+      _showMessage(draft.messageKey);
+      return;
+    }
+    // 2. 누른 때의 값을 잡아 두고 그 값을 보낸다. 묻는 사이에 글을 다시 받아 같은 칸이 바뀔 수 있다
+    //    (직접 적기를 더 쓸 수 없게 되면 그 줄이 AI의 첫 답으로 돌아간다). 바뀐 값을 보내면 고르지 않은 후보로 확정되고,
+    //    확정은 한 번뿐이라 되돌릴 수 없다 (JM-135 검토). 누를 때의 값이면 서버가 직접 적기를 이미 썼다고 답한다
+    final foods = draft.foods();
+    final typed = draft.hasTyped;
+    // 3. 한 번 더 묻는다 (직접 적은 음식이 있으면 직접 적기도 한 번뿐이라고 함께 알린다)
+    final yes = await askBeforeSending(
+      context,
+      typed
+          ? '확정하면 다시 바꿀 수 없어요. 직접 적기도 글마다 한 번만 쓸 수 있어요. 확정할까요?'
+          : '확정하면 다시 바꿀 수 없어요. 확정할까요?',
+    );
+    // 묻는 사이에 보냈거나(두 번 누름), 글을 다시 받아 확정 칸이 바뀌었으면 그만둔다
+    if (!yes || !mounted || draft.sending || _confirmDraft != draft) {
+      return;
+    }
+    // 4. 보낸다. 직접 적은 음식이 있으면 AI의 답을 기다리느라 오래 걸린다 (단추는 웹처럼 "AI가 계산하는 중…")
+    setState(() {
+      draft.sending = true;
+      draft.error = null;
+      draft.busyText = typed ? 'AI가 계산하는 중…' : '확정하는 중…';
+    });
+    final PostDetail post;
+    try {
+      post = await widget.api.confirmAnalysis(widget.postId, password, foods);
+    } catch (error) {
+      draft.sending = false;
+      await _confirmFailed(draft, error, typed: typed);
+      return;
+    }
+    // 5. 확정했다 (답을 기다리는 사이에 이 화면을 나갔어도 피드 카드의 칼로리는 맞춘다)
+    draft.sending = false;
+    widget.onLoaded?.call(post);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _setPost(post);
+    });
+  }
+
+  // 확정하지 못했을 때: 까닭을 칸 아래에 보이고, 확정 칸이 바뀌었을 수 있으면 글을 다시 받는다
+  // typed: 보낸 값에 직접 적은 음식이 있었는지
+  Future<void> _confirmFailed(
+    ConfirmDraft draft,
+    Object error, {
+    required bool typed,
+  }) async {
+    final code = error is ApiException ? error.code : null;
+    // 1. 그사이 지운 글이면 안내 화면으로
+    if (code == 'POST_NOT_FOUND') {
+      _gone();
+      return;
+    }
+    if (!mounted) {
+      return;
+    }
+    // 2. 이미 확정한 글이면(다른 기기에서 먼저 확정) 글을 다시 받으면 확정 칸이 없어지므로, 까닭은 화면 아래의 알림으로 보인다
+    //    단추를 먼저 되살린다: 글을 다시 받지 못하면 확정 칸이 남는다. 단추가 되살아나는 것이 알림이 화면을 다시 그리는 데
+    //    기대지 않게 한다 (JM-135 검토. 테스트에서는 알림 때문에 지금도 되살아나지만, 알림을 바꾸면 막힐 수 있다)
+    if (code == 'ALREADY_CONFIRMED') {
+      setState(() {
+        draft.sending = false;
+      });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(confirmFailureText(error))));
+      await _load();
+      return;
+    }
+    setState(() {
+      draft.error = confirmFailureText(error, typed: typed);
+      // 방금 올린 글인데 비밀번호가 맞지 않으면 비밀번호 칸을 보인다 (그사이 비밀번호가 바뀔 일은 없지만, 막히지 않게)
+      if (code == 'INVALID_PASSWORD') {
+        draft.trusted = false;
+      }
+    });
+    _showMessage(draft.messageKey);
+    // 3. 확정 칸이 바뀌었을 수 있으면 글을 다시 받는다
+    //    - 확정됐는지 모름: 답을 받지 못했거나, 까닭 없는 5xx (확정됐을 수 있다)
+    //    - 확정할 수 없는 글이 됨
+    //    - 직접 적은 음식을 보냈으면 비밀번호와 값의 검사(AI를 부르기 전) 말고는 모두: 직접 적기를 썼거나 쓸 수 없게 됐고
+    //      (직접 적기 선택이 없어진다), AI의 답을 받은 뒤의 실패(합계가 너무 큼)에도 직접 적기는 쓴 것이 된다 (JM-135 검토)
+    if (confirmOutcomeUnknown(error) ||
+        code == 'NOT_CONFIRMABLE' ||
+        (typed &&
+            code != 'INVALID_PASSWORD' &&
+            code != 'INVALID_CONFIRMATION')) {
+      await _load();
+    }
+  }
+
+  // 자판을 내린다 (JM-135). 묻는 창이 닫히면 플러터는 이 화면이 마지막으로 기억한 칸에 초점을 되돌려 자판이 다시 올라온다
+  // (아이폰의 숫자 자판에는 닫는 단추도 없다). 칸의 초점을 칸에서 직접 풀면 화면이 기억한 칸도 지워진다
+  void _closeKeyboard() {
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
+
+  // 칸 아래의 문구가 보이게 화면을 움직인다 (사진 올리기 화면과 같다: 이미 보이면 그대로 둔다)
+  void _showMessage(GlobalKey key) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      key.currentContext?.findRenderObject()?.showOnScreen(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
   // 이 휴대폰에서 이 글에 좋아요를 눌렀는지 정한다 (JM-127). 정하기 전에는 단추를 누를 수 없다
   Future<void> _loadLiked() async {
     final sending = LikedPosts.sending(widget.postId);
@@ -522,6 +931,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
     }
     final memo = post.memo;
     final analysis = post.analysis;
+    final confirm = _confirmDraft;
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView(
@@ -556,21 +966,49 @@ class _PostDetailPageState extends State<PostDetailPage> {
               ],
             ),
           ),
-          // 3. 메모 (있을 때만)
-          if (memo != null && memo.isNotEmpty)
+          // 3. 메모 (있을 때만). 메모 수정 칸을 펼친 동안에는 숨긴다 (같은 글이 두 번 보이지 않게, 웹과 같다)
+          // key: 메모가 생기거나 없어져 아래 칸들의 자리가 바뀌어도, 칸마다 같은 칸으로 찾게 한다 (댓글 칸과 같다)
+          if (memo != null && memo.isNotEmpty && _openAction != PostAction.memo)
             Padding(
+              key: const ValueKey('memo'),
               padding: const EdgeInsets.only(top: 4),
               child: Text(
                 memo,
                 style: const TextStyle(fontSize: 16, color: AppColors.text),
               ),
             ),
-          // 4. AI 분석 결과 (분석 기록이 없는 옛날 글은 없다)
+          // 3-1. "메모 수정", "글 삭제" (JM-135). 비밀번호로 고치는 글(비회원의 글)에만
+          if (post.passwordPost)
+            PostActions(
+              key: const ValueKey('post-actions'),
+              open: _openAction,
+              onToggle: _toggleAction,
+              memoForm: MemoEditForm(
+                draft: _memoDraft,
+                onSubmit: _memoDraft.sending ? null : _saveMemo,
+              ),
+              deleteForm: CommentDeleteForm(
+                draft: _deleteDraft,
+                onSubmit: _deleteDraft.sending ? null : _deletePost,
+                buttonText: _deleteDraft.sending ? '삭제하는 중…' : '삭제',
+              ),
+            ),
+          // 4. AI 분석 결과 (분석 기록이 없는 옛날 글은 없다). 확정할 수 있는 글이면 그 아래에 확정 칸 (JM-135)
           if (analysis != null)
             AnalysisSection(
+              key: const ValueKey('analysis'),
               analysis: analysis,
               photoHeld: post.photoHeld,
               waitedTooLong: _waitedTooLong,
+              confirmForm: confirm == null
+                  ? null
+                  : ConfirmForm(
+                      draft: confirm,
+                      typedAllowed: analysis.typedAllowed,
+                      onToggle: _toggleConfirm,
+                      onPick: _pick,
+                      onSubmit: confirm.sending ? null : _confirm,
+                    ),
             ),
           // 5. 좋아요 단추 (웹처럼 분석 칸 아래). 이미 눌렀거나 보내는 중이면 누를 수 없다
           LikeButton(
@@ -720,6 +1158,7 @@ class AnalysisSection extends StatelessWidget {
     required this.analysis,
     required this.photoHeld,
     this.waitedTooLong = false,
+    this.confirmForm,
   });
 
   final Analysis analysis;
@@ -727,6 +1166,8 @@ class AnalysisSection extends StatelessWidget {
   final bool photoHeld;
   // 분석 중인 글을 60초 동안 물어도 끝나지 않았는지 (JM-130). 안내를 웹처럼 "오래 걸리고 있어요"로 바꾼다
   final bool waitedTooLong;
+  // 분석이 끝난 글의 맨 아래에 둘 확정 칸 (JM-135, 웹처럼 안내 글 아래). 확정할 수 없는 글은 null
+  final Widget? confirmForm;
 
   @override
   Widget build(BuildContext context) {
@@ -787,6 +1228,8 @@ class AnalysisSection extends StatelessWidget {
               : 'REAL은 사진을 올린 사람이 확정하면 나와요.',
         ),
       const Hint('AI 추정치이며 실제와 다를 수 있습니다. 의료나 영양 상담을 대신하지 않습니다.'),
+      // 4. 확정 칸 (JM-135)
+      ?confirmForm,
     ];
   }
 }

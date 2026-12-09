@@ -1,0 +1,9 @@
+<%@ page pageEncoding="UTF-8" %>
+<%-- 마이페이지의 탭: 내 글 | 내 기록 | 몸 | 계정 (JM-115, 내 기록은 JM-51, 몸은 JM-116). 쓰는 쪽에서 먼저 지금 탭을 둔다: <c:set var="meTab" value="posts"/>, "days", "body" 또는 "account"
+     지금 탭에는 aria-current="page"를 단다 (피드 머리의 메뉴 링크와 같다) --%>
+<nav class="me-tabs" aria-label="마이페이지">
+	<a href="/me/posts"<c:if test="${meTab == 'posts'}"> class="active" aria-current="page"</c:if>>내 글</a>
+	<a href="/me/days"<c:if test="${meTab == 'days'}"> class="active" aria-current="page"</c:if>>내 기록</a>
+	<a href="/me/body"<c:if test="${meTab == 'body'}"> class="active" aria-current="page"</c:if>>몸</a>
+	<a href="/me/account"<c:if test="${meTab == 'account'}"> class="active" aria-current="page"</c:if>>계정</a>
+</nav>

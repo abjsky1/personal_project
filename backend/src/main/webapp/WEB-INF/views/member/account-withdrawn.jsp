@@ -9,6 +9,7 @@
 <title>탈퇴했어요 - 찍먹</title>
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="<c:url value='/css/app.css' />">
+<%@ include file="/WEB-INF/views/common/head.jspf" %>
 </head>
 <body>
 <main>

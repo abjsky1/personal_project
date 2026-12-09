@@ -111,6 +111,13 @@ class VisitCountTest {
         assertThat(interceptors("GET" , "/api/posts")).isNotEmpty().noneMatch(VisitCountInterceptor.class::isInstance);
         assertThat(interceptors("GET" , "/api/posts/1")).isNotEmpty().noneMatch(VisitCountInterceptor.class::isInstance);
         assertThat(interceptors("POST" , "/api/posts/1/app-view")).isNotEmpty().noneMatch(VisitCountInterceptor.class::isInstance);
+        // 앱의 공지와 피드백 API (JM-134)
+        assertThat(interceptors("GET" , "/api/notices")).isNotEmpty().noneMatch(VisitCountInterceptor.class::isInstance);
+        assertThat(interceptors("GET" , "/api/notices/1")).isNotEmpty().noneMatch(VisitCountInterceptor.class::isInstance);
+        assertThat(interceptors("POST" , "/api/notices/1/app-view")).isNotEmpty().noneMatch(VisitCountInterceptor.class::isInstance);
+        assertThat(interceptors("GET" , "/api/feedbacks")).isNotEmpty().noneMatch(VisitCountInterceptor.class::isInstance);
+        assertThat(interceptors("POST" , "/api/feedbacks")).isNotEmpty().noneMatch(VisitCountInterceptor.class::isInstance);
+        assertThat(interceptors("POST" , "/api/feedbacks/1/delete")).isNotEmpty().noneMatch(VisitCountInterceptor.class::isInstance);
     }
 
     private long hits(String metric){

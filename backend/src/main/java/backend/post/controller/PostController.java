@@ -3,16 +3,19 @@ package backend.post.controller;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.validation.BindingResult;
+import org.springframework.validation.beanvalidation.SpringValidatorAdapter;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -23,21 +26,31 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import backend.analysis.model.entity.ConfirmMode;
 import backend.analysis.service.FoodAnalysisService;
+import backend.body.service.BodyService;
 import backend.comment.model.dto.CommentCreateForm;
 import backend.comment.service.CommentService;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.common.web.Visitors;
+import backend.member.model.dto.LoginMember;
+import backend.member.web.LoginMemberInterceptor;
+import backend.member.web.MemberFormToken;
 import backend.member.web.MemberNicknames;
 import backend.post.model.dto.FeedFilter;
 import backend.post.model.dto.FilterView;
 import backend.post.model.dto.PostCreateForm;
 import backend.post.model.dto.PostMemoForm;
+import backend.post.model.dto.PostSummary;
 import backend.post.model.dto.SearchResult;
+import backend.post.model.entity.Meal;
+import backend.post.model.entity.PostVisibility;
+import backend.post.model.vo.MealDay;
 import backend.post.service.PostService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
+import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 
 // 게시글 화면을 담당하는 Controller
@@ -52,6 +65,9 @@ public class PostController {
     private final FoodAnalysisService foodAnalysisService;
     private final CommentService commentService;
     private final MemberNicknames memberNicknames;
+    private final BodyService bodyService;
+    // 비회원의 글에만 거는 규칙(닉네임, 비밀번호)을 따로 검사할 때 쓴다 (PostCreateForm.Guest, JM-115)
+    private final Validator validator;
 
     // 세션에 넣어 두는 값의 이름: 이 브라우저가 "내가 보고 확정"으로 올린 글의 번호들 (JM-74).
     // 세션 = 서버가 브라우저마다 따로 들고 있는 작은 보관함. 브라우저에는 보관함 번호(세션 쿠키)만 있고 내용은 서버에 있다.
@@ -75,12 +91,22 @@ public class PostController {
     // Model: JSP로 넘겨줄 값을 담는 상자. 여기서 넣은 "feed"를 JSP에서 ${feed}로 꺼낸다.
     // 피드 필터 (JM-83): ?tag=KOREAN&tag=SPICY&kcalMin=400&kcalMax=800 처럼 고른 태그와 칼로리 범위. 없으면 지금까지의 피드 그대로다.
     // tag는 List로 받는다 (같은 이름이 여러 번 온다). 모르는 값은 FeedFilter가 버린다
+    // 로그인한 회원이면 첫 쪽 맨 위에 "오늘 지금까지 n kcal" 한 줄 (JM-116). 본인의 기록이라 이 화면을 브라우저에 남기지 않는다
     @GetMapping("/")
     public String list(@RequestParam(defaultValue = "1") int page ,
             @RequestParam(required = false) List<String> tag ,
             @RequestParam(required = false) String kcalMin ,
             @RequestParam(required = false) String kcalMax ,
+            HttpServletRequest request ,
+            HttpServletResponse response ,
             Model model){
+        LoginMember me = LoginMemberInterceptor.loginMemberOf(request);
+        if(me != null){
+            response.setHeader(HttpHeaders.CACHE_CONTROL , CacheControl.noStore().getHeaderValue());
+            if(page == 1){
+                model.addAttribute("todayLine" , bodyService.todayLine(me.id()));
+            }
+        }
         FeedFilter filter = FeedFilter.of(tag , kcalMin , kcalMax);
         if(filter.isEmpty()){
             model.addAttribute("feed" , postService.getFeed(page));
@@ -133,9 +159,19 @@ public class PostController {
 
     // 글쓰기 화면
     // 빈 form 객체를 넘겨 두면, JSP의 입력칸들이 이 객체와 연결된다.
+    // 로그인한 회원이면 닉네임과 비밀번호 칸 대신 공개와 나만 보기를 고른다 (JM-115). 그 form에 넣을 CSRF 값도 준비한다
+    // 회원이면 끼니와 먹은 날을 지금 시각으로 미리 골라 둔다 (JM-51). 사진을 고르면 화면의 script가 사진의 찍은 시각으로 다시 고른다
     @GetMapping("/posts/new")
-    public String newForm(Model model){
-        model.addAttribute("form" , new PostCreateForm());
+    public String newForm(Model model , HttpServletRequest request , HttpServletResponse response){
+        PostCreateForm form = new PostCreateForm();
+        if(LoginMemberInterceptor.loginMemberOf(request) != null){
+            MealDay guess = MealDay.guess(Instant.now());
+            form.setMeal(guess.meal().name());
+            form.setEatenOn(guess.eatenOn().toString());
+            addMealChoices(model);
+        }
+        model.addAttribute("form" , form);
+        issueFormTokenIfMember(request , response);
         return "posts/new";
     }
 
@@ -143,34 +179,55 @@ public class PostController {
     // @ModelAttribute("form"): form에서 보낸 값을 PostCreateForm에 채운다. ("form"은 JSP에서 쓰는 이름)
     // @Valid: PostCreateForm에 적어 둔 규칙(@NotBlank, @Size)으로 검사한다.
     // BindingResult: 검사 결과(어긋난 칸과 메시지)를 담는다. 반드시 @Valid 붙은 값 바로 뒤에 둬야 한다.
+    // 회원이면 (JM-115) 로그인한 닉네임으로 올리고 비밀번호가 없다. 닉네임과 비밀번호 칸의 검사는 비회원일 때만 한다
     @PostMapping("/posts")
-    public String create(@Valid @ModelAttribute("form") PostCreateForm form , BindingResult bindingResult , HttpServletRequest request){
+    public String create(@Valid @ModelAttribute("form") PostCreateForm form , BindingResult bindingResult , HttpServletRequest request ,
+            HttpServletResponse response , Model model){
+        // 웹 글쓰기는 올리기 열쇠(JM-131, 앱이 보낸다)를 쓰지 않는다. 손으로 만든 요청이 실어 와도 버린다 (JM-131 검토)
+        // → 남의 글의 열쇠로 그 글의 번호를 받아, 아래에서 이 브라우저가 올린 글로 적는 일이 없다. 웹은 늘 새 글이다
+        // (모양이 틀린 열쇠는 위의 검사에 걸려 글쓰기 화면이 다시 나온다. 화면에 열쇠 칸이 없어 문구는 보이지 않는다)
+        form.setUploadKey(null);
+        LoginMember member = formMember(request);
         // 사진을 골랐는지 (앱의 글 올리기 API와 같은 검사, PostImageField)
         PostImageField.rejectIfMissing(form.getImage() , bindingResult);
-        // 비회원은 회원이 쓰는 닉네임을 쓰지 못한다 (JM-114)
-        memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
+        if(member == null){
+            // 닉네임과 비밀번호 칸의 규칙 (PostCreateForm.Guest). SpringValidatorAdapter: 검사 결과를 BindingResult에 담아 주는 어댑터
+            new SpringValidatorAdapter(validator).validate(form , bindingResult , PostCreateForm.Guest.class);
+            // 비회원은 회원이 쓰는 닉네임을 쓰지 못한다 (JM-114)
+            memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
+        }
+        else{
+            // 끼니와 먹은 날 (JM-51): 틀린 값이면 그 칸 아래에 문구
+            MealFields.rejectIfInvalid(form.getMeal() , form.getEatenOn() , bindingResult);
+            addMealChoices(model);
+            // 검사에 걸려 다시 보여 줄 때: 칸에 회원이 보낸 끼니와 날짜가 있으니 화면의 script가 사진의 시각으로 바꾸지 않게 (posts/new.jsp)
+            model.addAttribute("mealKept" , true);
+        }
 
         // 어긋난 칸이 있으면 저장하지 않고 글쓰기 화면을 다시 보여 준다. (입력한 닉네임, 메모는 그대로 남고, 각 칸 아래에 메시지가 나온다)
         // 사진 칸은 브라우저 보안 규칙 때문에 다시 채울 수 없어서 사진은 다시 골라야 한다.
         if(bindingResult.hasErrors()){
+            issueFormTokenIfMember(request , response);
             return "posts/new";
         }
 
         Long postId;
         try{
-            postId = postService.create(form);
+            postId = postService.create(form , member);
         }catch(BusinessException e){
             // 사진 검사에 걸린 경우(진짜 사진이 아님, 해상도가 너무 큼, 펼치면 너무 큼)는 에러 화면 대신 글쓰기 화면의 사진 칸 아래에 메시지를 보여 준다.
             // 그 밖의 에러는 그대로 던져서 에러 화면으로 보낸다. (앱의 글 올리기 API와 같은 검사, PostImageField)
             if(!PostImageField.reject(e , bindingResult)){
                 throw e;
             }
+            issueFormTokenIfMember(request , response);
             return "posts/new";
         }
 
         // "내가 보고 확정"으로 올린 글은 이 브라우저가 올렸다는 것을 세션에 적어 둔다 (JM-74).
         // → 올린 직후에는 확정 칸이 펼쳐져서 나오고, 비밀번호를 다시 넣지 않고 확정할 수 있다.
-        if(form.getConfirmMode() == ConfirmMode.USER){
+        // 회원의 글은 로그인으로 확인하므로 적지 않는다 (JM-115)
+        if(member == null && form.getConfirmMode() == ConfirmMode.USER){
             rememberUploader(request.getSession() , postId);
         }
 
@@ -185,14 +242,35 @@ public class PostController {
     // commentCursor: 댓글 "더 보기"를 눌렀을 때 이어서 볼 위치 (없으면 첫 댓글부터)
     // @RequestHeader: 요청 머리말의 값을 받는다. User-Agent = 브라우저 종류, Referer = 바로 앞 화면의 주소 (둘 다 없을 수 있다)
     // → 이번에 연 것을 조회수로 셀지 정하는 데 쓴다 (아래 countsAsView, JM-72)
+    // 나만 보기 글(JM-115)은 글쓴 회원에게만 보이고, 남에게는 없는 글처럼 404다 (PostService.getDetail)
+    // owner: 보는 사람이 이 글을 쓴 회원인지. 그러면 비밀번호 칸 없이 메모 수정, 확정, 삭제, 공개 바꾸기를 보여 준다
     @GetMapping("/posts/{id}")
     public String detail(@PathVariable Long id , @RequestParam(required = false) Long commentCursor ,
             @RequestHeader(value = HttpHeaders.USER_AGENT , required = false) String userAgent ,
-            @RequestHeader(value = HttpHeaders.REFERER , required = false) String referer , HttpServletRequest request , Model model){
-        model.addAttribute("post" , postService.getDetail(id , countsAsView(id , userAgent , referer)));
+            @RequestHeader(value = HttpHeaders.REFERER , required = false) String referer , HttpServletRequest request ,
+            HttpServletResponse response , Model model){
+        Long viewerId = viewerIdOf(request);
+        PostSummary post = postService.getDetail(id , countsAsView(id , userAgent , referer) , viewerId);
+        boolean owner = post.isOwnedBy(viewerId);
+        model.addAttribute("post" , post);
+        model.addAttribute("owner" , owner);
+        if(owner){
+            // 끼니와 날짜 고치기 칸 (JM-51)
+            addMealChoices(model);
+        }
         model.addAttribute("analysis" , foodAnalysisService.getView(id));
         // 이 글을 방금 올린 브라우저인지 (JM-74). 그러면 화면이 확정 칸을 펼쳐서 보여 주고 비밀번호 칸을 빼 준다.
-        model.addAttribute("confirmTrusted" , isUploader(request , id));
+        // 회원의 글은 글쓴 회원이면 같다 (JM-115)
+        model.addAttribute("confirmTrusted" , owner || (post.passwordPost() && isUploader(request , id)));
+        issueFormTokenIfMember(request , response);
+        if(owner || post.privatePost()){
+            // 글쓴이가 보는 화면(먹은 날과 고치기 칸이 있다, JM-51)과 나만 보기 글은 브라우저에 남기지 않는다 (함께 쓰는 PC에서 로그아웃한 뒤 뒤로 가기)
+            response.setHeader(HttpHeaders.CACHE_CONTROL , CacheControl.noStore().getHeaderValue());
+        }
+        if(post.privatePost()){
+            // 나만 보기 글: 댓글을 받지 않고 보여 주지도 않는다
+            return "posts/detail";
+        }
         model.addAttribute("comments" , commentService.getComments(id , commentCursor));
         // 댓글 입력칸과 연결할 빈 form. 검사에 걸려 돌아온 경우에는 CommentController가 flash로 보낸 입력값이 이미 들어 있어서 덮어쓰지 않는다.
         if(!model.containsAttribute("commentForm")){
@@ -201,22 +279,53 @@ public class PostController {
         return "posts/detail";
     }
 
+    // 공개와 나만 보기 바꾸기 (JM-115): 글쓴 회원만. 바꾼 뒤 그 글로 돌아간다
+    // visibility가 PUBLIC, PRIVATE가 아니면 400 (Spring이 enum으로 바꾸지 못한다)
+    @PostMapping("/posts/{id}/visibility")
+    public String changeVisibility(@PathVariable Long id , @RequestParam PostVisibility visibility , HttpServletRequest request){
+        postService.changeVisibility(id , visibility , formMemberId(request));
+        return "redirect:/posts/" + id;
+    }
+
+    // 끼니와 먹은 날 고치기 (JM-51): 글쓴 회원만. 고친 뒤 그 글로 돌아간다
+    // 칸이 비었거나 틀리면 고치지 않고, 칸을 펼친 채로 문구를 보여 준다 (mealError, 메모 수정과 같은 방식)
+    @PostMapping("/posts/{id}/meal")
+    public String changeMeal(@PathVariable Long id , @RequestParam(required = false) String meal ,
+            @RequestParam(required = false) String eatenOn , HttpServletRequest request , RedirectAttributes redirectAttributes){
+        Long memberId = formMemberId(request);
+        String problem = MealFields.problemOf(meal , eatenOn);
+        if(problem == null && !postService.changeMealDay(id , new MealDay(Meal.parse(meal) , MealDay.parseDay(eatenOn)) , memberId)){
+            problem = MealFields.DAY_RANGE_MESSAGE;
+        }
+        if(problem != null){
+            redirectAttributes.addFlashAttribute("mealError" , problem);
+            // #post-meal: 돌아간 화면에서 끼니와 날짜 칸 자리로 바로 내려간다 (메모 수정의 #memo-edit처럼)
+            return "redirect:/posts/" + id + "#post-meal";
+        }
+        return "redirect:/posts/" + id;
+    }
+
     // 메모 수정 (JM-53, 지인 피드백 7번). 고칠 수 있는 것은 메모뿐이다.
     // 따로 수정 화면이 없다: 상세 화면의 메모 아래 "메모 수정"을 누르면 그 자리에 칸이 펼쳐지고, 거기서 보낸 값을 여기서 받는다.
     // 저장했든 못 했든 그 글의 상세로 돌아간다. (화면을 바로 보여 주면 새로고침할 때 같은 요청이 한 번 더 간다)
     // @Valid: PostMemoForm에 적어 둔 규칙(메모 300자, 비밀번호 빈칸)으로 검사하고, 걸린 내용은 바로 뒤의 BindingResult에 담긴다.
+    // 회원의 글(JM-115)은 비밀번호 칸이 없고 로그인으로 확인한다. 비밀번호가 비었는지는 로그인하지 않았을 때만 본다
     @PostMapping("/posts/{id}/memo")
     public String updateMemo(@PathVariable Long id , @Valid @ModelAttribute PostMemoForm form , BindingResult bindingResult ,
-            RedirectAttributes redirectAttributes){
+            HttpServletRequest request , RedirectAttributes redirectAttributes){
+        Long viewerId = formMemberId(request);
         String error = null;
         if(bindingResult.hasErrors()){
             error = bindingResult.getFieldErrors().get(0).getDefaultMessage();
         }
+        else if(viewerId == null && (form.getPassword() == null || form.getPassword().isBlank())){
+            error = PostMemoForm.PASSWORD_REQUIRED;
+        }
         else{
             try{
-                postService.updateMemo(id , form.getMemo() , form.getPassword());
+                postService.updateMemo(id , form.getMemo() , form.getPassword() , viewerId);
             }catch(BusinessException e){
-                // 비밀번호가 틀린 경우만 여기서 처리하고, 다른 에러(글 없음 등)는 그대로 던져서 에러 화면으로 보낸다.
+                // 비밀번호가 틀린 경우만 여기서 처리하고, 다른 에러(글 없음, 글쓴 회원이 아님 등)는 그대로 던져서 에러 화면으로 보낸다.
                 if(e.getErrorCode() != ErrorCode.INVALID_PASSWORD){
                     throw e;
                 }
@@ -249,7 +358,8 @@ public class PostController {
         List<String> amounts = valuesOf(request , "amount");
         List<String> names = valuesOf(request , "name");
         try{
-            postService.confirmAnalysis(id , password == null ? "" : password , picks , amounts , names , isUploader(request , id));
+            postService.confirmAnalysis(id , password == null ? "" : password , picks , amounts , names , isUploader(request , id) ,
+                    formMemberId(request));
         }catch(BusinessException e){
             // 확정 칸에서 고쳐서 다시 보낼 수 있는 경우만 여기서 처리하고, 다른 에러(글 없음, 이미 확정한 글 등)는 그대로 던져서 에러 화면으로 보낸다.
             ErrorCode code = e.getErrorCode();
@@ -305,10 +415,14 @@ public class PostController {
     // 삭제 (HTML form은 GET, POST만 보낼 수 있어서 DELETE 대신 POST로 받는다)
     // @RequestParam: form의 name="password" 값을 받는다.
     // RedirectAttributes: redirect한 다음 화면에 한 번만 보여 줄 값(flash)을 넘길 때 쓴다.
+    // 회원의 글(JM-115)은 비밀번호 칸이 없다 (required = false). 글쓴 회원인지는 로그인으로 본다
     @PostMapping("/posts/{id}/delete")
-    public String delete(@PathVariable Long id , @RequestParam String password , RedirectAttributes redirectAttributes){
+    public String delete(@PathVariable Long id , @RequestParam(required = false) String password , HttpServletRequest request ,
+            RedirectAttributes redirectAttributes){
+        Long viewerId = formMemberId(request);
+        boolean memberPost;
         try{
-            postService.deleteByAuthor(id , password);
+            memberPost = postService.deleteByAuthor(id , password , viewerId);
         }catch(BusinessException e){
             // 비밀번호가 틀린 경우만 여기서 처리하고, 다른 에러(글 없음 등)는 그대로 던져서 에러 화면으로 보낸다.
             if(e.getErrorCode() != ErrorCode.INVALID_PASSWORD){
@@ -319,7 +433,46 @@ public class PostController {
             // #post-delete: 돌아간 화면에서 삭제 칸 자리로 바로 내려간다 (평소에는 접혀 있는 칸이라, 그냥 돌아가면 메시지를 놓치기 쉽다)
             return "redirect:/posts/" + id + "#post-delete";
         }
-        return "redirect:/";
+        // 자기 회원 글을 지웠으면 내 글로 돌아간다 (JM-115). 로그인한 채 비회원 글을 비밀번호로 지웠으면 그 글이 없던 내 글 대신 목록으로
+        return memberPost ? "redirect:/me/posts" : "redirect:/";
+    }
+
+    // ---- 회원 (JM-115) ----
+
+    // 보는 사람의 회원 번호 (화면을 보여 줄 때). 로그인하지 않았으면 null
+    private Long viewerIdOf(HttpServletRequest request){
+        LoginMember member = LoginMemberInterceptor.loginMemberOf(request);
+        return member == null ? null : member.id();
+    }
+
+    // form을 보낸 회원 (글쓰기, 메모 수정, 확정, 삭제, 공개 바꾸기). 로그인하지 않았으면 null
+    // 로그인했는데 우리 화면에서 보낸 form이 아니면(CSRF 값이 다름) FORM_EXPIRED: 다른 사이트가 로그인한 사람 대신 보낸 요청을 받지 않는다.
+    // 로그인 쿠키는 SameSite=Lax라 다른 사이트의 form에는 실리지 않지만, 회원 화면처럼 한 겹 더 둔다
+    private LoginMember formMember(HttpServletRequest request){
+        LoginMember member = LoginMemberInterceptor.loginMemberOf(request);
+        if(member != null && !MemberFormToken.isValid(request)){
+            throw new BusinessException(ErrorCode.FORM_EXPIRED);
+        }
+        return member;
+    }
+
+    private Long formMemberId(HttpServletRequest request){
+        LoginMember member = formMember(request);
+        return member == null ? null : member.id();
+    }
+
+    // 끼니 칸과 먹은 날 칸의 고를 수 있는 값 (JM-51): 끼니 다섯, 오늘(가장 늦은 날)과 1년 전(가장 이른 날)
+    private static void addMealChoices(Model model){
+        model.addAttribute("meals" , Meal.values());
+        model.addAttribute("today" , MealDay.today().toString());
+        model.addAttribute("firstDay" , MealDay.today().minusDays(MealDay.MAX_DAYS_BACK).toString());
+    }
+
+    // 로그인한 회원이 보는 화면이면 form에 넣을 CSRF 값을 준비한다 (${csrf}). 비회원에게는 쿠키를 더 주지 않는다
+    private void issueFormTokenIfMember(HttpServletRequest request , HttpServletResponse response){
+        if(LoginMemberInterceptor.loginMemberOf(request) != null){
+            MemberFormToken.issue(request , response);
+        }
     }
 
     // 이번에 연 것을 조회수로 셀지 정한다 (JM-72).

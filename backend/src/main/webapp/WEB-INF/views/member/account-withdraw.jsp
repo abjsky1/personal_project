@@ -10,6 +10,7 @@
 <title>탈퇴 - 찍먹</title>
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="<c:url value='/css/app.css' />">
+<%@ include file="/WEB-INF/views/common/head.jspf" %>
 </head>
 <body>
 <main>
@@ -25,10 +26,14 @@
 		<ul class="withdraw-list">
 			<li>아이디, 이메일, 닉네임, 휴대폰 번호, 비밀번호</li>
 			<li>모든 기기의 로그인</li>
+			<li>몸 정보 (성별, 출생 연도, 키, 몸무게, 활동)</li>
+			<li>로그인하고 올린 나만 보기 글</li>
+			<li>로그인하고 올린 글의 위치 정보</li>
 		</ul>
 		<p class="code-sent account-section"><strong>남아요</strong></p>
 		<ul class="withdraw-list">
-			<li>올린 글, 댓글, 피드백 (지금처럼 글 비밀번호로 고치고 지울 수 있어요)</li>
+			<li>로그인하고 올린 공개 글 (탈퇴한 뒤에는 고치거나 지울 수 없어요. 지우려면 탈퇴 전에 지워 주세요)</li>
+			<li>비밀번호로 올린 글, 댓글, 피드백 (지금처럼 비밀번호로 고치고 지울 수 있어요)</li>
 			<li>가입과 로그인 기록 (때, IP, 기기)</li>
 		</ul>
 		<p class="hint">탈퇴하면 이 아이디, 이메일, 닉네임은 다른 사람도 가입에 쓸 수 있어요.</p>

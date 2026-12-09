@@ -25,6 +25,17 @@ public interface MemberRepository extends JpaRepository<Member,Long> {
     // 글자 규칙(utf8mb4_0900_ai_ci)이 영문 대소문자를 가리지 않는다
     boolean existsByNickname(String nickname);
 
+    // 회원의 글을 저장하는 트랜잭션 안에서 회원 줄을 공유 잠금(for share)으로 읽고 지금 닉네임을 돌려준다 (JM-115, PostService.create).
+    // 잠근 동안 탈퇴(회원 줄 DELETE)와 닉네임 바꾸기(UPDATE)는 글이 저장될 때까지 기다리므로, 그 뒤의 글 정리와 이름 바꾸기에 이 글도 들어간다.
+    // 회원 줄이 없으면(사진을 처리하는 동안 탈퇴) 빈 값이다
+    @Query(value = "select nickname from members where id = :id for share" , nativeQuery = true)
+    Optional<String> findNicknameForShare(@Param("id") Long id);
+
+    // 몸 정보를 저장하는 트랜잭션 안에서 회원 줄을 배타 잠금(for update)으로 읽는다 (JM-116, BodyService.save).
+    // 같은 회원의 저장 둘은 차례로 돌고, 잠근 동안 탈퇴는 저장이 끝날 때까지 기다린다. 회원 줄이 없으면(그사이 탈퇴) 빈 값이다
+    @Query(value = "select id from members where id = :id for update" , nativeQuery = true)
+    Optional<Long> lockForUpdate(@Param("id") Long id);
+
     // 로그인을 한 번 해 보는 자격을 얻는다: 틀린 횟수를 먼저 하나 올리고 나서 비밀번호를 본다. 돌려주는 값이 0이면 이미 :max번 쓴 계정이다.
     // 비밀번호를 본 뒤에 올리면, 한꺼번에 보낸 요청 수백 개가 모두 "아직 안 막힘"을 보고 비밀번호를 대 볼 수 있다.
     // UPDATE 한 문장이라 app 둘이 같이 떠 있어도(무중단 배포) 세는 것이 어긋나지 않는다. 어느 DB에서나 같은 뜻인 JPQL로 쓴다

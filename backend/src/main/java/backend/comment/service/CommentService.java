@@ -21,6 +21,7 @@ import backend.comment.model.repository.CommentRepository;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.post.model.entity.PostStatus;
+import backend.post.model.entity.PostVisibility;
 import backend.post.model.repository.PostRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -78,7 +79,7 @@ public class CommentService {
     // 웹 상세는 글을 먼저 읽고 없는 글이면 404 화면을 보여 주지만, 앱은 댓글만 따로 부르므로 여기서 글을 확인한다 (POST_NOT_FOUND → 404)
     @Transactional(readOnly = true)
     public AppCommentPage getAppComments(Long postId , Long cursor){
-        requireActivePost(postId);
+        requirePublicPost(postId);
         LoadedPage loaded = loadPage(postId , cursor);
         List<AppComment> comments = loaded.comments().stream()
                 .map(comment -> AppComment.from(comment , loaded.repliesOf(comment)))
@@ -131,7 +132,7 @@ public class CommentService {
 
     // 웹과 앱이 함께 쓰는 댓글 저장: 글을 확인하고 저장한 뒤 한 줄 남긴다
     private Comment saveComment(Long postId , CommentCreateForm form){
-        requireActivePost(postId);
+        requirePublicPost(postId);
 
         Comment saved = save(postId , null , form);
         log.info("Comment created: postId={}, commentId={}" , postId , saved.getId());
@@ -140,7 +141,7 @@ public class CommentService {
 
     // 웹과 앱이 함께 쓰는 답글 저장: 글과 달릴 댓글을 확인하고 저장한 뒤 한 줄 남긴다
     private Comment saveReply(Long postId , Long parentId , CommentCreateForm form){
-        requireActivePost(postId);
+        requirePublicPost(postId);
         commentRepository.findByIdAndPostIdAndStatusAndParentIdIsNull(parentId , postId , PostStatus.ACTIVE)
                 .orElseThrow(() -> new BusinessException(ErrorCode.COMMENT_NOT_FOUND));
 
@@ -201,9 +202,10 @@ public class CommentService {
                 .collect(Collectors.groupingBy(Comment::getParentId));
     }
 
-    // ACTIVE인 글이 아니면 POST_NOT_FOUND
-    private void requireActivePost(Long postId){
-        if(postRepository.findByIdAndStatus(postId , PostStatus.ACTIVE).isEmpty()){
+    // 지우지 않은 공개 글이 아니면 POST_NOT_FOUND
+    // 나만 보기 글(JM-115)에는 글쓴이를 포함해 누구도 댓글을 달거나 읽지 않는다. 공개였을 때 달린 댓글은 지우지 않고 두었다가 다시 공개하면 보인다
+    private void requirePublicPost(Long postId){
+        if(!postRepository.existsByIdAndStatusAndVisibility(postId , PostStatus.ACTIVE , PostVisibility.PUBLIC)){
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
         }
     }

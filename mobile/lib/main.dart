@@ -5,10 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'api_client.dart';
 import 'api_config.dart';
 import 'app_agent.dart';
-import 'feed_page.dart';
+import 'home_page.dart';
 import 'styles.dart';
 
-// 서버 주소를 고르고, 앱 이름표를 모든 연결에 붙인 뒤 피드 화면을 띄운다 (JM-90, 기획서 19절)
+// 서버 주소를 고르고, 앱 이름표를 모든 연결에 붙인 뒤 첫 화면(아래 탭 막대와 피드)을 띄운다 (JM-90, JM-134, 기획서 19절)
 Future<void> main() async {
   // 1. 플러그인(앱 버전, 기기 정보)을 쓰기 전에 플러터 엔진과 연결한다
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,7 +21,7 @@ Future<void> main() async {
   runApp(JjikmukApp(api: ApiClient(baseUrl: baseUrl)));
 }
 
-// 앱 전체의 색과 첫 화면(피드)을 정한다
+// 앱 전체의 색과 첫 화면(아래 탭 막대로 피드, 공지, 피드백을 오가는 화면, JM-134)을 정한다
 class JjikmukApp extends StatelessWidget {
   const JjikmukApp({super.key, required this.api});
 
@@ -53,7 +53,7 @@ class JjikmukApp extends StatelessWidget {
           ),
         ),
       ),
-      home: FeedPage(api: api),
+      home: HomePage(api: api),
     );
   }
 }

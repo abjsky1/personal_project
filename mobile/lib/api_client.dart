@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 import 'feed_query.dart';
 import 'models.dart';
 
-// 찍먹 서버의 앱 API 셋을 부른다 (JM-90, 기획서 19.2절, 13절 JSON API 표)
+// 찍먹 서버의 앱 API를 부른다 (JM-90, 기획서 19.2절, 13절 JSON API 표)
 // 앱 이름표(User-Agent)는 여기서 붙이지 않는다. 앱이 만드는 모든 연결에 main이 한 번에 붙인다 (AppHttpOverrides)
 class ApiClient {
   // client: 테스트에서 가짜 서버(MockClient)를 넣을 수 있게 받는다. 앱에서는 넘기지 않아 진짜 연결을 쓴다
@@ -23,6 +23,9 @@ class ApiClient {
   // 글 올리기는 사진(몇 MB)을 보내고 서버가 줄여 저장하기까지 기다리므로 더 길게 둔다 (JM-130)
   // 2MB 사진을 약한 신호(초당 140kbit 정도)에서도 보낼 수 있는 길이. 지나면 보내던 것을 끊는다 (uploadPost)
   static const Duration uploadTimeout = Duration(seconds: 120);
+  // 확정은 직접 적은 음식이 있으면 서버가 AI에게 사진과 그 이름을 보내 답을 기다린다 (JM-135, 웹에서 35초쯤 걸린 적이 있다)
+  // 서버가 AI를 기다리는 끝(연결 5초, 답 30초)보다 넉넉하게 둔다
+  static const Duration confirmTimeout = Duration(seconds: 60);
 
   // 서버가 준 경로(/images/파일이름) 앞에 부른 서버 주소를 붙인다 (기획서 19.2절)
   String imageUrl(String path) {
@@ -121,12 +124,15 @@ class ApiClient {
   }
 
   // POST /api/posts/{id}/app-view (기획서 19.3절). 글 상세를 처음 열 때 한 번 부른다
+  Future<void> sendAppView(int id) {
+    return _sendView(Uri.parse('$baseUrl/api/posts/$id/app-view'));
+  }
+
+  // 앱 조회 기록 하나를 보낸다 (글과 공지가 같이 쓴다)
   // 운영자가 참고하는 기록이라, 실패해도 화면에는 알리지 않고 개발 로그에만 남긴다
-  Future<void> sendAppView(int id) async {
+  Future<void> _sendView(Uri uri) async {
     try {
-      final response = await _client
-          .post(Uri.parse('$baseUrl/api/posts/$id/app-view'))
-          .timeout(_timeout);
+      final response = await _client.post(uri).timeout(_timeout);
       if (response.statusCode != 204) {
         debugPrint('앱 조회 기록을 남기지 못했다: ${response.statusCode}');
       }
@@ -146,6 +152,61 @@ class ApiClient {
         .timeout(_timeout);
     final json = _readJson(response);
     return (json['likeCount'] as num).toInt();
+  }
+
+  // POST /api/posts/{id}/memo (JM-135, 웹의 메모 수정과 같은 규칙). 메모와 글을 올릴 때 넣은 비밀번호를 보낸다
+  // 200이면 고친 뒤의 글(GET /api/posts/{id}와 같은 모양)을 돌려준다. 앞뒤 빈칸은 서버가 떼고, 빈 메모는 메모가 없어진다
+  // 200이 아니면 ApiException을 던진다: 칸 검사에 걸리면 400과 칸마다의 문구(memo, password, 웹과 같은 문구),
+  // 비밀번호가 틀리면 403 INVALID_PASSWORD, 회원의 글이면 403 NOT_POST_OWNER, 없거나 지운 글이면 404 POST_NOT_FOUND
+  Future<PostDetail> updateMemo(int id, String memo, String password) async {
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/posts/$id/memo'),
+          headers: _jsonHeaders,
+          body: jsonEncode({'memo': memo, 'password': password}),
+        )
+        .timeout(_timeout);
+    return PostDetail.fromJson(_readJson(response));
+  }
+
+  // POST /api/posts/{id}/delete (JM-135, 웹의 글 삭제와 같다). 글을 올릴 때 넣은 비밀번호를 보내 지운다
+  // 204가 아니면 ApiException을 던진다: 비밀번호가 틀리면 403 INVALID_PASSWORD(문구는 message, 웹과 같다),
+  // 회원의 글이면 403 NOT_POST_OWNER, 없거나 이미 지운 글이면 404 POST_NOT_FOUND
+  Future<void> deletePost(int id, String password) async {
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/posts/$id/delete'),
+          headers: _jsonHeaders,
+          body: jsonEncode({'password': password}),
+        )
+        .timeout(_timeout);
+    if (response.statusCode != 204) {
+      throw _error(response);
+    }
+  }
+
+  // POST /api/posts/{id}/confirm (JM-135, 웹의 확정하기와 같은 규칙). 비밀번호와, 음식마다 고른 것, 양, 직접 적은 이름을 보낸다
+  // 200이면 확정한 뒤의 글을 돌려준다 (REAL 줄이 생기고, 확정은 한 번뿐이라 확정 칸의 재료는 빈 목록이다)
+  // 200이 아니면 ApiException을 던진다. 문구(message)는 웹이 확정 칸에 보여 주는 문구와 같다:
+  // 비밀번호가 틀리면 403 INVALID_PASSWORD, 값이 맞지 않으면 400 INVALID_CONFIRMATION, 이미 확정했으면 409 ALREADY_CONFIRMED,
+  // 직접 적기를 이미 썼으면 409 TYPED_ALREADY_USED, 직접 적은 것이 음식이 아니면 400 TYPED_NOT_FOOD,
+  // AI가 계산하지 못했으면 502 TYPED_AI_FAILED나 503 TYPED_AI_UNAVAILABLE, 없거나 지운 글이면 404 POST_NOT_FOUND
+  Future<PostDetail> confirmAnalysis(
+    int id,
+    String password,
+    List<ConfirmFood> foods,
+  ) async {
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/posts/$id/confirm'),
+          headers: _jsonHeaders,
+          body: jsonEncode({
+            'password': password,
+            'foods': [for (final food in foods) food.toJson()],
+          }),
+        )
+        .timeout(confirmTimeout);
+    return PostDetail.fromJson(_readJson(response));
   }
 
   // POST /api/posts/{id}/comments (JM-129). 웹 댓글 폼과 같은 세 칸을 보낸다
@@ -175,6 +236,73 @@ class ApiClient {
     final response = await _client
         .post(
           Uri.parse('$baseUrl/api/posts/$postId/comments/$commentId/delete'),
+          headers: _jsonHeaders,
+          body: jsonEncode({'password': password}),
+        )
+        .timeout(_timeout);
+    if (response.statusCode != 204) {
+      throw _error(response);
+    }
+  }
+
+  // GET /api/notices?page=N (JM-134). 웹 공지 목록과 같은 줄을 20줄씩, 새 공지부터 받는다
+  Future<NoticePage> fetchNotices(int page) async {
+    final uri = Uri.parse('$baseUrl/api/notices')
+        .replace(queryParameters: {'page': '$page'});
+    final json = await _getJson(uri);
+    return NoticePage.fromJson(json);
+  }
+
+  // GET /api/notices/{id} (JM-134). 없는 공지나 지운 공지면 ApiException(404 NOTICE_NOT_FOUND)을 던진다
+  // 앱이 열어도 웹의 조회수는 오르지 않는다 (기획서 19.3절). 앱에서 본 것은 sendNoticeAppView로 따로 센다
+  Future<NoticeDetail> fetchNotice(int id) async {
+    final json = await _getJson(Uri.parse('$baseUrl/api/notices/$id'));
+    return NoticeDetail.fromJson(json);
+  }
+
+  // POST /api/notices/{id}/app-view (JM-134, 기획서 19.3절). 공지 상세를 처음 열 때 한 번 부른다 (글과 같다)
+  Future<void> sendNoticeAppView(int id) {
+    return _sendView(Uri.parse('$baseUrl/api/notices/$id/app-view'));
+  }
+
+  // GET /api/feedbacks?page=N (JM-134). 웹 피드백 목록과 같은 글을 20개씩, 새 글부터 받는다
+  Future<FeedbackPage> fetchFeedbacks(int page) async {
+    final uri = Uri.parse('$baseUrl/api/feedbacks')
+        .replace(queryParameters: {'page': '$page'});
+    final json = await _getJson(uri);
+    return FeedbackPage.fromJson(json);
+  }
+
+  // GET /api/feedbacks/{id} (JM-134). 없는 피드백이나 지운 피드백이면 ApiException(404 FEEDBACK_NOT_FOUND)을 던진다
+  Future<FeedbackDetail> fetchFeedback(int id) async {
+    final json = await _getJson(Uri.parse('$baseUrl/api/feedbacks/$id'));
+    return FeedbackDetail.fromJson(json);
+  }
+
+  // POST /api/feedbacks (JM-134). 웹의 피드백 남기기 폼과 같은 네 칸을 보낸다. 201이면 남긴 피드백의 번호를 돌려준다
+  // 201이 아니면 ApiException을 던진다: 칸 검사에 걸리면 400과 칸마다의 문구(fieldErrors, 웹 폼이 칸 아래에 보여 주는 문구)
+  Future<int> writeFeedback(FeedbackInput input) async {
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/feedbacks'),
+          headers: _jsonHeaders,
+          body: jsonEncode(input.toJson()),
+        )
+        .timeout(_timeout);
+    if (response.statusCode != 201) {
+      throw _error(response);
+    }
+    final json = jsonDecode(_text(response)) as Map<String, dynamic>;
+    return (json['id'] as num).toInt();
+  }
+
+  // POST /api/feedbacks/{id}/delete (JM-134). 남길 때의 비밀번호를 보내 지운다
+  // 204가 아니면 ApiException을 던진다: 비밀번호가 틀리면 403 INVALID_PASSWORD(문구는 message, 웹과 같다),
+  // 없거나 이미 지운 피드백이면 404 FEEDBACK_NOT_FOUND
+  Future<void> deleteFeedback(int id, String password) async {
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/feedbacks/$id/delete'),
           headers: _jsonHeaders,
           body: jsonEncode({'password': password}),
         )

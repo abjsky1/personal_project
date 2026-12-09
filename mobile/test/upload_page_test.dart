@@ -48,7 +48,11 @@ void main() {
         builder: (context) => UploadPage(
           api: api,
           picker: picker,
-          detailPage: (id) => Scaffold(appBar: AppBar(), body: Text('글 $id')),
+          // 상세 대신: 글 번호와, 넘겨받은 비밀번호 (JM-135, 방금 올린 글의 확정 칸이 쓴다)
+          detailPage: (id, password) => Scaffold(
+            appBar: AppBar(),
+            body: Column(children: [Text('글 $id'), Text('비밀번호 $password')]),
+          ),
           onFeedChanged: () => feedChanges.add('새로 받기'),
         ),
       ),
@@ -78,49 +82,62 @@ void main() {
     return button.style!.side!.resolve({})!.color;
   }
 
-  testWidgets('칸과 문구가 웹 글쓰기와 같고, 확정 방식은 아직 없다. 사진을 고르면 그 사진이 보인다', (
-    tester,
-  ) async {
-    final (:server, :picker, :feedChanges) = await showUpload(tester);
+  testWidgets(
+    '칸과 문구가 웹 글쓰기와 같다 (확정 방식은 AI가 바로 확정이 골라져 있다). 사진을 고르면 그 사진이 보인다',
+    (tester) async {
+      final (:server, :picker, :feedChanges) = await showUpload(tester);
 
-    expect(find.text('사진 올리기'), findsOneWidget);
-    for (final text in [
-      '사진',
-      'JPEG 또는 PNG, 10MB까지. 올린 사진의 위치 정보(EXIF)는 지우고 저장해요.',
-      '칼로리 분석을 위해 위치 정보를 지운 사진을 Google(Gemini)로 보내요.',
-      '닉네임',
-      '비밀번호',
-      '메모를 고치거나 글을 지울 때 필요해요. 잊으면 직접 고치거나 지울 수 없어요.',
-      '메모 (선택)',
-      '위치와 촬영 시각 제공에 동의해요 (선택)',
-      '사진에 담긴 위치(GPS)와 찍은 시각을 지역별, 시간대별 음식 통계에 써요. '
-          '위치는 다른 사람에게 공개되지 않고, 글을 지우면 함께 지워져요. '
-          '동의하지 않아도 글을 올릴 수 있어요.',
-      '사진 찍기',
-      '앨범에서 고르기',
-      '올리기',
-    ]) {
-      expect(find.text(text), findsOneWidget, reason: text);
-    }
-    expect(find.textContaining('확정'), findsNothing);
-    // 동의는 처음에 꺼져 있다 (웹과 같다)
-    expect(
-      tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
-      isFalse,
-    );
-    // 고른 사진이 없으면 사진 자리도 없다
-    expect(find.byType(Image), findsNothing);
+      expect(find.text('사진 올리기'), findsOneWidget);
+      for (final text in [
+        '사진',
+        'JPEG 또는 PNG, 10MB까지. 올린 사진의 위치 정보(EXIF)는 지우고 저장해요.',
+        '칼로리 분석을 위해 위치 정보를 지운 사진을 Google(Gemini)로 보내요.',
+        '닉네임',
+        '비밀번호',
+        '메모를 고치거나 글을 지울 때 필요해요. 잊으면 직접 고치거나 지울 수 없어요.',
+        '메모 (선택)',
+        '칼로리 확정 방식',
+        'AI가 바로 확정해요',
+        'AI가 낸 후보를 보고 내가 확정할게요',
+        '내가 확정하기를 고르면 AI가 음식마다 후보 세 개와 양을 내요. '
+            '글을 올리면 바로 맞는 것을 고르거나, 후보에 없으면 이름을 직접 적고, 양을 고쳐서 확정할 수 있어요. '
+            '확정은 한 번만 할 수 있고, 확정하지 않으면 AI의 첫 답이 그대로 보여요.',
+        '위치와 촬영 시각 제공에 동의해요 (선택)',
+        '사진에 담긴 위치(GPS)와 찍은 시각을 지역별, 시간대별 음식 통계에 써요. '
+            '위치는 다른 사람에게 공개되지 않고, 글을 지우면 함께 지워져요. '
+            '동의하지 않아도 글을 올릴 수 있어요.',
+        '사진 찍기',
+        '앨범에서 고르기',
+        '올리기',
+      ]) {
+        expect(find.text(text), findsOneWidget, reason: text);
+      }
+      // 확정 방식은 처음에 "AI가 바로 확정"이다 (웹과 같다, JM-135)
+      expect(
+        tester
+            .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
+            .groupValue,
+        'AUTO',
+      );
+      // 동의는 처음에 꺼져 있다 (웹과 같다)
+      expect(
+        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+        isFalse,
+      );
+      // 고른 사진이 없으면 사진 자리도 없다
+      expect(find.byType(Image), findsNothing);
 
-    picker.next = jpeg;
-    await tester.tap(find.text('앨범에서 고르기'));
-    await tester.pumpAndSettle();
-    expect(find.byType(Image), findsOneWidget);
-    await tester.tap(find.text('사진 찍기'));
-    await tester.pumpAndSettle();
-    expect(picker.asked, [PhotoSource.gallery, PhotoSource.camera]);
-    expect(server.received, isEmpty);
-    expect(feedChanges, isEmpty);
-  });
+      picker.next = jpeg;
+      await tester.tap(find.text('앨범에서 고르기'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      await tester.tap(find.text('사진 찍기'));
+      await tester.pumpAndSettle();
+      expect(picker.asked, [PhotoSource.gallery, PhotoSource.camera]);
+      expect(server.received, isEmpty);
+      expect(feedChanges, isEmpty);
+    },
+  );
 
   testWidgets('올리면 쓴 값을 보내고, 피드를 새로 받게 하고, 이 화면을 그 글의 상세로 바꾼다 (뒤로 가면 피드)', (
     tester,
@@ -132,6 +149,7 @@ void main() {
     await tester.enterText(field(0), '앱러');
     await tester.enterText(field(1), '1234');
     await tester.enterText(field(2), '점심');
+    await tester.tap(find.text('AI가 낸 후보를 보고 내가 확정할게요'));
     await tester.tap(find.text('위치와 촬영 시각 제공에 동의해요 (선택)'));
     await tester.pump();
 
@@ -155,6 +173,8 @@ void main() {
     answer.complete(jsonResponse({'id': 312}, status: 201));
     await tester.pumpAndSettle();
     expect(find.text('글 312'), findsOneWidget);
+    // 올릴 때 넣은 비밀번호를 상세에 넘긴다 (JM-135, 방금 올린 글은 비밀번호를 다시 묻지 않고 확정한다)
+    expect(find.text('비밀번호 1234'), findsOneWidget);
     expect(find.text('올리기'), findsNothing);
     expect(feedChanges, ['새로 받기']);
 
@@ -164,7 +184,10 @@ void main() {
     expect(parts['password']!.text, '1234');
     expect(parts['memo']!.text, '점심');
     expect(parts['locationConsent']!.text, 'true');
+    expect(parts['confirmMode']!.text, 'USER');
     expect(parts['image']!.bytes, jpeg.bytes);
+    // 올리기 열쇠 (JM-131): 서버가 받는 모양 (32글자, 0 ~ 9와 a ~ f)
+    expect(parts['uploadKey']!.text, matches(RegExp(r'^[0-9a-f]{32}$')));
 
     // 상세에서 뒤로 가면 사진 올리기 화면이 아니라 피드다
     await tester.pageBack();
@@ -255,7 +278,7 @@ void main() {
     expect(feedChanges, isEmpty);
   });
 
-  testWidgets('너무 자주 올리면 서버의 문구를, 답을 받지 못하면 올라갔는지 모른다고 알리고 피드를 새로 받게 한다', (
+  testWidgets('너무 자주 올리면 서버의 문구를, 답을 받지 못하면 다시 누르라고 알리고 피드를 새로 받게 한다', (
     tester,
   ) async {
     final (:server, :picker, :feedChanges) = await showUpload(tester);
@@ -272,6 +295,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('업로드가 너무 잦습니다. 잠시 후 다시 올려 주세요.'), findsOneWidget);
     expect(feedChanges, isEmpty);
+    // 그 밖의 서버 오류: 서버가 거절했으니 올라가지 않았다
+    server.answers[uploadKey] = http.Response('', 500);
+    await tester.tap(find.text('올리기'));
+    await tester.pumpAndSettle();
+    expect(find.text('업로드가 너무 잦습니다. 잠시 후 다시 올려 주세요.'), findsNothing);
+    expect(find.text('글을 올리지 못했어요. 잠시 뒤에 다시 시도해 주세요.'), findsOneWidget);
+    expect(feedChanges, isEmpty);
 
     // 끊긴 연결: 서버가 받았는지 모른다 (답을 붙잡아 두었다가 오류로 끝낸다)
     final lost = Completer<http.Response>();
@@ -280,25 +310,20 @@ void main() {
     await tester.pump();
     lost.completeError(http.ClientException('연결이 끊김'));
     await tester.pumpAndSettle();
-    expect(find.text('업로드가 너무 잦습니다. 잠시 후 다시 올려 주세요.'), findsNothing);
+    expect(find.text('글을 올리지 못했어요. 잠시 뒤에 다시 시도해 주세요.'), findsNothing);
     expect(
-      find.text('답을 받지 못해 글이 올라갔는지 알 수 없어요. 피드에 없으면 다시 올려 주세요.'),
+      find.text('답을 받지 못했어요. [올리기]를 다시 눌러 주세요. 이미 올라갔으면 그 글이 열려요.'),
       findsOneWidget,
     );
     expect(feedChanges, ['새로 받기']);
-    // 그 밖의 서버 오류: 서버가 거절했으니 올라가지 않았다
-    server.answers[uploadKey] = http.Response('', 500);
-    await tester.tap(find.text('올리기'));
-    await tester.pumpAndSettle();
-    expect(find.text('글을 올리지 못했어요. 잠시 뒤에 다시 시도해 주세요.'), findsOneWidget);
-    expect(feedChanges, ['새로 받기']);
-    // 서버 앞단(nginx)의 502, 504: 뒤의 서버가 저장한 뒤에 끊겼을 수 있어 모른다고 알린다 (JM-130 검토)
+    // 서버 앞단(nginx)의 502, 504: 뒤의 서버가 저장한 뒤에 끊겼을 수 있어 다시 누르라고 알린다 (JM-130 검토)
+    // (피드를 새로 받게 한 횟수가 늘어나는 것으로 502, 504도 올라갔을 수 있다고 본 것을 확인한다)
     for (final status in [502, 504]) {
       server.answers[uploadKey] = http.Response('<html>$status</html>', status);
       await tester.tap(find.text('올리기'));
       await tester.pumpAndSettle();
       expect(
-        find.text('답을 받지 못해 글이 올라갔는지 알 수 없어요. 피드에 없으면 다시 올려 주세요.'),
+        find.text('답을 받지 못했어요. [올리기]를 다시 눌러 주세요. 이미 올라갔으면 그 글이 열려요.'),
         findsOneWidget,
       );
     }
@@ -333,7 +358,7 @@ void main() {
   );
 
   testWidgets(
-    '2분이 지나도 사진을 다 보내지 못하면 보내던 것을 끊고 올라가지 않았다고 알린다. 다 보낸 뒤에 답만 오지 않으면 모른다고 알린다 (JM-130 검토)',
+    '2분이 지나도 사진을 다 보내지 못하면 보내던 것을 끊고 올라가지 않았다고 알린다. 다 보낸 뒤에 답만 오지 않으면 다시 누르라고 알린다 (JM-130 검토)',
     (tester) async {
       final (:server, :picker, :feedChanges) = await showUpload(tester);
       picker.next = PickedPhoto.of(Uint8List(200 * 1024));
@@ -363,9 +388,170 @@ void main() {
       await tester.pump(ApiClient.uploadTimeout);
       await tester.pumpAndSettle();
       expect(
-        find.text('답을 받지 못해 글이 올라갔는지 알 수 없어요. 피드에 없으면 다시 올려 주세요.'),
+        find.text('답을 받지 못했어요. [올리기]를 다시 눌러 주세요. 이미 올라갔으면 그 글이 열려요.'),
         findsOneWidget,
       );
+      expect(feedChanges, ['새로 받기']);
+    },
+  );
+
+  testWidgets('답을 받지 못해 다시 누르면 같은 올리기 열쇠를 보내고, 다른 사진을 고르면 새 열쇠를 만든다 (JM-131)', (
+    tester,
+  ) async {
+    final (:server, :picker, :feedChanges) = await showUpload(tester);
+    picker.next = jpeg;
+    await tester.tap(find.text('앨범에서 고르기'));
+    await tester.pumpAndSettle();
+    await tester.enterText(field(0), '앱러');
+    await tester.enterText(field(1), '1234');
+
+    // 다 보냈는데 답을 받지 못함 (서버가 글을 만들었을 수 있다)
+    Future<void> answerLost() async {
+      final lost = Completer<http.Response>();
+      server.held[uploadKey] = lost.future;
+      await tester.tap(find.text('올리기'));
+      await tester.pump();
+      lost.completeError(http.ClientException('연결이 끊김'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('답을 받지 못했어요. [올리기]를 다시 눌러 주세요. 이미 올라갔으면 그 글이 열려요.'),
+        findsOneWidget,
+      );
+    }
+
+    // 1. 답을 두 번 받지 못하고, 그사이 메모를 고쳐도 같은 올리기다
+    await answerLost();
+    await tester.enterText(field(2), '점심');
+    await answerLost();
+    // 2. 다른 사진을 고르면 다른 올리기다. 이번에는 올라가서 그 글로 바뀐다
+    picker.next = PickedPhoto.of(
+      Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x20]),
+    );
+    await tester.tap(find.text('앨범에서 고르기'));
+    await tester.pumpAndSettle();
+    server.answerJson(uploadKey, {'id': 313}, status: 201);
+    await tester.tap(find.text('올리기'));
+    await tester.pumpAndSettle();
+    expect(find.text('글 313'), findsOneWidget);
+
+    final keys = [
+      for (final request in server.requests)
+        multipartParts(request)['uploadKey']!.text,
+    ];
+    expect(keys, hasLength(3));
+    expect(keys, everyElement(matches(RegExp(r'^[0-9a-f]{32}$'))));
+    expect(keys[1], keys[0]);
+    expect(keys[2], isNot(keys[0]));
+  });
+
+  // 답을 받지 못한 올리기 뒤에 비밀번호를 password로 바꿔 다시 올린다 (글 313이 된다)
+  Future<void> retryWithPassword(WidgetTester tester, String password) async {
+    final (:server, :picker, :feedChanges) = await showUpload(tester);
+    picker.next = jpeg;
+    await tester.tap(find.text('앨범에서 고르기'));
+    await tester.pumpAndSettle();
+    await tester.enterText(field(0), '앱러');
+    await tester.enterText(field(1), '1234');
+    // 1234로 다 보냈는데 답을 받지 못함 (1234의 글이 만들어졌을 수 있다)
+    final lost = Completer<http.Response>();
+    server.held[uploadKey] = lost.future;
+    await tester.tap(find.text('올리기'));
+    await tester.pump();
+    lost.completeError(http.ClientException('연결이 끊김'));
+    await tester.pumpAndSettle();
+    // 같은 열쇠로 다시 보낸다. 앞선 것이 저장됐으면 서버는 다시 보낸 값을 버리고 그 글을 준다 (JM-131)
+    await tester.enterText(field(1), password);
+    server.answerJson(uploadKey, {'id': 313}, status: 201);
+    await tester.tap(find.text('올리기'));
+    await tester.pumpAndSettle();
+    expect(find.text('글 313'), findsOneWidget);
+  }
+
+  testWidgets(
+    '답을 받지 못한 뒤 비밀번호를 바꿔 다시 올리면, 어느 비밀번호의 글인지 몰라 상세에 넘기지 않는다 (JM-135 검토)',
+    (tester) async {
+      await retryWithPassword(tester, '5678');
+      expect(find.text('비밀번호 null'), findsOneWidget);
+    },
+  );
+
+  testWidgets('답을 받지 못한 뒤 같은 비밀번호로 다시 올리면 그 비밀번호를 상세에 넘긴다 (JM-135 검토)', (
+    tester,
+  ) async {
+    await retryWithPassword(tester, '1234');
+    expect(find.text('비밀번호 1234'), findsOneWidget);
+  });
+
+  testWidgets(
+    '고르다 그만두거나 사진을 가져오지 못해도, 올라가지 않은 것이 확실한 실패 뒤에도 같은 올리기 열쇠를 보낸다 (JM-131 검토)',
+    (tester) async {
+      final (:server, :picker, :feedChanges) = await showUpload(tester);
+      picker.next = jpeg;
+      await tester.tap(find.text('앨범에서 고르기'));
+      await tester.pumpAndSettle();
+
+      // 1. 서버가 거절했다 (올라가지 않은 것이 확실하다)
+      server.answers[uploadKey] = http.Response('', 500);
+      await tester.tap(find.text('올리기'));
+      await tester.pumpAndSettle();
+      expect(find.text('글을 올리지 못했어요. 잠시 뒤에 다시 시도해 주세요.'), findsOneWidget);
+      // 2. 고르기 창을 열었다가 고르지 않고 닫고, 다음에는 사진을 가져오지 못했다 (고른 사진은 그대로다)
+      picker.next = null;
+      await tester.tap(find.text('앨범에서 고르기'));
+      await tester.pumpAndSettle();
+      picker.error = PlatformException(code: 'invalid_image');
+      await tester.tap(find.text('사진 찍기'));
+      await tester.pumpAndSettle();
+      expect(find.text('사진을 가져오지 못했어요. 다시 골라 주세요.'), findsOneWidget);
+      // 3. 다시 올린다: 같은 사진의 같은 올리기다
+      server.answerJson(uploadKey, {'id': 314}, status: 201);
+      await tester.tap(find.text('올리기'));
+      await tester.pumpAndSettle();
+      expect(find.text('글 314'), findsOneWidget);
+
+      final keys = [
+        for (final request in server.requests)
+          multipartParts(request)['uploadKey']!.text,
+      ];
+      expect(keys, hasLength(2));
+      expect(keys[1], keys[0]);
+    },
+  );
+
+  testWidgets(
+    '올라갔을 수도 있는 실패 뒤에는 다음 실패가 확실해도 다시 누르라고 알린다. 사진을 새로 고르면 처음처럼 알린다 (JM-131 검토)',
+    (tester) async {
+      final (:server, :picker, :feedChanges) = await showUpload(tester);
+      picker.next = PickedPhoto.of(Uint8List(200 * 1024));
+      await tester.tap(find.text('앨범에서 고르기'));
+      await tester.pumpAndSettle();
+      const again = '답을 받지 못했어요. [올리기]를 다시 눌러 주세요. 이미 올라갔으면 그 글이 열려요.';
+      const notSent = '사진을 다 보내지 못해 글이 올라가지 않았어요. 인터넷 연결을 확인하고 다시 올려 주세요.';
+
+      // 1. 다 보냈는데 답을 받지 못했다 (서버가 글을 만들었을 수 있다)
+      final lost = Completer<http.Response>();
+      server.held[uploadKey] = lost.future;
+      await tester.tap(find.text('올리기'));
+      await tester.pump();
+      lost.completeError(http.ClientException('연결이 끊김'));
+      await tester.pumpAndSettle();
+      expect(find.text(again), findsOneWidget);
+      // 2. 다시 눌렀는데 인터넷이 꺼져 있다: 이번 것은 올라가지 않았지만 1이 올라갔을 수 있으니 다시 누르라고 한다
+      //    ("올라가지 않았어요"를 믿고 다른 사진처럼 새로 올리면 글이 둘이 될 수 있다)
+      server.cutAfterBytes = 0;
+      await tester.tap(find.text('올리기'));
+      await tester.pumpAndSettle();
+      expect(find.text(again), findsOneWidget);
+      expect(find.text(notSent), findsNothing);
+      // 3. 사진을 새로 고르면 새 올리기다: 올라가지 않은 것이 확실하면 그렇게 알린다
+      picker.next = PickedPhoto.of(Uint8List(100 * 1024));
+      await tester.tap(find.text('앨범에서 고르기'));
+      await tester.pumpAndSettle();
+      server.cutAfterBytes = 0;
+      await tester.tap(find.text('올리기'));
+      await tester.pumpAndSettle();
+      expect(find.text(notSent), findsOneWidget);
+      expect(find.text(again), findsNothing);
       expect(feedChanges, ['새로 받기']);
     },
   );
@@ -423,7 +609,7 @@ void main() {
         home: UploadPage(
           api: api,
           picker: FakePicker(),
-          detailPage: (id) => Text('글 $id'),
+          detailPage: (id, password) => Text('글 $id'),
           onFeedChanged: () {},
           initialPhoto: jpeg,
         ),

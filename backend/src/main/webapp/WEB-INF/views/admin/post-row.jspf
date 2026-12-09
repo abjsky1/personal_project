@@ -10,8 +10,13 @@
 	</a>
 	<div class="admin-info">
 		<p class="admin-head">
-			<a class="admin-no" href="/posts/${post.id}" target="_blank" rel="noopener">${post.id}번</a>
+			<%-- 나만 보기 글 (JM-115): 공개 주소(/posts/번호)는 글쓴 회원에게만 열려서 운영자에게도 404다. 번호만 두고 "나만 보기"를 붙인다 --%>
+			<c:choose>
+				<c:when test="${post.privatePost}"><span class="admin-no">${post.id}번</span></c:when>
+				<c:otherwise><a class="admin-no" href="/posts/${post.id}" target="_blank" rel="noopener">${post.id}번</a></c:otherwise>
+			</c:choose>
 			<strong><c:out value="${post.nickname}" /></strong>
+			<c:if test="${post.privatePost}"><span class="private-tag">나만 보기</span></c:if>
 		</p>
 		<p class="admin-meta">
 			<span><c:out value="${post.createdAt}" /></span>

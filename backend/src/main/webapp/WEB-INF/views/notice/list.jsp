@@ -10,12 +10,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>공지 - 찍먹</title>
 <link rel="stylesheet" href="<c:url value='/css/app.css' />">
+<%@ include file="/WEB-INF/views/common/head.jspf" %>
 </head>
 <body>
 <main>
 	<%-- 머리: 피드, 피드백 목록과 같은 틀 (app.css의 .top-menu). 버튼 없이 제목과 메뉴 링크만 --%>
 	<header class="top top-menu">
-		<h1>공지</h1>
+		<%-- 로고 (JM-133): 탭 아이콘과 같은 기호 그림 (피드 머리는 글자까지 담은 딱지 그림). 꾸밈용이라 alt는 비운다 --%>
+		<h1><img class="logo" src="<c:url value='/brand/logo.svg' />" alt="" width="32" height="32">공지</h1>
 		<%-- 오른쪽 끝: 로그인(마이페이지) 링크와 버튼 (JM-114) --%>
 		<div class="top-right">
 			<%@ include file="/WEB-INF/views/common/account-link.jspf" %>

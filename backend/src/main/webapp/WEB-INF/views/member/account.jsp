@@ -1,4 +1,4 @@
-<%-- 마이페이지의 계정 (JM-114): 닉네임, 휴대폰 번호, 비밀번호 바꾸기와 로그인 기록으로 가는 길, 로그아웃, 탈퇴. 내 글 같은 다른 탭은 JM-115부터 --%>
+<%-- 마이페이지의 계정 (JM-114): 닉네임, 휴대폰 번호, 비밀번호 바꾸기와 로그인 기록으로 가는 길, 로그아웃, 탈퇴. 내 글 탭은 JM-115 (member/my-posts.jsp) --%>
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
@@ -10,6 +10,7 @@
 <title>마이페이지 - 찍먹</title>
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="<c:url value='/css/app.css' />">
+<%@ include file="/WEB-INF/views/common/head.jspf" %>
 </head>
 <body>
 <main>
@@ -17,6 +18,9 @@
 		<a href="/" data-back>← 목록</a>
 		<h1>마이페이지</h1>
 	</header>
+
+	<c:set var="meTab" value="account" />
+	<%@ include file="/WEB-INF/views/member/me-tabs.jspf" %>
 
 	<div class="narrow member-page">
 		<%-- 닉네임이나 번호를 바꾸고 온 때, 비밀번호 찾기에서 새 비밀번호를 정하고 온 때 --%>

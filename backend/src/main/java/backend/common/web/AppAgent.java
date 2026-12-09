@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 // 찍먹 앱이 보낸 요청의 앱 이름표(User-Agent)를 읽는다 (JM-90, 기획서 19.3)
 // 앱은 모든 요청에 "JjikmukApp/{앱 버전} ({IOS 또는 ANDROID} {OS 버전}; {DEBUG 또는 RELEASE})"를 붙인다.
 // 예: JjikmukApp/1.0.0+1 (IOS 27.2; DEBUG), JjikmukApp/1.0.0+1 (ANDROID 17; RELEASE)
-// 앱 조회 기록(app_post_views)에 플랫폼, 빌드, 앱 버전을 남길 때 쓴다. OS 버전은 모양만 보고 남기지 않는다.
+// 앱 조회 기록(글의 app_post_views, 공지의 app_notice_views)에 플랫폼, 빌드, 앱 버전을 남길 때 쓴다. OS 버전은 모양만 보고 남기지 않는다.
 // 이름표는 누구나 흉내 낼 수 있어서, 이 값으로 사람이나 기기를 가려내지 않는다. 기록을 나눠 세는 데만 쓴다
 public record AppAgent(Platform platform , String appVersion , Build build) {
 

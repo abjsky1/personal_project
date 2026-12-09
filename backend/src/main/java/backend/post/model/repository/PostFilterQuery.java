@@ -25,7 +25,7 @@ import jakarta.persistence.Query;
 //
 // 예: 한식이나 중식, 매운 것, 400 ~ 800 kcal
 //   select p.* from posts p join food_analyses fa on fa.post_id = p.id
-//   where p.status = 'ACTIVE'
+//   where p.status = 'ACTIVE' and p.visibility = 'PUBLIC'
 //     and exists (select 1 from post_tags t where t.post_id = p.id and t.tag in ('KOREAN', 'CHINESE'))   ← 묶음 안은 "하나라도"
 //     and exists (select 1 from post_tags t where t.post_id = p.id and t.tag in ('SPICY'))                ← 묶음끼리는 "모두"
 //     and fa.status = 'DONE' and 보이는 칼로리 >= 400 and 보이는 칼로리 < 800
@@ -65,7 +65,8 @@ public class PostFilterQuery {
         if(filter.hasKcal()){
             sql.append(" join food_analyses fa on fa.post_id = p.id");
         }
-        sql.append(" where p.status = :active");
+        // 공개 글만 (JM-115). 나만 보기 글은 필터에도 나오지 않는다
+        sql.append(" where p.status = :active and p.visibility = 'PUBLIC'");
         params.put("active" , PostStatus.ACTIVE.name());
 
         int g = 0;

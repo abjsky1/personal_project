@@ -19,6 +19,7 @@ import backend.analysis.model.dto.UntaggedPost;
 import backend.analysis.model.entity.AnalysisStatus;
 import backend.analysis.model.entity.FoodAnalysis;
 import backend.post.model.entity.PostStatus;
+import backend.post.model.entity.PostVisibility;
 import jakarta.persistence.LockModeType;
 
 public interface FoodAnalysisRepository extends JpaRepository<FoodAnalysis,Long> {
@@ -26,6 +27,12 @@ public interface FoodAnalysisRepository extends JpaRepository<FoodAnalysis,Long>
     // 메서드 이름으로 쿼리가 만들어진다: post_id가 같고, 연결된 글(post)의 상태(status)가 같은 분석 기록
     // → 삭제된 글의 분석 상태는 찾지 못하게 한다.
     Optional<FoodAnalysis> findByPostIdAndPostStatus(Long postId , PostStatus status);
+
+    // 위와 같고, 글의 공개 여부까지 맞는 분석 기록 (JM-115). 분석 상태 API는 공개 글이면 이것 하나로 끝난다
+    Optional<FoodAnalysis> findByPostIdAndPostStatusAndPostVisibility(Long postId , PostStatus status , PostVisibility visibility);
+
+    // 위와 같고, 이 회원이 쓴 글의 분석 기록 (JM-115). 나만 보기 글은 글쓴 회원에게만 알려 준다
+    Optional<FoodAnalysis> findByPostIdAndPostStatusAndPostMemberId(Long postId , PostStatus status , Long memberId);
 
     // since 이후에 AI 호출이 끝난 건수
     long countByCompletedAtGreaterThanEqual(Instant since);
@@ -76,6 +83,13 @@ public interface FoodAnalysisRepository extends JpaRepository<FoodAnalysis,Long>
     @Query("update FoodAnalysis a set a.typedInputTokens = :inputTokens, a.typedOutputTokens = :outputTokens, a.typedLatencyMs = :latencyMs where a.postId = :postId")
     int recordTypedCall(@Param("postId") Long postId , @Param("inputTokens") int inputTokens , @Param("outputTokens") int outputTokens ,
             @Param("latencyMs") long latencyMs);
+
+    // AI가 답은 했지만 읽을 수 없었을 때, 걸린 시간만 적는다 (JM-135 검토. 토큰 수는 알 수 없어 비워 둔다).
+    // 걸린 시간이 적혀야 "AI가 계산하는 중"(FoodAnalysis.isTypedInProgress)이 끝나서, 그 뒤의 확정을 바로 받는다
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update FoodAnalysis a set a.typedLatencyMs = :latencyMs where a.postId = :postId")
+    int recordTypedLatency(@Param("postId") Long postId , @Param("latencyMs") long latencyMs);
 
     // 확정한 값을 쓴다. 글마다 딱 한 번만: 아직 확정하지 않은 글(confirmedAt이 비어 있는 글)일 때만 바뀐다.
     // 이미 확정한 글이면 0이 돌아오고 값은 그대로다 → 확정한 뒤에는 바꿀 수 없다.

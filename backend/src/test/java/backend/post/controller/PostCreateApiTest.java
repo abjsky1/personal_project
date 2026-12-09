@@ -2,6 +2,7 @@ package backend.post.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -15,6 +16,8 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Stream;
 
 import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.Test;
@@ -52,6 +55,7 @@ import backend.member.web.MemberNicknames;
 import backend.post.model.entity.Post;
 import backend.post.model.entity.PostStatus;
 import backend.post.model.repository.PostRepository;
+import backend.post.service.PostService;
 
 // 앱의 글 올리기 API(POST /api/posts, JM-130)를 실제로 불러 보는 테스트
 // 웹 글쓰기(PostControllerTest)와 같은 규칙(칸 검사와 문구, 사진 검사, 회원이 쓰는 닉네임, 위치 동의)으로 저장하는지,
@@ -88,6 +92,13 @@ class PostCreateApiTest {
 
     @Autowired
     private PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private PostService postService;
+
+    // 앱이 사진을 고른 뒤 처음 [올리기]를 누를 때 만드는 올리기 열쇠와 같은 모양 (32글자, 0 ~ 9와 a ~ f. JM-131)
+    // 테스트마다 새로 만든다: 지난 실행이나 손으로 해 본 올리기가 DB에 남긴 열쇠와 겹치면 그 글의 번호를 받기 때문이다
+    private final String uploadKey = UUID.randomUUID().toString().replace("-" , "");
 
     // 코드로 만든 실제 JPEG(300 × 200). 서버가 파일 내용을 진짜 사진인지 검사하므로 진짜 사진을 넣는다
     private final MockMultipartFile photo = new MockMultipartFile("image" , "food.jpg" , "image/jpeg" , TestImages.jpeg(300 , 200));
@@ -319,6 +330,87 @@ class PostCreateApiTest {
         assertThat(result.getRequest().getContentLengthLong()).isGreaterThan(ApiBodyLimitInterceptor.MAX_BODY_BYTES);
     }
 
+    // ---- 올리기 열쇠 (JM-131): 답을 받지 못한 앱이 같은 올리기를 다시 보내도 글은 하나 ----
+    // 두 요청이 한꺼번에 오는 경우는 트랜잭션 없이 따로 본다 (PostUploadKeyRaceTest)
+
+    @Test
+    void 같은_올리기_열쇠로_다시_보내면_새_글을_만들지_않고_처음_글의_번호를_준다() throws Exception{
+        long postsBefore = postRepository.count();
+        long analysesBefore = foodAnalysisRepository.count();
+        MockMultipartHttpServletRequestBuilder first = upload(photo , "앱러" , PASSWORD);
+        first.param("uploadKey" , uploadKey);
+        long firstId = ((Number) json(mockMvc.perform(first).andExpect(status().isCreated())).read("$.id")).longValue();
+        long filesBefore = uploadedFiles();
+
+        // 같은 열쇠로 다시 보냈다 (그사이 닉네임을 고쳤어도 처음 글을 준다: 같은 사진의 같은 올리기다)
+        MockMultipartHttpServletRequestBuilder again = upload(photo , "고친이름" , PASSWORD);
+        again.param("uploadKey" , uploadKey);
+        ResultActions result = mockMvc.perform(again)
+                .andExpect(status().isCreated())
+                .andExpect(header().string(HttpHeaders.LOCATION , "/api/posts/" + firstId));
+
+        assertThat(((Number) json(result).read("$.id")).longValue()).isEqualTo(firstId);
+        // 글도, 분석 기록도, 사진 파일도 처음 한 번 만든 것뿐이다 (다시 온 요청은 사진을 만들지 않는다)
+        assertThat(postRepository.count()).isEqualTo(postsBefore + 1);
+        assertThat(foodAnalysisRepository.count()).isEqualTo(analysesBefore + 1);
+        assertThat(uploadedFiles()).isEqualTo(filesBefore);
+        Post saved = postRepository.findById(firstId).orElseThrow();
+        assertThat(saved.getUploadKey()).isEqualTo(uploadKey);
+        assertThat(saved.getNickname()).isEqualTo("앱러");
+    }
+
+    @Test
+    void 열쇠가_다르거나_없으면_올릴_때마다_새_글이다() throws Exception{
+        long before = postRepository.count();
+        MockMultipartHttpServletRequestBuilder one = upload(photo , "앱러" , PASSWORD);
+        one.param("uploadKey" , uploadKey);
+        MockMultipartHttpServletRequestBuilder other = upload(photo , "앱러" , PASSWORD);
+        other.param("uploadKey" , UUID.randomUUID().toString().replace("-" , ""));
+        mockMvc.perform(one).andExpect(status().isCreated());
+        mockMvc.perform(other).andExpect(status().isCreated());
+        // 열쇠를 보내지 않는 웹 글쓰기와 예전 앱은 예전처럼 매번 새 글이다
+        mockMvc.perform(upload(photo , "앱러" , PASSWORD)).andExpect(status().isCreated());
+        mockMvc.perform(upload(photo , "앱러" , PASSWORD)).andExpect(status().isCreated());
+
+        assertThat(postRepository.count()).isEqualTo(before + 4);
+        assertThat(latestPost().getUploadKey()).isNull();
+    }
+
+    // 알고 둔 한계 (JM-131): 그 열쇠의 글을 지운 뒤에 같은 올리기가 다시 오면, 새 글을 만들지 않고 지운 글의 번호를 준다
+    // 앱은 그 글을 열고 "없는 글이거나 지운 글이에요."를 보인다. 앱은 올리기 화면을 떠나면 열쇠를 버리므로 거의 생기지 않는다
+    @Test
+    void 지운_글의_열쇠로_다시_오면_그_글의_번호를_주고_그_글은_404다() throws Exception{
+        MockMultipartHttpServletRequestBuilder first = upload(photo , "앱러" , PASSWORD);
+        first.param("uploadKey" , uploadKey);
+        long firstId = ((Number) json(mockMvc.perform(first).andExpect(status().isCreated())).read("$.id")).longValue();
+        postService.deleteByAuthor(firstId , PASSWORD , null);
+        long before = postRepository.count();
+
+        MockMultipartHttpServletRequestBuilder again = upload(photo , "앱러" , PASSWORD);
+        again.param("uploadKey" , uploadKey);
+        mockMvc.perform(again)
+                .andExpect(status().isCreated())
+                .andExpect(header().string(HttpHeaders.LOCATION , "/api/posts/" + firstId));
+
+        assertThat(postRepository.count()).isEqualTo(before);
+        mockMvc.perform(get("/api/posts/" + firstId)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void 올리기_열쇠가_모양에_맞지_않으면_400과_문구이고_저장하지_않는다() throws Exception{
+        long before = postRepository.count();
+        // 맞는 모양에서 한 군데씩 어긋나게 한다: 대문자, 31글자, 33글자, 16진수가 아닌 글자, 빈 값
+        String good = "0123456789abcdef0123456789abcdef";
+        for(String key : List.of(good.toUpperCase() , good.substring(1) , good + "0" , "g" + good.substring(1) , "")){
+            MockMultipartHttpServletRequestBuilder request = upload(photo , "앱러" , PASSWORD);
+            request.param("uploadKey" , key);
+            assertThat(fieldErrors(json(mockMvc.perform(request).andExpect(status().isBadRequest()))))
+                    .as(key)
+                    .containsExactly(tuple("uploadKey" , "올리기 열쇠가 올바르지 않아요."));
+        }
+        assertThat(postRepository.count()).isEqualTo(before);
+    }
+
     // 앱이 보내는 것과 같은 글 올리기 요청: 사진(image)과 닉네임, 비밀번호. null인 칸은 보내지 않는다
     // 메모, 위치 동의, 확정 방식은 테스트마다 param()으로 더 붙인다
     private MockMultipartHttpServletRequestBuilder upload(MockMultipartFile image , String nickname , String password){
@@ -338,6 +430,13 @@ class PostCreateApiTest {
     // 사진만 문제인 요청을 보내고 400의 칸 문구를 꺼낸다
     private List<Tuple> imageErrors(MockMultipartFile image) throws Exception{
         return fieldErrors(json(mockMvc.perform(upload(image , "앱러" , PASSWORD)).andExpect(status().isBadRequest())));
+    }
+
+    // 테스트가 올린 사진 파일 수 (build/test-uploads)
+    private long uploadedFiles() throws Exception{
+        try(Stream<Path> files = Files.list(Path.of("build/test-uploads"))){
+            return files.count();
+        }
     }
 
     // 가장 최근에 저장된 글 (번호가 가장 큰 글)

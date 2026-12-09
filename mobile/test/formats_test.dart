@@ -153,6 +153,20 @@ void main() {
       expect(formatDetailTime(DateTime(2026, 1, 2, 3, 4)), '1월 2일 03:04');
     });
   });
+
+  group('formatNoticeDate', () {
+    test('웹의 공지처럼 "2026.12.09" (한 자리 월과 일 앞에 0)', () {
+      expect(formatNoticeDate(DateTime(2026, 12, 9)), '2026.12.09');
+      expect(formatNoticeDate(DateTime(2027, 1, 2)), '2027.01.02');
+    });
+
+    test('서버의 "2026-12-09"를 시간대를 바꾸지 않고 그 날짜 그대로 보여 준다 (JM-134)', () {
+      // 날짜만 있는 글자는 휴대폰의 그날 0시로 읽힌다. UTC로 읽어 바꾸면 미국 시간대의 휴대폰에서 하루 앞 날짜가 된다
+      // 이 테스트는 한국이나 UTC 시간대의 컴퓨터에서는 그 실수를 잡지 못한다. 실수를 잡는 것은 models_test의 isUtc 확인이다
+      expect(formatNoticeDate(DateTime.parse('2026-12-09')), '2026.12.09');
+      expect(formatNoticeDate(DateTime.parse('2026-01-01')), '2026.01.01');
+    });
+  });
 }
 
 // UTC 시각에 이 휴대폰(테스트를 돌리는 컴퓨터)의 시간대 차이를 더한다. 월, 일, 시가 휴대폰에서 보이는 값이 된다

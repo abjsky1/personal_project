@@ -33,6 +33,12 @@ public enum Screen {
     ACCOUNT_LOGINS("/me/account/logins"),
     ACCOUNT_WITHDRAW("/me/account/withdraw"),
     WITHDRAWN("/me/account/withdrawn"),
+    // 마이페이지의 내 글 (JM-115)
+    MY_POSTS("/me/posts"),
+    // 마이페이지의 내 기록 (JM-51). 보는 날(?date=)은 남기지 않는다: 경로만 본다
+    MY_DAYS("/me/days"),
+    // 마이페이지의 몸 (JM-116). 넣은 몸 정보는 남기지 않는다: 화면 이름만
+    MY_BODY("/me/body"),
     PRIVACY("/privacy"),
     TERMS("/terms");
 

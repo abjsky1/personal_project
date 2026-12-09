@@ -11,11 +11,14 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
+import backend.member.web.LoginMemberResolver;
 import backend.post.service.PhotoVisibility;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 
 // 저장한 사진을 브라우저로 보내 준다. 주소는 둘이다 (JM-95)
 // - GET /images/파일이름: 사이트에 보이는 글의 사진만 보낸다 (PhotoVisibility). 지운 글과 가린 글의 사진, 어느 글의 사진도 아닌 파일은 404
+//   나만 보기 글(JM-115)의 사진은 글쓴 회원에게만 보내고, 다른 사람에게는 404
 // - GET /admin/images/파일이름: 관리자 화면용. 지운 글과 가린 글의 사진도 보낸다.
 //   로그인 검사는 /admin 아래 주소 전부에 거는 AdminSessionInterceptor가 한다 (AdminConfig). 로그인하지 않았으면 로그인 화면으로 보낸다
 // 사진이 내 PC 폴더에 있든(local) S3에 있든(s3) ImageStorage가 알아서 꺼내 주므로, 주소는 똑같다.
@@ -31,16 +34,28 @@ public class ImageController {
 
     private final ImageStorage imageStorage;
     private final PhotoVisibility photoVisibility;
+    private final LoginMemberResolver loginMemberResolver;
 
     @GetMapping("/images/{key}")
-    public ResponseEntity<byte[]> image(@PathVariable String key){
-        if(!KEY_PATTERN.matcher(key).matches() || !photoVisibility.isPublic(key)){
+    public ResponseEntity<byte[]> image(@PathVariable String key , HttpServletRequest request){
+        if(!KEY_PATTERN.matcher(key).matches()){
             return notFound();
         }
-        // 파일 이름이 매번 새로 만든 무작위 이름이라, 같은 이름의 내용이 바뀌는 일이 없다.
-        // → 브라우저가 1년 동안 저장해 두고 다시 받지 않게 한다 (서버 부담, 휴대폰 데이터 절약)
-        // 글을 지우거나 사진을 가려도 이미 받은 브라우저에는 남는다. 그 사람은 이미 본 사진이라 그대로 둔다 (JM-95에서 정함)
-        return send(key , CacheControl.maxAge(Duration.ofDays(365)).cachePublic().immutable());
+        PhotoVisibility.Access access = photoVisibility.check(key);
+        if(access.isPublic()){
+            // 파일 이름이 매번 새로 만든 무작위 이름이라, 같은 이름의 내용이 바뀌는 일이 없다.
+            // → 브라우저가 1년 동안 저장해 두고 다시 받지 않게 한다 (서버 부담, 휴대폰 데이터 절약)
+            // 글을 지우거나 사진을 가려도 이미 받은 브라우저에는 남는다. 그 사람은 이미 본 사진이라 그대로 둔다 (JM-95에서 정함)
+            // 공개 글을 나만 보기로 바꿔도 같다: 공개였을 때 받아 간 브라우저에는 남는다 (JM-115)
+            return send(key , CacheControl.maxAge(Duration.ofDays(365)).cachePublic().immutable());
+        }
+        // 나만 보기 글의 사진 (JM-115): 그때만 로그인 쿠키로 글쓴 회원인지 본다.
+        // 공개 글, 지운 글, 가린 글, 없는 사진은 로그인을 찾지 않는다 (DB를 더 보지 않게)
+        // 브라우저에 남기지 않는다 (관리자 화면의 사진과 같다): 함께 쓰는 PC에서 로그아웃한 뒤에도 남지 않게
+        if(access.isOwnerOnly() && access.isOwnedBy(loginMemberResolver.memberIdOf(request))){
+            return send(key , CacheControl.noStore().cachePrivate());
+        }
+        return notFound();
     }
 
     // 관리자 화면의 사진은 브라우저에 남기지 않는다 (no-store): 운영자 브라우저의 디스크에 지운 사진이나 가린 사진이 쌓이지 않게.

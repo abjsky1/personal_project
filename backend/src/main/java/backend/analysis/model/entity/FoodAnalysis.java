@@ -254,9 +254,29 @@ public class FoodAnalysis {
         return analyzing || tagging || typing;
     }
 
+    // 직접 적은 음식을 AI가 아직 계산하는 중인지 (JM-135 검토): AI를 부른 시각이 calledAfter보다 뒤인데, 걸린 시간이 아직 적히지 않았다.
+    // 걸린 시간은 AI가 답을 주면 적고(recordTypedCall, recordTypedLatency), 답을 받지 못하면 부른 시각을 지운다(releaseTyped).
+    // calledAfter보다 오래전에 부르고도 걸린 시간이 없으면, 답을 적기 전에 app이 꺼진 것(배포)이라 끝난 것으로 본다
+    public boolean isTypedInProgress(Instant calledAfter){
+        return typedCalledAt != null && typedLatencyMs == null && typedCalledAt.isAfter(calledAfter);
+    }
+
     // 화면에 보여 줄 칼로리 합계: 확정했으면 확정한 값, 아니면 AI의 첫 답 (목록 카드가 쓴다)
     public BigDecimal getShownTotalKcal(){
         return isConfirmed() ? confirmedTotalKcal : totalKcal;
+    }
+
+    // 탄단지도 같은 규칙 (JM-51, 내 기록의 합계. 기획서 20.5)
+    public BigDecimal getShownCarbsG(){
+        return isConfirmed() ? confirmedCarbsG : carbsG;
+    }
+
+    public BigDecimal getShownProteinG(){
+        return isConfirmed() ? confirmedProteinG : proteinG;
+    }
+
+    public BigDecimal getShownFatG(){
+        return isConfirmed() ? confirmedFatG : fatG;
     }
 
     private void finishCall(FoodAnalyzerResponse response , long latencyMs){
