@@ -39,6 +39,9 @@ public enum Screen {
     MY_DAYS("/me/days"),
     // 마이페이지의 몸 (JM-116). 넣은 몸 정보는 남기지 않는다: 화면 이름만
     MY_BODY("/me/body"),
+    // 체성분 직접 입력과 측정 하나 (JM-118). 측정 번호는 남기지 않는다: 괄호가 없어 화면 이름만 (글 번호 칸에 넣지 않게)
+    MY_BODY_COMP_NEW("/me/body/compositions/new"),
+    MY_BODY_COMP("/me/body/compositions/\\d{1,18}"),
     PRIVACY("/privacy"),
     TERMS("/terms");
 

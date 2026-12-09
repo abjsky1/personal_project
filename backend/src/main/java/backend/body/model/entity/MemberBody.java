@@ -74,6 +74,11 @@ public class MemberBody {
     @Column(nullable = false)
     private Instant updatedAt;
 
+    // 몸무게를 바꾼 때 (JM-118, 기획서 20.3): 몸무게가 달라질 때만 지금으로. 체성분 측정의 체중과 어느 쪽이 최근인지 견줄 때 쓴다
+    // 목표만 바꿔 저장해도 updatedAt은 지금이 되므로 그것으로 견주면 오래된 몸무게가 최근처럼 보인다
+    // 비울 수 있는 칸으로 더한다 (운영은 ddl-auto=update. 이 칸이 생기기 전의 줄은 비어 있고, 그때는 updatedAt으로 본다)
+    private Instant weightUpdatedAt;
+
     public MemberBody(Long memberId){
         this.memberId = memberId;
         this.consentedAt = Instant.now();
@@ -82,6 +87,13 @@ public class MemberBody {
 
     // 화면에서 넣은 값으로 모두 바꾼다 (비운 칸은 비운다)
     public void change(BodyValues values){
+        // 이 칸이 생기기 전의 줄: 지난 저장 때를 몸무게의 때로 먼저 적어 둔다 (이번 저장이 몸무게를 그대로 두면 그때가 남는다)
+        if(this.weightUpdatedAt == null){
+            this.weightUpdatedAt = this.updatedAt;
+        }
+        if(!sameWeight(this.weightKg , values.weightKg())){
+            this.weightUpdatedAt = Instant.now();
+        }
         this.sex = values.sex();
         this.birthYear = values.birthYear() == null ? null : values.birthYear().shortValue();
         this.heightCm = values.heightCm();
@@ -91,6 +103,19 @@ public class MemberBody {
         this.strengthTraining = values.strengthTraining();
         this.goal = values.goal();
         this.updatedAt = Instant.now();
+    }
+
+    // 몸무게를 넣은 때 (비어 있으면 지난 저장 때)
+    public Instant weightTime(){
+        return weightUpdatedAt == null ? updatedAt : weightUpdatedAt;
+    }
+
+    // 소수 자리만 다른 같은 몸무게(68과 68.0)는 바꾸지 않은 것으로 본다
+    private static boolean sameWeight(BigDecimal before , BigDecimal after){
+        if(before == null || after == null){
+            return before == after;
+        }
+        return before.compareTo(after) == 0;
     }
 
     public BodyValues values(){
