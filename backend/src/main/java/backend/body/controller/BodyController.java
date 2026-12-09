@@ -2,7 +2,6 @@ package backend.body.controller;
 
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.Optional;
 
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -12,11 +11,17 @@ import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import backend.body.model.dto.BodyBasis;
 import backend.body.model.dto.BodyForm;
+import backend.body.model.dto.BodyPage;
+import backend.body.model.dto.CompChart;
+import backend.body.model.dto.CompRow;
+import backend.body.model.dto.MyTarget;
+import backend.body.model.entity.BodyComposition;
 import backend.body.model.entity.BodyValues;
+import backend.body.model.entity.MemberBody;
 import backend.body.model.entity.ExerciseBand;
 import backend.body.model.entity.Goal;
-import backend.body.model.entity.MemberBody;
 import backend.body.model.entity.WorkStyle;
 import backend.body.model.vo.Kdri2025;
 import backend.body.service.BodyService;
@@ -44,9 +49,9 @@ public class BodyController {
         if(me == null){
             return "redirect:/login";
         }
-        Optional<MemberBody> body = bodyService.find(me.id());
-        model.addAttribute("bodyForm" , BodyForm.from(body.map(MemberBody::values).orElse(null)));
-        addPage(body , model);
+        BodyPage page = bodyService.page(me.id());
+        model.addAttribute("bodyForm" , BodyForm.from(page.body().map(MemberBody::values).orElse(null)));
+        addPage(page , model);
         return "member/my-body";
     }
 
@@ -74,7 +79,7 @@ public class BodyController {
                 }
             }
         }
-        addPage(bodyService.find(me.id()) , model);
+        addPage(bodyService.page(me.id()) , model);
         return "member/my-body";
     }
 
@@ -91,11 +96,21 @@ public class BodyController {
     }
 
     // 화면의 나머지: 지금의 권장량, 동의한 날, 선택 칸의 목록, 출생 연도 칸의 범위
-    private void addPage(Optional<MemberBody> body , Model model){
+    // 체성분 (JM-118): 체성분 기준 하루 칼로리(권장량의 둘째 줄), 변화 그래프, 측정 목록, 권장량에 넣은 체중이 어느 측정의 것인지
+    private void addPage(BodyPage page , Model model){
         int thisYear = MealDay.today().getYear();
-        model.addAttribute("myTarget" , bodyService.targetOf(body));
-        model.addAttribute("hasBody" , body.isPresent());
-        body.ifPresent(found -> model.addAttribute("consentedOn" , CONSENTED.format(found.getConsentedAt())));
+        BodyBasis basis = BodyService.basisOf(page.body() , BodyService.latestWithWeight(page.comps()));
+        MyTarget myTarget = bodyService.targetOf(basis);
+        model.addAttribute("myTarget" , myTarget);
+        model.addAttribute("bodyBasis" , basis);
+        BodyComposition latest = BodyService.latestForTarget(page.comps());
+        model.addAttribute("compTarget" , BodyService.compTargetOf(latest , myTarget , page.body()));
+        // 제지방량이나 기초대사량이 있는 측정은 있다: 체성분 기준이 없으면 식의 값이 너무 작아서다 (화면의 안내를 가른다)
+        model.addAttribute("hasCompBase" , latest != null);
+        model.addAttribute("compChart" , CompChart.of(page.comps() , thisYear));
+        model.addAttribute("compRows" , page.comps().stream().map(comp -> CompRow.of(comp , thisYear)).toList());
+        model.addAttribute("hasBody" , page.body().isPresent());
+        page.body().ifPresent(found -> model.addAttribute("consentedOn" , CONSENTED.format(found.getConsentedAt())));
         model.addAttribute("workStyles" , WorkStyle.values());
         model.addAttribute("exerciseBands" , ExerciseBand.values());
         model.addAttribute("goals" , Goal.values());

@@ -64,6 +64,8 @@ public class MyPostsController {
         MyTarget myTarget = read.target();
         model.addAttribute("day" , myDay);
         model.addAttribute("myTarget" , myTarget);
+        // 체성분 기준 하루 칼로리 (JM-118): 칼로리 막대의 둘째 줄. 측정이 없으면 null
+        model.addAttribute("compTarget" , read.compTarget());
         if(myTarget.target() != null){
             model.addAttribute("compare" , DayCompare.of(myDay , myTarget.target()));
         }

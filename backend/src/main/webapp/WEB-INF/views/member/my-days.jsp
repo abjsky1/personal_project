@@ -1,6 +1,7 @@
 <%-- 마이페이지의 내 기록 (JM-51, 기획서 20.5, 20.10의 5): 하루에 먹은 내 글을 끼니별로 묶고 칼로리와 탄단지를 더한다.
      ${day}: MyDay (PostService.getMyDay). 날짜는 하루씩 앞뒤로 옮긴다.
-     권장량과 견주기 (JM-116): ${myTarget}: MyTarget (몸 정보로 구한 권장량과 한 줄 안내), ${compare}: DayCompare (권장량이 있을 때만) --%>
+     권장량과 견주기 (JM-116): ${myTarget}: MyTarget (몸 정보로 구한 권장량과 한 줄 안내), ${compare}: DayCompare (권장량이 있을 때만)
+     ${compTarget}: 체성분 기준 하루 칼로리 (JM-118, 측정이 없으면 null) --%>
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
 <%@ taglib prefix="fmt" uri="jakarta.tags.fmt" %>
@@ -42,7 +43,7 @@
 		<%-- empty는 EL의 예약어라 day.empty처럼 이름으로 쓸 수 없다. 끼니 묶음 목록이 비었는지로 본다 --%>
 		<c:when test="${empty day.meals}">
 			<p class="empty">이날 먹은 기록이 없어요.<br>로그인한 채 사진을 올리면 먹은 날과 끼니로 여기에 모여요.</p>
-			<c:if test="${not empty compare}"><p class="hint day-goal-only">하루 ${myTarget.target.kcalName() == '권장' ? '권장량' : myTarget.target.kcalName()} <fmt:formatNumber value="${compare.targetKcal}" /> kcal</p></c:if>
+			<c:if test="${not empty compare}"><p class="hint day-goal-only">하루 ${myTarget.target.kcalName() == '권장' ? '권장량' : myTarget.target.kcalName()} <fmt:formatNumber value="${compare.targetKcal}" /> kcal<c:if test="${not empty compTarget}">, 체성분 기준 <fmt:formatNumber value="${compTarget.kcal}" /> kcal</c:if></p></c:if>
 			<%@ include file="/WEB-INF/views/member/body-link.jspf" %>
 		</c:when>
 		<c:otherwise>
@@ -57,6 +58,11 @@
 							<c:if test="${not empty compare.kcalStatus}"><span class="day-status<c:if test="${compare.kcalStatus != '알맞아요'}"> warn</c:if>">${compare.kcalStatus}</span></c:if>
 						</p>
 						<span class="kcal-bar" role="img" aria-label="권장량의 ${compare.kcalPercent}%"><span style="width: ${compare.kcalBar}%"></span></span>
+						<%-- 체성분 기준 둘째 줄 (JM-118): 기초대사량 × PAL로 구한 참고 값. 한 마디(적어요, 많아요)는 위의 권장량으로만 한다 --%>
+						<c:if test="${not empty compTarget}">
+							<p class="day-comp">체성분 기준 <fmt:formatNumber value="${compTarget.kcal}" /> kcal의 <strong>${compTarget.percentOf(compare.eatenKcal)}%</strong> <small>(${compTarget.measuredLabel()} 측정)</small></p>
+							<span class="kcal-bar kcal-bar-comp" role="img" aria-label="체성분 기준의 ${compTarget.percentOf(compare.eatenKcal)}%"><span style="width: ${compTarget.barOf(compare.eatenKcal)}%"></span></span>
+						</c:if>
 						<c:if test="${not empty compare.kcalLine}"><p class="hint">${compare.kcalLine}</p></c:if>
 						<c:if test="${compare.counted}">
 							<ul class="macro-rows">

@@ -1,5 +1,6 @@
-<%-- 마이페이지의 몸 (JM-116, 기획서 20.3, 20.10의 6, 20.11): 몸 정보를 넣은 만큼 하루 권장량이 나온다 (필수 칸 없음). 목표는 JM-117.
-     ${myTarget}: MyTarget (권장량과 한 줄 안내), ${bodyForm}: 칸의 값, ${hasBody}: 저장한 몸 정보가 있는지 (없으면 동의 칸을 보인다) --%>
+<%-- 마이페이지의 몸 (JM-116, 기획서 20.3, 20.10의 6, 7, 20.11): 몸 정보를 넣은 만큼 하루 권장량이 나온다 (필수 칸 없음). 목표는 JM-117.
+     ${myTarget}: MyTarget (권장량과 한 줄 안내), ${bodyForm}: 칸의 값, ${hasBody}: 저장한 몸 정보가 있는지 (없으면 동의 칸을 보인다)
+     체성분 (JM-118): ${compTarget}: 체성분 기준 하루 칼로리 (없으면 null), ${compChart}: 변화 그래프 (측정이 둘 이상일 때), ${compRows}: 측정 목록 (최근부터) --%>
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
@@ -43,6 +44,8 @@
 						</c:when>
 						<c:otherwise>
 							<p class="hint">2025 한국인 영양소 섭취기준의 식에 내 나이, 키, 몸무게와 활동(${target.level.label})을 넣었어요. 섭취기준처럼 100 kcal 단위로 버려요.<c:if test="${target.goal == 'MAINTAIN'}"> 단백질은 몸무게 1 kg에 0.9125 g이에요.</c:if></p>
+							<%-- 체중은 몸 정보와 체성분 측정 가운데 더 최근의 것 (JM-118, 기획서 20.3) --%>
+							<c:if test="${not empty bodyBasis.weightComp}"><p class="hint body-weight-from">몸무게는 ${bodyBasis.weightDay()} 체성분 측정의 ${bodyBasis.weightComp.weightKg} kg을 넣었어요.<c:choose><c:when test="${empty bodyBasis.bodyWeight}"> 몸 정보에 몸무게가 없어서예요.</c:when><c:otherwise> 몸 정보에 넣은 몸무게(${bodyBasis.bodyWeight} kg)보다 최근이라서예요.</c:otherwise></c:choose></p></c:if>
 						</c:otherwise>
 					</c:choose>
 					<%-- 목표를 어떻게 넣었는지 (JM-117, GoalRule): 줄인 칼로리, 단백질의 기준, 막았으면 그 까닭 --%>
@@ -50,6 +53,13 @@
 						<ul class="body-goal-notes">
 							<c:forEach var="note" items="${myTarget.goalNotes}"><li><c:out value="${note}" /></li></c:forEach>
 						</ul>
+					</c:if>
+					<%-- 체성분 기준 둘째 줄 (JM-118, 영양 기준 자료 6절): 기초대사량 × 활동 단계의 PAL. 섭취기준의 값이 기준이고 이 값은 참고 --%>
+					<c:if test="${not empty compTarget}">
+						<div class="body-comp-target">
+							<p class="body-comp-kcal">체성분 기준 하루 <strong><fmt:formatNumber value="${compTarget.kcal}" /></strong> kcal</p>
+							<p class="hint">${compTarget.measuredLabel()} 측정의 기초대사량 <fmt:formatNumber value="${compTarget.bmrKcal}" /> kcal<c:choose><c:when test="${compTarget.bmrFromSheet}">(결과지의 값)</c:when><c:otherwise>(제지방량 ${compTarget.fatFreeMassKg} kg으로 구함)</c:otherwise></c:choose>에 활동(${compTarget.levelLabel})의 PAL ${compTarget.pal}를 곱했어요.<c:if test="${compTarget.reducedKcal() > 0}"> 감량으로 <fmt:formatNumber value="${compTarget.reducedKcal()}" /> kcal를 줄였어요.</c:if> 근육이 많으면 높게, 체지방이 많으면 낮게 나와요. 위의 권장량이 기준이고, 이 값은 내 체성분으로 본 참고 값이에요.</p>
+						</div>
 					</c:if>
 				</c:when>
 				<c:otherwise>
@@ -91,6 +101,8 @@
 			</div>
 			<form:errors path="heightCm" cssClass="error" element="p" />
 			<form:errors path="weightKg" cssClass="error" element="p" />
+			<%-- 측정의 체중을 쓰는 동안: 몸무게 칸을 바꿔 저장해야 칸의 값으로 돌아간다 (목표만 바꿔 저장하면 그대로) --%>
+			<c:if test="${not empty bodyBasis.weightComp}"><p class="hint">권장량에는 더 최근인 ${bodyBasis.weightDay()} 체성분 측정의 체중(${bodyBasis.weightComp.weightKg} kg)을 넣고 있어요. 몸무게를 새로 넣어 저장하면 그 값을 써요.</p></c:if>
 
 			<%-- 활동 질문 (영양 기준 자료 4절): 앞의 둘로 섭취기준의 활동 단계 넷 가운데 하나를 고른다. 답하지 않으면 기본인 저활동적 --%>
 			<h2>활동</h2>
@@ -141,11 +153,73 @@
 			<button type="submit">저장</button>
 		</form:form>
 
+		<%-- 체성분 (JM-118, 기획서 20.10의 7): 변화 그래프, 측정 목록 (줄을 누르면 모든 칸 보기, 고치기, 지우기), 직접 입력, 모두 지우기.
+		     결과지 사진으로 넣기는 JM-119 --%>
+		<section class="account-section body-comps" id="body-comps" aria-labelledby="body-comps-title">
+			<h2 id="body-comps-title">체성분</h2>
+			<c:if test="${not empty compNotice}"><p class="notice" role="status"><c:out value="${compNotice}" /></p></c:if>
+			<p class="hint">인바디 같은 체성분 결과지의 값을 넣으면 변화를 보고, 체성분 기준 하루 칼로리를 함께 볼 수 있어요. 나만 보고, AI에는 보내지 않아요.</p>
+			<p class="comp-add"><a class="button" href="/me/body/compositions/new">직접 입력</a></p>
+
+			<%-- 변화 그래프: 체중, 골격근량, 체지방률을 작은 그래프 셋으로 (단위가 달라 한 그래프에 겹치지 않는다). 점에 마우스를 올리면 날짜와 값 --%>
+			<c:if test="${not empty compChart}">
+				<div class="comp-charts" aria-label="체성분 변화 (최근 측정 8번까지)">
+					<c:forEach var="series" items="${compChart.series}">
+						<figure class="comp-chart">
+							<figcaption><span>${series.name}</span> <strong>${series.latest}</strong> <small>${series.change}</small></figcaption>
+							<div class="comp-plot">
+								<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${series.line}" /></svg>
+								<c:forEach var="dot" items="${series.dots}">
+									<span class="comp-dot" style="left: ${dot.x}%; top: ${dot.y}%" title="${dot.label}"></span>
+								</c:forEach>
+							</div>
+						</figure>
+					</c:forEach>
+					<p class="comp-axis"><span>${compChart.firstDay}</span><span>${compChart.lastDay}</span></p>
+				</div>
+			</c:if>
+
+			<c:choose>
+				<c:when test="${not empty compRows}">
+					<ul class="comp-rows">
+						<c:forEach var="row" items="${compRows}">
+							<li>
+								<a href="/me/body/compositions/${row.id}">
+									<span class="comp-row-head">
+										<strong>${row.day}</strong><c:if test="${not empty row.time}"> ${row.time}</c:if>
+										<c:if test="${not empty row.device}"> <span class="comp-row-device"><c:out value="${row.device}" /></span></c:if>
+										<span class="comp-row-source">${row.source}</span>
+										<c:if test="${row.flagged}"><span class="comp-flag-tag">확인</span></c:if>
+									</span>
+									<span class="comp-row-values">체중 ${empty row.weight ? '-' : row.weight.concat(' kg')}, 골격근량 ${empty row.muscle ? '-' : row.muscle.concat(' kg')}, 체지방률 ${empty row.fatPct ? '-' : row.fatPct.concat('%')}</span>
+								</a>
+							</li>
+						</c:forEach>
+					</ul>
+					<%-- 위의 권장량이 없으면 그 까닭은 위 상자에 있다. 체성분 기준만 없으면 넣을 칸이 없어서거나, 식의 값이 하루 800 kcal 이하라서다 --%>
+					<c:if test="${empty myTarget.target}"><p class="hint">위의 하루 권장량이 나오면 체성분 기준 하루 칼로리도 함께 보여 드려요.</p></c:if>
+					<c:if test="${not empty myTarget.target and empty compTarget and not hasCompBase}"><p class="hint">제지방량이나 기초대사량(또는 체중과 체지방률)을 넣으면 체성분 기준 하루 칼로리가 나와요.</p></c:if>
+					<c:if test="${not empty myTarget.target and empty compTarget and hasCompBase}"><p class="hint">최근 측정으로 구한 체성분 기준이 하루 800 kcal 이하라서 보여 드리지 않아요. 결과지의 값을 한 번 더 확인해 주세요.</p></c:if>
+				</c:when>
+				<c:otherwise>
+					<p class="hint">아직 넣은 측정이 없어요.</p>
+				</c:otherwise>
+			</c:choose>
+
+			<c:if test="${not empty compRows}">
+				<form action="/me/body/compositions/delete-all" method="post" class="comp-delete-all" data-wait="지우는 중…">
+					<input type="hidden" name="_csrf" value="${csrf}">
+					<label class="checkbox"><input type="checkbox" name="confirm" value="true" required> 체성분 측정 ${compRows.size()}개를 모두 지울게요 (동의를 거두는 것과 같아요)</label>
+					<button type="submit" class="plain-button">체성분 모두 지우기</button>
+				</form>
+			</c:if>
+		</section>
+
 		<c:if test="${hasBody}">
 			<form action="/me/body/delete" method="post" class="account-section body-delete" data-wait="지우는 중…">
 				<input type="hidden" name="_csrf" value="${csrf}">
 				<h2>몸 정보 지우기</h2>
-				<p class="hint">넣은 몸 정보를 모두 바로 지워요. 동의를 거두는 것과 같아요. 올린 글과 내 기록은 그대로 남아요.</p>
+				<p class="hint">넣은 몸 정보를 모두 바로 지워요. 동의를 거두는 것과 같아요. 올린 글과 내 기록은 그대로 남아요.<c:if test="${not empty compRows}"> 체성분 측정은 따로 동의했으니 위의 "체성분 모두 지우기"로 따로 지워요.</c:if></p>
 				<button type="submit" class="plain-button">몸 정보 지우기</button>
 			</form>
 		</c:if>

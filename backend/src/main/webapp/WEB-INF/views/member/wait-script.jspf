@@ -1,21 +1,40 @@
 <%-- 연속으로 누르면 같은 요청이 여러 번 가므로, 첫 번째 누름에서 단추를 막고 기다리는 글자로 바꾼다 (posts/new.jsp와 같은 방식).
-     기다리는 글자는 form의 data-wait에 적는다 --%>
+     기다리는 글자는 form의 data-wait에 적는다.
+     단추가 둘인 form(체성분의 "저장"과 "이대로 저장")은 둘 다 막고, 누른 단추에 기다리는 글자를 쓴다.
+     막은 단추의 name과 value는 요청에 실리지 않아서, 누른 단추의 값(예: accept=true)은 숨은 칸으로 옮겨 싣는다 --%>
 <%@ page pageEncoding="UTF-8" %>
 <script>
 (function () {
 	document.querySelectorAll('form[data-wait]').forEach(function (form) {
-		const button = form.querySelector('button[type="submit"]');
-		const text = button.textContent;
+		const buttons = Array.prototype.slice.call(form.querySelectorAll('button[type="submit"]'));
+		const texts = buttons.map(function (button) { return button.textContent; });
+		let carried = null;
 
-		form.addEventListener('submit', function () {
-			button.disabled = true;
-			button.textContent = form.dataset.wait;
+		form.addEventListener('submit', function (event) {
+			const pressed = buttons.indexOf(event.submitter) >= 0 ? event.submitter : buttons[0];
+			if (pressed && pressed.name) {
+				carried = document.createElement('input');
+				carried.type = 'hidden';
+				carried.name = pressed.name;
+				carried.value = pressed.value;
+				form.appendChild(carried);
+			}
+			buttons.forEach(function (button) { button.disabled = true; });
+			if (pressed) {
+				pressed.textContent = form.dataset.wait;
+			}
 		});
 
-		// 뒤로 가기로 되살아난 화면에서는 단추를 원래대로 돌려놓는다
+		// 뒤로 가기로 되살아난 화면에서는 단추를 원래대로 돌려놓고, 옮겨 실은 칸을 뺀다 (다음 누름에 섞이지 않게)
 		window.addEventListener('pageshow', function () {
-			button.disabled = false;
-			button.textContent = text;
+			buttons.forEach(function (button, i) {
+				button.disabled = false;
+				button.textContent = texts[i];
+			});
+			if (carried) {
+				carried.remove();
+				carried = null;
+			}
 		});
 	});
 })();
