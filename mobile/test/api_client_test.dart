@@ -333,6 +333,110 @@ void main() {
     );
   });
 
+  test('메모 수정, 글 삭제, 확정: 주소와 JSON 본문, 고친 뒤의 글을 읽는다 (JM-135)', () async {
+    final sent = <http.Request>[];
+    final api = ApiClient(
+      baseUrl: 'https://test',
+      client: MockClient((request) async {
+        sent.add(request);
+        if (request.url.path.endsWith('/delete')) {
+          return http.Response('', 204);
+        } else if (request.url.path.endsWith('/confirm')) {
+          return jsonResponse(confirmedAfterEditJson());
+        } else {
+          final json = unconfirmedPostJson();
+          json['memo'] = '고친 메모';
+          return jsonResponse(json);
+        }
+      }),
+    );
+
+    final memoPost = await api.updateMemo(203, '고친 메모', '1234');
+    await api.deletePost(203, '5678');
+    final confirmed = await api.confirmAnalysis(203, '1234', [
+      ConfirmFood(pick: '1', amount: '300', name: ''),
+      ConfirmFood(pick: 'typed', amount: '105', name: '현미밥'),
+    ]);
+
+    expect(memoPost.memo, '고친 메모');
+    expect(confirmed.analysis!.confirmedTotals!.kcal, 410.4);
+    expect(confirmed.analysis!.confirmRows, isEmpty);
+    expect(sent.map((request) => '${request.method} ${request.url}'), [
+      'POST https://test/api/posts/203/memo',
+      'POST https://test/api/posts/203/delete',
+      'POST https://test/api/posts/203/confirm',
+    ]);
+    for (final request in sent) {
+      expect(request.headers['content-type'], startsWith('application/json'));
+      expect(request.headers['accept'], 'application/json');
+    }
+    expect(jsonDecode(sent[0].body), {'memo': '고친 메모', 'password': '1234'});
+    expect(jsonDecode(sent[1].body), {'password': '5678'});
+    expect(jsonDecode(sent[2].body), {
+      'password': '1234',
+      'foods': [
+        {'pick': '1', 'amount': '300', 'name': ''},
+        {'pick': 'typed', 'amount': '105', 'name': '현미밥'},
+      ],
+    });
+    // 확정은 AI를 기다릴 수 있어서 다른 요청(15초)보다 길게 기다린다
+    expect(ApiClient.confirmTimeout, const Duration(seconds: 60));
+  });
+
+  test('메모 수정, 글 삭제, 확정의 오류: 칸 문구, 서버의 문구와 오류 이름 (JM-135)', () async {
+    final answers = <http.Response>[
+      jsonResponse({
+        'code': 'INVALID_REQUEST',
+        'message': '요청 내용이 올바르지 않습니다.',
+        'traceId': 'a',
+        'fieldErrors': [
+          {'field': 'memo', 'message': '메모는 300자까지 쓸 수 있어요.'},
+        ],
+      }, status: 400),
+      jsonResponse({
+        'code': 'INVALID_PASSWORD',
+        'message': '비밀번호가 맞지 않습니다.',
+        'traceId': 'b',
+      }, status: 403),
+      jsonResponse({
+        'code': 'TYPED_NOT_FOOD',
+        'message': '직접 적은 이름을 AI가 음식으로 보지 않아서 확정하지 못했어요.',
+        'traceId': 'c',
+      }, status: 400),
+    ];
+    final api = ApiClient(
+      baseUrl: 'https://test',
+      client: MockClient((request) async => answers.removeAt(0)),
+    );
+
+    try {
+      await api.updateMemo(203, '가' * 301, '1234');
+      fail('고쳐지면 안 된다');
+    } on ApiException catch (error) {
+      expect(error.statusCode, 400);
+      expect(error.fieldErrors, {
+        'memo': ['메모는 300자까지 쓸 수 있어요.'],
+      });
+    }
+    try {
+      await api.deletePost(203, '9999');
+      fail('지워지면 안 된다');
+    } on ApiException catch (error) {
+      expect(error.statusCode, 403);
+      expect(error.code, 'INVALID_PASSWORD');
+      expect(error.message, '비밀번호가 맞지 않습니다.');
+    }
+    try {
+      await api.confirmAnalysis(203, '1234', [
+        ConfirmFood(pick: 'typed', amount: '300', name: '자동차'),
+      ]);
+      fail('확정되면 안 된다');
+    } on ApiException catch (error) {
+      expect(error.code, 'TYPED_NOT_FOOD');
+      expect(error.message, startsWith('직접 적은 이름을'));
+    }
+  });
+
   test('글 올리기: 업로드 모양으로 글자 칸과 사진을 보내고 새 글 번호를 받는다 (JM-130)', () async {
     final sent = <http.Request>[];
     final api = ApiClient(
@@ -360,6 +464,7 @@ void main() {
         memo: '점심',
         locationConsent: true,
         uploadKey: '0123456789abcdef0123456789abcdef',
+        confirmMode: 'USER',
       ),
     );
 
@@ -380,6 +485,7 @@ void main() {
         'memo',
         'locationConsent',
         'uploadKey',
+        'confirmMode',
         'image',
       ]),
     );
@@ -389,6 +495,8 @@ void main() {
     expect(parts['locationConsent']!.text, 'true');
     // 올리기 열쇠 (JM-131): 받은 그대로 보낸다
     expect(parts['uploadKey']!.text, '0123456789abcdef0123456789abcdef');
+    // 칼로리 확정 방식 (JM-135): 고른 그대로 보낸다
+    expect(parts['confirmMode']!.text, 'USER');
     // 한글이 든 칸에는 UTF-8이라고 적는다 (서버가 글자를 바르게 읽는다)
     expect(parts['nickname']!.headers, contains('charset=utf-8'));
     // 사진은 파일 이름이 있는 칸이고, 바이트를 그대로 보낸다
@@ -396,7 +504,7 @@ void main() {
     expect(parts['image']!.bytes, jpeg.bytes);
   });
 
-  test('글 올리기: 사진을 고르지 않으면 사진 칸 없이 보내고, 동의하지 않으면 false (JM-130)', () async {
+  test('글 올리기: 사진을 고르지 않으면 사진 칸 없이 보내고, 동의하지 않으면 false, 확정 방식을 정하지 않으면 AUTO (JM-130, JM-135)', () async {
     final sent = <http.Request>[];
     final api = ApiClient(
       baseUrl: 'https://test',
@@ -424,9 +532,11 @@ void main() {
         'memo',
         'locationConsent',
         'uploadKey',
+        'confirmMode',
       ]),
     );
     expect(parts['locationConsent']!.text, 'false');
+    expect(parts['confirmMode']!.text, 'AUTO');
   });
 
   test('글 올리기 오류: 칸 문구, 사진이 크면 413(서버 JSON과 nginx의 HTML), 너무 자주 올리면 429와 문구 (JM-130)', () async {

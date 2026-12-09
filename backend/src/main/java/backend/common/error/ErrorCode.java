@@ -65,6 +65,8 @@ public enum ErrorCode {
     TYPED_AI_FAILED(HttpStatus.BAD_GATEWAY , "AI가 직접 적은 음식을 계산하지 못했어요. 직접 적기는 글마다 한 번이라, 이제 후보에서 골라 확정해 주세요."),
     // 503: AI에게서 답을 받지 못함 (연결 실패, AI 서버 오류, 오늘 분석 횟수가 다 참). 한 번을 쓴 것으로 세지 않는다
     TYPED_AI_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE , "AI가 지금 직접 적은 음식을 계산할 수 없어요. 후보에서 골라 확정하거나, 나중에 다시 적어 주세요."),
+    // 409: 같은 글의 앞선 확정이 직접 적은 음식으로 AI의 답을 기다리는 중 (JM-135 검토). 그동안은 다른 확정을 받지 않는다
+    TYPED_IN_PROGRESS(HttpStatus.CONFLICT , "직접 적은 음식을 AI가 아직 계산하고 있어요. 잠시 뒤에 새로 고쳐서 확정됐는지 확인해 주세요."),
 
     // ---- 댓글 ----
     // 404: 없는 댓글이거나 삭제된 댓글 (또는 주소의 글 번호와 맞지 않는 댓글)

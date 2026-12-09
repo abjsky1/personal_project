@@ -189,6 +189,49 @@ void main() {
     expect(PostDetail.fromJson(json).analysis!.userMode, isFalse);
   });
 
+  test('확정 칸의 재료: 비회원의 글인지, 음식마다의 후보와 양, 직접 적기를 쓸 수 있는지 (JM-135)', () {
+    final post = PostDetail.fromJson(unconfirmedPostJson());
+    expect(post.passwordPost, isTrue);
+    final analysis = post.analysis!;
+    expect(analysis.typedAllowed, isTrue);
+    expect(analysis.confirmRows, hasLength(2));
+    final rice = analysis.confirmRows[1];
+    expect(rice.index, 1);
+    expect(rice.amountG, 210.0);
+    expect(rice.options.map((option) => option.value), ['0', '1', '2']);
+    expect(rice.options.map((option) => option.name), ['공기밥', '잡곡밥', '볶음밥']);
+    expect(rice.options[2].kcalPer100g, 185.0);
+  });
+
+  test('JM-135 배포 전의 서버는 세 칸을 보내지 않는다: 고치는 칸이 없는 글로 읽는다', () {
+    final json = unconfirmedPostJson();
+    json.remove('passwordPost');
+    final analysis = json['analysis'] as Map<String, dynamic>;
+    analysis.remove('confirmRows');
+    analysis.remove('typedAllowed');
+    final post = PostDetail.fromJson(json);
+    expect(post.passwordPost, isFalse);
+    expect(post.analysis!.confirmRows, isEmpty);
+    expect(post.analysis!.typedAllowed, isFalse);
+  });
+
+  test('확정할 때 보내는 값과 글 올리기의 확정 방식 (JM-135)', () {
+    expect(ConfirmFood(pick: 'typed', amount: '300', name: '마라샹궈').toJson(), {
+      'pick': 'typed',
+      'amount': '300',
+      'name': '마라샹궈',
+    });
+    final upload = PostUpload(
+      photo: null,
+      nickname: '앱러',
+      password: '1234',
+      memo: '',
+      locationConsent: false,
+      uploadKey: '0123456789abcdef0123456789abcdef',
+    );
+    expect(upload.fields()['confirmMode'], 'AUTO');
+  });
+
   test('분석 기록이 없는 옛날 글은 analysis가 null, 음식 표가 없으면 빈 목록', () {
     final json = confirmedPostJson();
     json['analysis'] = null;

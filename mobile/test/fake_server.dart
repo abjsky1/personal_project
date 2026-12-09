@@ -258,6 +258,94 @@ Map<String, dynamic> confirmedPostJson() {
   });
 }
 
+// "내가 보고 확정"으로 올려 아직 확정하지 않은 비회원의 글 (JM-135). 음식 둘에 후보 셋씩, 확정 칸의 재료가 있다
+// 값은 서버 테스트(PostEditApiTest)의 찌개와 밥과 같다: AI의 첫 답은 김치찌개 400g 220kcal + 공기밥 210g 310.8kcal
+// 닉네임과 메모는 지어낸 값이다
+Map<String, dynamic> unconfirmedPostJson() {
+  return _likeServer({
+    'id': 203,
+    'nickname': '찌개러',
+    'memo': '점심 찌개',
+    'imagePath': '/images/big-203.jpg',
+    'photoHeld': false,
+    'createdAt': '2026-12-09T03:10:00Z',
+    'viewCount': 5,
+    'likeCount': 1,
+    'passwordPost': true,
+    'analysis': {
+      'status': 'DONE',
+      'confirmMode': 'USER',
+      'aiTotals': {
+        'kcal': 530.8,
+        'carbsG': 80.0,
+        'proteinG': 23.7,
+        'fatG': 10.6,
+      },
+      'confirmedTotals': null,
+      'foods': [
+        {
+          'ai': _food('김치찌개', 400.0, 220.0),
+          'confirmed': null,
+          'change': 'NONE',
+        },
+        {'ai': _food('공기밥', 210.0, 310.8), 'confirmed': null, 'change': 'NONE'},
+      ],
+      'confidenceLabel': '보통',
+      'comment': '1인분 기준으로 추정했습니다.',
+      'confirmRows': [
+        {
+          'index': 0,
+          'amountG': 400.0,
+          'options': [
+            {'value': '0', 'name': '김치찌개', 'kcalPer100g': 55.0},
+            {'value': '1', 'name': '부대찌개', 'kcalPer100g': 85.0},
+            {'value': '2', 'name': '순두부찌개', 'kcalPer100g': 48.0},
+          ],
+        },
+        {
+          'index': 1,
+          'amountG': 210.0,
+          'options': [
+            {'value': '0', 'name': '공기밥', 'kcalPer100g': 148.0},
+            {'value': '1', 'name': '잡곡밥', 'kcalPer100g': 150.0},
+            {'value': '2', 'name': '볶음밥', 'kcalPer100g': 185.0},
+          ],
+        },
+      ],
+      'typedAllowed': true,
+    },
+  });
+}
+
+// 위의 글을 부대찌개 300g, 공기밥 105g으로 확정한 뒤의 답 (서버가 확정한 뒤에 주는 글. 255 + 155.4 = 410.4kcal)
+// 확정은 한 번뿐이라 확정 칸의 재료는 빈 목록이다
+Map<String, dynamic> confirmedAfterEditJson() {
+  final json = unconfirmedPostJson();
+  final analysis = json['analysis'] as Map<String, dynamic>;
+  analysis['confirmedTotals'] = {
+    'kcal': 410.4,
+    'carbsG': 52.0,
+    'proteinG': 18.0,
+    'fatG': 15.5,
+  };
+  analysis['foods'] = _likeServer({
+    'foods': [
+      {
+        'ai': _food('김치찌개', 400.0, 220.0),
+        'confirmed': _food('부대찌개', 300.0, 255.0),
+        'change': 'CHANGED',
+      },
+      {
+        'ai': _food('공기밥', 210.0, 310.8),
+        'confirmed': _food('공기밥', 105.0, 155.4),
+        'change': 'CHANGED',
+      },
+    ],
+  })['foods'];
+  analysis['confirmRows'] = <Object>[];
+  return json;
+}
+
 // 서버의 답을 앱이 읽을 때와 같은 타입으로 만든다 (jsonDecode는 Map<String, dynamic>을 만든다)
 Map<String, dynamic> _likeServer(Map<String, dynamic> json) {
   return jsonDecode(jsonEncode(json)) as Map<String, dynamic>;

@@ -341,6 +341,11 @@ void main() {
     await deleteWith(tester, 'pw1234', sure: false);
     expect(find.byType(FeedbackDetailPage), findsOneWidget);
     expect(server.received, [listKey, 'GET /api/feedbacks/6']);
+    // 물음이 닫혀도 비밀번호 칸에 초점이 돌아가지 않는다 (자판이 다시 올라오지 않는다. JM-135에서 찾음)
+    final editable = tester.widget<EditableText>(
+      find.descendant(of: passwordField(), matching: find.byType(EditableText)),
+    );
+    expect(editable.focusNode.hasFocus, isFalse);
   });
 
   testWidgets(

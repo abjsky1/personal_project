@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api_client.dart';
@@ -252,7 +253,7 @@ class ReplyWriteForm extends StatelessWidget {
             padding: const EdgeInsets.only(top: 8),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: _SmallButton(
+              child: SmallButton(
                 text: draft.sending ? '남기는 중…' : '답글 남기기',
                 color: AppColors.green,
                 onPressed: onSubmit,
@@ -268,11 +269,18 @@ class ReplyWriteForm extends StatelessWidget {
 // 삭제 칸 (웹의 .comment-delete form): 비밀번호(폭 160)와 작은 빨간 [삭제], 그 아래 문구
 // 둘이 한 줄에 들어가지 않으면(글자를 아주 크게 키운 좁은 화면) 웹의 flex-wrap처럼 [삭제]가 다음 줄로 간다
 // 비밀번호 칸에서 키보드의 완료를 누르면 [삭제]를 누른 것과 같다 (웹은 Enter로 보낸다)
+// 글 삭제 칸(JM-135, 웹의 .post-delete-form)도 같은 모양이다. 글 삭제는 보내는 동안 단추가 웹처럼 "삭제하는 중…"이 된다 (buttonText)
 class CommentDeleteForm extends StatelessWidget {
-  const CommentDeleteForm({super.key, required this.draft, this.onSubmit});
+  const CommentDeleteForm({
+    super.key,
+    required this.draft,
+    this.onSubmit,
+    this.buttonText = '삭제',
+  });
 
   final DeleteDraft draft;
   final VoidCallback? onSubmit;
+  final String buttonText;
 
   @override
   Widget build(BuildContext context) {
@@ -299,8 +307,8 @@ class CommentDeleteForm extends StatelessWidget {
                   onSubmitted: () => onSubmit?.call(),
                 ),
               ),
-              _SmallButton(
-                text: '삭제',
+              SmallButton(
+                text: buttonText,
                 color: AppColors.danger,
                 onPressed: onSubmit,
               ),
@@ -341,8 +349,12 @@ class CommentActions extends StatelessWidget {
     final reply = onReply;
     final replyToggle = reply == null
         ? null
-        : _Toggle(text: '답글', open: replyOpen, onTap: reply);
-    final deleteToggle = _Toggle(text: '삭제', open: deleteOpen, onTap: onDelete);
+        : ActionToggle(text: '답글', open: replyOpen, onTap: reply);
+    final deleteToggle = ActionToggle(
+      text: '삭제',
+      open: deleteOpen,
+      onTap: onDelete,
+    );
     if (!replyOpen && !deleteOpen) {
       // ?를 앞에 붙인 값은 null이면 목록에 넣지 않는다 (답글에는 "답글"이 없다)
       return Wrap(spacing: 12, children: [?replyToggle, deleteToggle]);
@@ -362,8 +374,15 @@ class CommentActions extends StatelessWidget {
 
 // "답글"이나 "삭제" 하나: 펼침 표시(접힘 ▸, 펼침 ▾)와 글자 (13.6, #999)
 // 보이는 글자는 웹처럼 작고, 누르는 자리는 가로세로 48 이상이다 (좋아요 단추와 같은 기준, 글자는 그 가운데 높이)
-class _Toggle extends StatelessWidget {
-  const _Toggle({required this.text, required this.open, required this.onTap});
+// 글의 "메모 수정", "글 삭제"와 "후보에서 고르거나 직접 적어서 확정하기"도 같은 모양이다 (JM-135, 웹의 summary)
+// 긴 글자("후보에서 고르거나...")가 줄에 다 들어가지 않으면 넘치지 않고 줄을 바꾼다 (Flexible)
+class ActionToggle extends StatelessWidget {
+  const ActionToggle({
+    super.key,
+    required this.text,
+    required this.open,
+    required this.onTap,
+  });
 
   final String text;
   final bool open;
@@ -386,9 +405,14 @@ class _Toggle extends StatelessWidget {
                 size: 18,
                 color: AppColors.faded,
               ),
-              Text(
-                text,
-                style: const TextStyle(fontSize: 13.6, color: AppColors.faded),
+              Flexible(
+                child: Text(
+                  text,
+                  style: const TextStyle(
+                    fontSize: 13.6,
+                    color: AppColors.faded,
+                  ),
+                ),
               ),
             ],
           ),
@@ -405,6 +429,8 @@ class _Toggle extends StatelessWidget {
 //   그래서 이모지를 많이 쓰면 칸에는 들어가도 서버가 "20자까지" 같은 칸 문구로 막는다. 한글은 둘 다 한 글자가 1이다
 // password: 쓴 글자를 가린다. lines: 여러 줄 칸의 줄 수 (웹의 rows. 칸 크기는 그대로이고 넘치면 칸 안에서 내린다)
 // onSubmitted: 한 줄 칸에서 키보드의 완료를 누르면 부른다 (삭제 칸). 없으면 키보드의 다음으로 다음 칸에 간다
+// number: 숫자만 쓰는 칸 (확정 칸의 양, JM-135). 숫자 자판을 띄우고 숫자 밖의 글자는 들어가지 않는다 (웹의 type="number")
+// hint: 칸 안의 흐린 글자를 이름과 다르게 쓸 때 (확정 칸의 "음식 이름 (예: 마라샹궈)", JM-135. 이름은 "음식 1의 이름")
 // 한 줄 칸은 웹(약 40)보다 조금 높은 48로 둔다. 손가락으로 누르는 자리의 기준이다 (글자는 가운데 높이)
 class CommentInputField extends StatelessWidget {
   const CommentInputField({
@@ -416,6 +442,8 @@ class CommentInputField extends StatelessWidget {
     this.password = false,
     this.lines = 1,
     this.onSubmitted,
+    this.number = false,
+    this.hint,
   });
 
   final TextEditingController controller;
@@ -425,6 +453,8 @@ class CommentInputField extends StatelessWidget {
   final bool password;
   final int lines;
   final VoidCallback? onSubmitted;
+  final bool number;
+  final String? hint;
 
   @override
   Widget build(BuildContext context) {
@@ -452,17 +482,29 @@ class CommentInputField extends StatelessWidget {
         autocorrect: lines > 1,
         minLines: lines,
         maxLines: lines,
-        keyboardType: lines > 1 ? TextInputType.multiline : TextInputType.text,
+        keyboardType: lines > 1
+            ? TextInputType.multiline
+            : number
+            ? TextInputType.number
+            : TextInputType.text,
+        inputFormatters: number
+            ? [FilteringTextInputFormatter.digitsOnly]
+            : null,
         textInputAction: lines > 1
             ? TextInputAction.newline
             : onSubmitted != null
             ? TextInputAction.done
             : TextInputAction.next,
         onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
+        // 아이폰의 숫자 자판에는 닫는 단추가 없어서, 칸 밖을 누르면 자판을 내린다 (JM-135, 확정 칸의 양)
+        // 다른 글자 칸을 누를 때는 부르지 않는다 (글자 칸들은 한 무리라 그 칸으로 초점만 옮긴다)
+        onTapOutside: number
+            ? (_) => FocusManager.instance.primaryFocus?.unfocus()
+            : null,
         style: const TextStyle(fontSize: 16, color: AppColors.text),
         textAlignVertical: TextAlignVertical.center,
         decoration: InputDecoration(
-          hintText: placeholder ? label : null,
+          hintText: hint ?? (placeholder ? label : null),
           hintStyle: const TextStyle(fontSize: 16, color: AppColors.sub),
           isDense: true,
           contentPadding: const EdgeInsets.all(8),
@@ -559,16 +601,20 @@ class GreenButton extends StatelessWidget {
 }
 
 // 작은 단추 (웹의 .reply-form button, .comment-delete button: 안쪽 6과 12, 글자 13.6, 모서리 8)
-class _SmallButton extends StatelessWidget {
-  const _SmallButton({
+// 메모의 [저장]과 확정 칸의 [확정]은 조금 크다 (웹의 .memo-edit-form button: 안쪽 8과 16, 글자 14.4, JM-135): large
+class SmallButton extends StatelessWidget {
+  const SmallButton({
+    super.key,
     required this.text,
     required this.color,
     required this.onPressed,
+    this.large = false,
   });
 
   final String text;
   final Color color;
   final VoidCallback? onPressed;
+  final bool large;
 
   @override
   Widget build(BuildContext context) {
@@ -579,9 +625,11 @@ class _SmallButton extends StatelessWidget {
         foregroundColor: Colors.white,
         minimumSize: Size.zero,
         tapTargetSize: MaterialTapTargetSize.padded,
-        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
+        padding: large
+            ? const EdgeInsets.symmetric(vertical: 8, horizontal: 16)
+            : const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        textStyle: const TextStyle(fontSize: 13.6),
+        textStyle: TextStyle(fontSize: large ? 14.4 : 13.6),
       ),
       child: Text(text),
     );

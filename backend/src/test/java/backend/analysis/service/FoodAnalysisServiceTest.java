@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -546,6 +547,9 @@ class FoodAnalysisServiceTest {
         assertThatInvalid(List.of("typed" , "0") , List.of("300" , "210") , List.of());
         // 직접 적은 줄도 양은 맞아야 한다
         assertThatInvalid(List.of("typed" , "0") , List.of("0" , "210") , List.of("마라샹궈" , ""));
+        // 직접 적은 줄은 맞아도 다른 줄이 틀리면 받지 않는다: AI를 부르기 전에 모든 줄을 본다 (JM-135 검토)
+        assertThatInvalid(List.of("typed" , "0") , List.of("300" , "0") , List.of("마라샹궈" , ""));
+        assertThatInvalid(List.of("typed" , "3") , List.of("300" , "210") , List.of("마라샹궈" , ""));
 
         // 잘못 적은 값 때문에 "직접 적기 한 번"을 쓰거나 AI를 부르는 일은 없다
         verify(repository , never()).claimTyped(any() , any());
@@ -649,7 +653,7 @@ class FoodAnalysisServiceTest {
     @Test
     void 직접_적기를_이미_쓴_글은_AI를_다시_부르지_않는다(){
         analyzedInUserMode();
-        ReflectionTestUtils.setField(analysis , "typedCalledAt" , Instant.now());
+        typedAlreadyAnswered();
 
         assertThatConfirmFails(ErrorCode.TYPED_ALREADY_USED , List.of("typed" , "0") , List.of("300" , "210") , List.of("마라샹궈" , ""));
 
@@ -662,7 +666,33 @@ class FoodAnalysisServiceTest {
     void 직접_적기를_이미_쓴_글도_후보에서_골라_확정할_수_있다(){
         analyzedInUserMode();
         confirmWillBeSaved();
-        ReflectionTestUtils.setField(analysis , "typedCalledAt" , Instant.now());
+        typedAlreadyAnswered();
+
+        service.confirm(POST_ID , IMAGE_KEY , List.of("1" , "0") , List.of("300" , "105") , List.of());
+
+        assertThat(savedConfirmation(false).kcal()).isEqualByComparingTo("410.4");
+    }
+
+    @Test
+    void 직접_적은_음식을_AI가_계산하는_중이면_후보로도_확정하지_않는다(){
+        analyzedInUserMode();
+        // 앞선 확정이 10초 전에 AI를 불렀고, 아직 답이 없다 (걸린 시간이 비어 있다)
+        ReflectionTestUtils.setField(analysis , "typedCalledAt" , Instant.now().minusSeconds(10));
+
+        assertThatConfirmFails(ErrorCode.TYPED_IN_PROGRESS , List.of("1" , "0") , List.of("300" , "105") , List.of());
+        assertThatConfirmFails(ErrorCode.TYPED_IN_PROGRESS , List.of("typed" , "0") , List.of("300" , "210") , List.of("마라샹궈" , ""));
+
+        verify(repository , never()).claimTyped(any() , any());
+        verify(analyzer , never()).estimateTyped(any() , any());
+        verifyNothingConfirmed();
+    }
+
+    @Test
+    void AI를_부른_지_1분이_지났는데_답이_적히지_않았으면_끝난_것으로_보고_후보로_확정한다(){
+        analyzedInUserMode();
+        confirmWillBeSaved();
+        // 답을 적기 전에 app이 꺼졌다 (배포)
+        ReflectionTestUtils.setField(analysis , "typedCalledAt" , Instant.now().minusSeconds(61));
 
         service.confirm(POST_ID , IMAGE_KEY , List.of("1" , "0") , List.of("300" , "105") , List.of());
 
@@ -702,6 +732,9 @@ class FoodAnalysisServiceTest {
         assertThatConfirmFails(ErrorCode.TYPED_AI_FAILED , List.of("typed" , "0") , List.of("300" , "210") , List.of("마라샹궈" , ""));
 
         verify(repository , never()).releaseTyped(any());
+        // 걸린 시간을 적어 "AI가 계산하는 중"을 끝낸다 (토큰 수는 모른다)
+        verify(repository).recordTypedLatency(eq(POST_ID) , anyLong());
+        verify(repository , never()).recordTypedCall(any() , anyInt() , anyInt() , anyLong());
         verifyNothingConfirmed();
     }
 
@@ -894,6 +927,12 @@ class FoodAnalysisServiceTest {
     // 확정 값을 쓰는 UPDATE가 한 행을 바꿨다고 답하게 한다 (= 아직 확정하지 않은 글이었다)
     private void confirmWillBeSaved(){
         when(repository.confirmOnce(any() , any() , any() , any() , any() , any() , anyBoolean() , any())).thenReturn(1);
+    }
+
+    // 직접 적기를 이미 써서 AI가 답까지 줬다 (부른 시각과 걸린 시간이 있다)
+    private void typedAlreadyAnswered(){
+        ReflectionTestUtils.setField(analysis , "typedCalledAt" , Instant.now().minusSeconds(5));
+        ReflectionTestUtils.setField(analysis , "typedLatencyMs" , 4200L);
     }
 
     // "직접 적기 한 번"을 차지하는 UPDATE가 한 행을 바꿨다고 답하게 한다 (= 아직 쓰지 않은 글이었다)

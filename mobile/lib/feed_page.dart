@@ -39,8 +39,14 @@ class _FeedPageState extends State<FeedPage> {
   final List<FeedPost> _posts = [];
   // 이미 받은 글 번호. 다음 쪽을 받기 전에 새 글이 올라오면 같은 글이 다음 쪽에 또 와서 걸러 낸다 (기획서 19.2절)
   final Set<int> _knownIds = {};
+  // 상세에서 지웠거나 없어진 것을 안 글 번호 (JM-135 검토). 지운 글은 다시 살아나지 않으므로 새로 고치거나 조건을 바꿔도 비우지 않는다:
+  // 지우기 전에 보낸 새로 고침의 답이 늦게 와도 그 카드를 다시 넣지 않는다
+  final Set<int> _goneIds = {};
   // 다음에 받을 쪽 번호
   int _nextPage = 1;
+  // 받아 둔 글이 빠졌는지 (JM-135 검토). 서버는 쪽을 차례(24개씩)로 나누어, 받아 둔 글 하나가 지워지면 뒤의 글이 한 칸씩 당겨진다.
+  // 그러면 다음 쪽의 첫 글이 이미 받은 쪽으로 넘어가 건너뛰게 되므로, 다음에는 마지막으로 받은 쪽부터 다시 받는다 (받은 글은 _addNew가 거른다)
+  bool _stepBack = false;
   // 다음 쪽을 받는 중인지 (같은 쪽을 두 번 받지 않게)
   bool _loading = false;
   // 위에서 당겨 1쪽부터 다시 받는 중인지 (그동안 다음 쪽은 받지 않는다)
@@ -115,13 +121,16 @@ class _FeedPageState extends State<FeedPage> {
       return;
     }
     final generation = _generation;
+    // 받아 둔 글이 빠졌으면 마지막으로 받은 쪽부터 다시 받는다 (_removePost)
+    final stepBack = _stepBack && _nextPage > 1;
+    final pageNumber = stepBack ? _nextPage - 1 : _nextPage;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       // 1. 다음 쪽을 받는다
-      final page = await widget.api.fetchFeed(_nextPage, query: _query);
+      final page = await widget.api.fetchFeed(pageNumber, query: _query);
       if (!mounted || generation != _generation) {
         return;
       }
@@ -132,7 +141,10 @@ class _FeedPageState extends State<FeedPage> {
         }
         // 3. 처음 보는 글만 뒤에 붙인다
         _addNew(page.posts);
-        _nextPage++;
+        _nextPage = pageNumber + 1;
+        if (stepBack) {
+          _stepBack = false;
+        }
         _loading = false;
         // 4. 조건에 맞는 글의 수 (결과 줄). 서버가 보내지 않으면 보던 값을 둔다
         _total = page.total ?? _total;
@@ -169,6 +181,7 @@ class _FeedPageState extends State<FeedPage> {
         _knownIds.clear();
         _addNew(page.posts);
         _nextPage = 2;
+        _stepBack = false;
         _ended = page.posts.isEmpty;
         _error = null;
         _refreshing = false;
@@ -193,10 +206,10 @@ class _FeedPageState extends State<FeedPage> {
     }
   }
 
-  // 이미 받은 번호의 글은 건너뛴다
+  // 이미 받은 번호의 글과 지운 글은 건너뛴다
   void _addNew(List<FeedPost> posts) {
     for (final post in posts) {
-      if (_knownIds.add(post.id)) {
+      if (!_goneIds.contains(post.id) && _knownIds.add(post.id)) {
         _posts.add(post);
       }
     }
@@ -226,6 +239,7 @@ class _FeedPageState extends State<FeedPage> {
       _posts.clear();
       _knownIds.clear();
       _nextPage = 1;
+      _stepBack = false;
       _ended = false;
       _error = null;
       _loading = false;
@@ -338,9 +352,10 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   // 글 상세 화면. 상세에서 좋아요를 누르거나 댓글을 받으면 그 글 카드의 숫자도 바꾼다 (JM-127, JM-129)
-  // 상세가 글을 받으면 카드의 분석 상태와 칼로리도 맞춘다 (JM-130)
+  // 상세가 글을 받으면 카드의 분석 상태와 칼로리도 맞춘다 (JM-130). 글이 없어지면(지움) 카드를 뺀다 (JM-135)
   // recordView: 앱 조회 기록을 보낼지 (방금 올린 글의 상세는 보내지 않는다, JM-130)
-  Widget _detailPage(int id, {bool recordView = true}) {
+  // password: 방금 올린 글이면 그때 넣은 비밀번호 (JM-135, 확정 칸이 비밀번호를 묻지 않는다)
+  Widget _detailPage(int id, {bool recordView = true, String? password}) {
     return PostDetailPage(
       api: widget.api,
       postId: id,
@@ -348,6 +363,8 @@ class _FeedPageState extends State<FeedPage> {
       onLiked: (count) => _setLikeCount(id, count),
       onCommentCount: (count) => _setCommentCount(id, count),
       onLoaded: (post) => _setAnalysis(id, post),
+      password: password,
+      onGone: () => _removePost(id),
     );
   }
 
@@ -360,7 +377,8 @@ class _FeedPageState extends State<FeedPage> {
         builder: (context) => UploadPage(
           api: widget.api,
           picker: widget.picker,
-          detailPage: (id) => _detailPage(id, recordView: false),
+          detailPage: (id, password) =>
+              _detailPage(id, recordView: false, password: password),
           onFeedChanged: _showNewPost,
           initialPhoto: photo,
         ),
@@ -404,6 +422,32 @@ class _FeedPageState extends State<FeedPage> {
     setState(() {
       _posts[index] = updated;
     });
+  }
+
+  // 받아 둔 글 가운데 그 번호의 카드를 뺀다 (JM-135): 상세에서 지웠거나, 상세가 받아 보니 없는 글이거나 지운 글이었다
+  // 검색이나 필터의 "N개"도 하나 줄인다. 그 글이 목록에 없으면 번호만 적어 둔다 (받는 중인 목록에 섞여 와도 넣지 않게)
+  void _removePost(int id) {
+    if (!mounted) {
+      return;
+    }
+    _goneIds.add(id);
+    final index = _posts.indexWhere((post) => post.id == id);
+    if (index < 0) {
+      return;
+    }
+    setState(() {
+      _posts.removeAt(index);
+      // 뒤의 글이 한 칸씩 당겨졌으니 다음에는 마지막으로 받은 쪽부터 다시 받는다 (다 받았으면 받을 쪽이 없다)
+      if (!_ended) {
+        _stepBack = true;
+      }
+      final total = _total;
+      if (total != null && total > 0) {
+        _total = total - 1;
+      }
+    });
+    // 목록이 짧아져 화면을 다 채우지 못하면 다음 쪽을 받는다 (내릴 수 없으면 아래 끝에 닿았는지 알 수 없다)
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadMoreIfNeeded());
   }
 
   // 받아 둔 글 가운데 그 번호의 카드만 댓글 수를 상세가 받은 수로 바꾼다 (JM-129)
