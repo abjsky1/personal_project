@@ -184,7 +184,7 @@ class PostEditApiTest {
     // ---- 글 삭제 ----
 
     @Test
-    void 글을_지우면_204이고_피드와_상세에서_빠지고_위치도_지운다() throws Exception{
+    void 글을_지우면_204이고_피드와_상세에서_빠지고_위치는_보관함의_완전_삭제까지_남긴다() throws Exception{
         Post post = upload("AUTO" , null);
         postLocationRepository.saveAndFlush(new PostLocation(post , GeoPoint.of(37.5 , 127.0) , Instant.now()));
 
@@ -192,9 +192,9 @@ class PostEditApiTest {
 
         entityManager.flush();
         entityManager.clear();
-        // 지운 글은 DB에서 지우지 않고 상태만 바꾼다 (웹과 같다). 위치는 완전히 지운다
+        // 지운 글은 DB에서 지우지 않고 상태만 바꾼다 (웹과 같다). 위치도 관리자 보관함에서 완전히 지울 때까지 남긴다 (JM-132)
         assertThat(postRepository.findById(post.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.DELETED_BY_AUTHOR);
-        assertThat(postLocationRepository.findById(post.getId())).isEmpty();
+        assertThat(postLocationRepository.findById(post.getId())).isPresent();
         // 앱의 상세는 404, 피드에는 없다
         mockMvc.perform(get("/api/posts/" + post.getId()))
                 .andExpect(status().isNotFound())

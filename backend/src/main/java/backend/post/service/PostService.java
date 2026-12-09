@@ -22,6 +22,7 @@ import backend.analysis.model.entity.AnalysisStatus;
 import backend.analysis.model.entity.ConfirmMode;
 import backend.analysis.model.entity.FoodAnalysis;
 import backend.analysis.model.repository.FoodAnalysisRepository;
+import backend.analysis.model.repository.PostTagRepository;
 import backend.analysis.service.FoodAnalysisService;
 import backend.comment.service.CommentService;
 import backend.common.error.BusinessException;
@@ -40,6 +41,8 @@ import backend.location.model.vo.GeoPoint;
 import backend.post.model.dto.AppFeedPage;
 import backend.post.model.dto.AppPostCard;
 import backend.post.model.dto.AppPostDetail;
+import backend.post.model.dto.ArchivePage;
+import backend.post.model.dto.ArchivedPost;
 import backend.post.model.dto.FeedFilter;
 import backend.post.model.dto.FeedPage;
 import backend.post.model.dto.MyDay;
@@ -76,6 +79,9 @@ public class PostService {
     // 검색어 길이 상한 (JM-52). 화면의 입력칸(maxlength)과 같다
     public static final int MAX_QUERY_LENGTH = 30;
 
+    // 관리자 보관함(JM-132)에 넣는 상태: 운영자가 지운 글과 작성자가 지운 글
+    private static final List<PostStatus> ARCHIVED = List.of(PostStatus.DELETED_BY_ADMIN , PostStatus.DELETED_BY_AUTHOR);
+
     private final PostRepository postRepository;
     // 피드 필터로 글을 찾는다 (JM-83)
     private final PostFilterQuery postFilterQuery;
@@ -85,6 +91,8 @@ public class PostService {
     private final AppViewDailyLimit appViewDailyLimit;
     private final FoodAnalysisRepository foodAnalysisRepository;
     private final FoodAnalysisService foodAnalysisService;
+    // 글의 음식 태그 (JM-83). 보관함의 완전 삭제(JM-132)가 지운다
+    private final PostTagRepository postTagRepository;
     private final CommentService commentService;
     private final ImageProcessor imageProcessor;
     // 사진 저장소: 내 PC에서는 폴더(LocalImageStorage), 배포 서버에서는 S3(S3ImageStorage)가 들어온다
@@ -170,7 +178,7 @@ public class PostService {
             // 셋 이상이 함께 와서 먼저 쪽이 되돌려지면 MySQL이 교착으로 기다리던 쪽 하나를 되돌린다 (잠금 실패. 회원가입의 SignupService와 같다)
             // → 이긴 글의 번호를 준다. 그런 글이 아직 없으면 열쇠와 상관없는 오류이거나 이긴 쪽이 아직 저장 중이라 그대로 던진다
             //   (앱은 실패를 보이고, 다시 누르면 같은 열쇠라 그 글이 열린다)
-            // 진 쪽이 저장한 사진 파일 셋은 남는다: 서버에는 S3의 파일을 지울 권한을 주지 않았고(기획서 10절, 읽기와 쓰기만),
+            // 진 쪽이 저장한 사진 파일 셋은 남는다: 여기서는 지우지 않고(S3 지우기는 보관함의 완전 삭제만 쓴다, JM-132),
             // 글이 없는 사진은 주소로 나가지 않는다 (PhotoVisibility, JM-95). 위의 "DB 저장이 실패하면"과 같은 파일이다
             Long winner = savedByUploadKey(uploadKey);
             if(winner == null){
@@ -504,6 +512,8 @@ public class PostService {
     }
 
     // 작성자 삭제: 글쓴이가 맞으면 상태를 DELETED_BY_AUTHOR로 바꾼다. (DB에서 지우지 않는다)
+    // 지운 글은 관리자 보관함(JM-132)으로 간다: 피드와 글 화면에는 나오지 않고, 운영자만 보거나 완전히 지울 수 있다.
+    // 위치도 완전 삭제할 때까지 남겨 둔다 (JM-132 운영자 결정. 전에는 지울 때 위치를 바로 지웠다, 기획서 5.1절)
     // 지운 글이 회원의 글이었는지 돌려준다 (JM-115: 지운 뒤 돌아갈 화면을 고른다)
     @Transactional
     public boolean deleteByAuthor(Long id , String password , Long viewerId){
@@ -512,9 +522,6 @@ public class PostService {
 
         // 상태만 바꾸면 메서드가 끝날 때(트랜잭션 종료) JPA가 UPDATE를 실행한다.
         post.deleteByAuthor();
-        // 위치는 상태 변경이 아니라 완전히 지운다. 작성자가 글을 지우는 것을 위치 제공 동의 철회로 본다. (기획서 5.1절)
-        // 위치가 없는 글이면 아무 일도 하지 않는다.
-        postLocationRepository.deleteById(id);
         log.info("Post deleted by author: postId={}" , id);
         return post.isByMember();
     }
@@ -565,14 +572,104 @@ public class PostService {
         return MyDay.of(day , MealDay.currentDay() , posts , analyses);
     }
 
-    // 운영자 삭제 (관리자 API). 비밀번호 확인 없이 상태를 DELETED_BY_ADMIN으로 바꾸고, 위치 정보는 작성자 삭제 때와 같이 완전히 지운다.
+    // 운영자 삭제 (관리자 화면과 운영자 API). 비밀번호 확인 없이 상태를 DELETED_BY_ADMIN으로 바꾼다.
+    // 지운 글은 관리자 보관함(JM-132)으로 가서 되돌리거나 완전히 지울 수 있다. 위치는 완전 삭제할 때까지 남겨 둔다.
     // 운영자 행동은 로그에 남긴다 (기획서 5.1절)
     @Transactional
     public void deleteByAdmin(Long id){
         Post post = findActivePost(id);
         post.deleteByAdmin();
-        postLocationRepository.deleteById(id);
         log.info("Admin deleted post: postId={}" , id);
+    }
+
+    // ---- 보관함 (JM-132, 관리자 화면) ----
+    // 지운 글은 DB에 그대로 남아 있다 (상태만 바뀐다). 보관함은 그 글을 모아 보여 주고, 되돌리거나 완전히 지운다.
+
+    // 보관함 한 쪽: 운영자가 지운 글과 작성자가 지운 글을 지운 시각이 늦은 순으로 24개씩 (쪽 번호 규칙은 피드와 같다)
+    @Transactional(readOnly = true)
+    public ArchivePage getArchive(int requestedPage){
+        Page<Post> page = loadArchive(PageNav.readablePage(requestedPage , PAGE_SIZE));
+        if(!page.hasContent() && page.getTotalPages() > 0){
+            page = loadArchive(page.getTotalPages());
+        }
+        List<Long> postIds = page.getContent().stream().map(Post::getId).toList();
+        Map<Long,FoodAnalysis> analyses = analysesOf(postIds);
+        Map<Long,Long> commentCounts = commentService.countByPostIds(postIds);
+        List<ArchivedPost> posts = page.getContent().stream()
+                .map(post -> ArchivedPost.from(post , analyses.get(post.getId()) , commentCounts.getOrDefault(post.getId() , 0L)))
+                .toList();
+        return new ArchivePage(posts , PageNav.of(page.getNumber() + 1 , page.getTotalPages()) , page.getTotalElements());
+    }
+
+    // 지운 시각이 늦은 순, 같으면 번호 큰 순. 지운 시각이 비어 있는 글이 있으면 MySQL은 늦은 순(DESC)에서 맨 뒤에 둔다
+    private Page<Post> loadArchive(int pageNumber){
+        return postRepository.findByStatusIn(ARCHIVED ,
+                PageRequest.of(pageNumber - 1 , PAGE_SIZE , Sort.by(Sort.Direction.DESC , "deletedAt" , "id")));
+    }
+
+    // 되돌리기: 운영자가 지운 글을 지우기 전처럼 다시 보이게 한다 (나만 보기 글은 글쓴 회원에게만). 위치, 댓글, AI 결과는 지울 때 남겨 두었으므로 그대로 다시 보인다.
+    // 작성자가 지운 글은 되돌리지 않는다 (POST_NOT_RESTORABLE). 주인이 탈퇴한 나만 보기 글도 되돌리지 않는다 (POST_OWNER_LEFT, 아무도 볼 수 없는 글이 된다).
+    // 지운 글이 아니거나 없으면 POST_NOT_FOUND. 운영자 행동이라 로그에 남긴다
+    @Transactional
+    public void restoreByAdmin(Long id){
+        Post post = findArchivedPostForUpdate(id);
+        if(post.getStatus() != PostStatus.DELETED_BY_ADMIN){
+            throw new BusinessException(ErrorCode.POST_NOT_RESTORABLE);
+        }
+        if(post.isPrivateWithoutOwner()){
+            throw new BusinessException(ErrorCode.POST_OWNER_LEFT);
+        }
+        post.restoreByAdmin();
+        log.info("Admin restored post: postId={}" , id);
+    }
+
+    // 완전 삭제: 지운 글(운영자가 지운 글, 작성자가 지운 글 모두)을 DB와 사진 저장소에서 아예 지운다. 되돌릴 수 없다. 운영자 행동이라 로그에 남긴다.
+    // 지우는 것: 태그, 댓글과 답글, 위치, AI 분석 기록, 글 줄, 사진 파일 셋(큰 사진, 썸네일 600, 작은 썸네일 400)
+    // 남기는 것: 조회 기록(page_views, app_post_views). 글 번호와 시각뿐인 통계 숫자라 남긴다
+    // 순서: 글과 분석 기록을 잠그고 → AI 일이 돌고 있으면 멈추고 → DB의 줄을 지우고 → 사진 파일을 지운다. 모두 한 트랜잭션이다.
+    // - DB를 먼저 지우는 이유: 줄을 지우다 실패하면(예상하지 못한 외래 키 등) 사진은 아직 그대로라 아무것도 바뀌지 않는다
+    // - 사진 지우기가 실패하면(S3 권한이 없을 때 등) 예외로 트랜잭션이 되돌아가 DB의 줄이 모두 돌아온다 → 글은 보관함에 그대로 있고 다시 누를 수 있다.
+    //   사진 셋 가운데 앞의 것을 이미 지웠다면 그 사진만 빠진 채 남는다. 다시 누르면 없는 파일 지우기는 성공으로 넘어가서 끝까지 지워진다
+    @Transactional
+    public void purgeByAdmin(Long id){
+        Post post = findArchivedPostForUpdate(id);
+        FoodAnalysis analysis = foodAnalysisRepository.findByIdForUpdate(id).orElse(null);
+        if(analysis != null && analysis.isAiWorkRunning(Instant.now().minus(FoodAnalysisService.CLAIM_STALE_AFTER))){
+            throw new BusinessException(ErrorCode.POST_AI_WORKING);
+        }
+        // 외래 키로 글을 가리키는 줄(위치, 분석 기록)을 글보다 먼저 지운다. 태그와 댓글은 글 번호만 들고 있다
+        postTagRepository.deleteByPostId(id);
+        int comments = commentService.purgeAllOfPost(id);
+        postLocationRepository.purgeByPostId(id);
+        foodAnalysisRepository.purgeByPostId(id);
+        if(postRepository.purgeDeleted(id , PostStatus.ACTIVE) == 0){
+            // 글을 잠근 뒤라 일어나지 않아야 한다. 그래도 글이 되살아났거나 없어졌으면 예외로 위의 지우기까지 모두 되돌린다
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
+        deletePhotos(post);
+        log.info("Admin purged post: postId={}, status={}, comments={}" , id , post.getStatus() , comments);
+    }
+
+    // 완전 삭제할 글의 사진 파일 셋을 지운다. 하나라도 지우지 못하면 PHOTO_DELETE_FAILED (트랜잭션이 되돌아간다).
+    // 에러로 남긴다: 대개 서버의 S3 권한 문제라 운영자가 알아야 한다 (에러 경보 메일이 간다)
+    private void deletePhotos(Post post){
+        try{
+            imageStorage.delete(post.getImageKey());
+            imageStorage.delete(post.getThumbnailKey());
+            if(post.getSmallThumbnailKey() != null){
+                imageStorage.delete(post.getSmallThumbnailKey());
+            }
+        }catch(RuntimeException e){
+            log.error("Photo delete failed, purge rolled back: postId={}" , post.getId() , e);
+            throw new BusinessException(ErrorCode.PHOTO_DELETE_FAILED);
+        }
+    }
+
+    // 보관함의 글 하나를 잠그고 찾는다 (되돌리기와 완전 삭제가 같이 쓴다). 지운 글이 아니거나 없으면 POST_NOT_FOUND
+    private Post findArchivedPostForUpdate(Long id){
+        return postRepository.findByIdForUpdate(id)
+                .filter(post -> post.getStatus() != PostStatus.ACTIVE)
+                .orElseThrow(() -> new BusinessException(ErrorCode.POST_NOT_FOUND));
     }
 
     // 사진 검토의 "올리기" (JM-80, 관리자 화면과 운영자 API): 가렸던 사진을 피드와 글 화면에 보이게 한다.

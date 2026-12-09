@@ -65,4 +65,19 @@ public class LocalImageStorage implements ImageStorage {
             throw new UncheckedIOException("사진 파일 읽기 실패: " + key , e);
         }
     }
+
+    // 폴더에서 사진 파일을 지운다 (JM-132, 보관함의 완전 삭제). 없는 파일이면 아무 일도 하지 않는다 (deleteIfExists).
+    // key는 DB에 적어 둔 "uuid.jpg"라 폴더 밖을 가리킬 일이 없지만, 파일을 지우는 일이라 폴더 바로 아래의 파일인지 한 번 더 본다
+    @Override
+    public void delete(String key){
+        Path file = rootDir.resolve(key).normalize();
+        if(!rootDir.equals(file.getParent())){
+            throw new IllegalArgumentException("사진 폴더 밖의 파일은 지우지 않습니다: " + key);
+        }
+        try{
+            Files.deleteIfExists(file);
+        }catch(IOException e){
+            throw new UncheckedIOException("사진 파일 지우기 실패: " + key , e);
+        }
+    }
 }

@@ -2,12 +2,14 @@ package backend.post.model.repository;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -19,6 +21,7 @@ import backend.post.model.entity.Meal;
 import backend.post.model.entity.Post;
 import backend.post.model.entity.PostStatus;
 import backend.post.model.entity.PostVisibility;
+import jakarta.persistence.LockModeType;
 
 // 게시글을 DB에서 읽고 쓰는 Repository
 // JpaRepository<엔티티, 기본 키 타입>를 상속하면 save(), findById() 같은 기본 메서드를 Spring이 자동으로 만들어 준다.
@@ -158,6 +161,25 @@ public interface PostRepository extends JpaRepository<Post,Long> {
     @Modifying(clearAutomatically = true)
     @Query("update Post p set p.smallThumbnailKey = :key where p.id = :id and p.smallThumbnailKey is null")
     int fillSmallThumbnail(@Param("id") Long id , @Param("key") String key);
+
+    // ---- 보관함 (JM-132): 지운 글을 모아 보고, 되돌리거나 완전히 지운다 ----
+
+    // 지운 글(운영자가 지운 글, 작성자가 지운 글) 한 쪽 → SELECT ... FROM posts WHERE status IN (?, ?) ORDER BY ... LIMIT ? OFFSET ?
+    // 정렬(지운 시각이 늦은 순)은 넘기는 Pageable에 담는다 (PostService.loadArchive)
+    Page<Post> findByStatusIn(Collection<PostStatus> statuses , Pageable pageable);
+
+    // 글 하나를 잠그고 읽는다 → SELECT ... FROM posts WHERE id = ? FOR UPDATE
+    // @Lock(PESSIMISTIC_WRITE): 이 트랜잭션이 끝날 때까지 다른 트랜잭션이 이 줄을 바꾸거나 잠그지 못하고 기다린다.
+    // 되돌리기와 완전 삭제가 같은 글에 겹쳐도(탭 두 개에서 누름) 뒤의 것은 앞의 것이 끝난 뒤의 상태를 보고 판단한다
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Post p where p.id = :id")
+    Optional<Post> findByIdForUpdate(@Param("id") Long id);
+
+    // 완전 삭제: 글 줄을 아예 지운다 → DELETE FROM posts WHERE id = ? AND status <> 'ACTIVE'
+    // 지운 글만 지운다 (살아 있는 글을 잘못 넘겨도 지우지 않게). 이 글을 가리키는 줄(분석 기록, 위치)은 먼저 지워야 한다 (외래 키)
+    @Modifying
+    @Query("delete from Post p where p.id = :id and p.status <> :active")
+    int purgeDeleted(@Param("id") Long id , @Param("active") PostStatus active);
 
     // 조회수 1 올리기 (JM-72) → UPDATE posts SET view_count = view_count + 1 WHERE id = ? AND status = ?
     // 글을 읽어서 +1 한 뒤 저장하면, 두 사람이 동시에 열었을 때 둘 다 같은 숫자를 읽고 같은 값으로 저장해서 하나를 잃는다.

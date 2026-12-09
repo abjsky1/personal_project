@@ -11,6 +11,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -36,9 +39,20 @@ import backend.admin.auth.AdminDeviceRepository;
 import backend.analysis.model.dto.FoodAnalysisResult;
 import backend.analysis.model.dto.FoodAnalyzerResponse;
 import backend.analysis.model.entity.FoodAnalysis;
+import backend.analysis.model.entity.FoodTag;
+import backend.analysis.model.entity.PostTag;
 import backend.analysis.model.repository.FoodAnalysisRepository;
+import backend.analysis.model.repository.PostTagRepository;
+import backend.analysis.service.FoodAnalysisService;
+import backend.comment.model.entity.Comment;
+import backend.comment.model.repository.CommentRepository;
 import backend.image.ImageStorage;
 import backend.image.TestImages;
+import backend.location.model.entity.PostLocation;
+import backend.location.model.repository.PostLocationRepository;
+import backend.location.model.vo.GeoPoint;
+import backend.post.model.dto.ArchivePage;
+import backend.post.model.dto.ArchivedPost;
 import backend.post.model.dto.FeedPage;
 import backend.post.model.dto.PostSummary;
 import backend.post.model.entity.Post;
@@ -46,9 +60,11 @@ import backend.post.model.entity.PostStatus;
 import backend.post.model.repository.PostRepository;
 import backend.stats.model.dto.AdminStatsResponse;
 import backend.visit.web.PageFlowInterceptor;
+import jakarta.persistence.EntityManager;
 import jakarta.servlet.http.Cookie;
 
 // 관리자 화면(/admin)의 기기 등록, 로그인(등록한 브라우저와 비밀번호), 글 목록과 삭제를 확인하는 테스트 (JM-82)
+// 보관함(JM-132)의 목록, 되돌리기, 완전 삭제도 여기서 본다. 실패한 완전 삭제의 되돌림과 동시에 누른 경우는 PostPurgeTest
 // 틀린 횟수는 IP마다 세므로, 테스트끼리 섞이지 않게 테스트마다 다른 IP를 쓴다
 // app.upload-dir: 관리자 사진 주소(JM-95) 테스트가 저장하는 사진을 개발 폴더(uploads)가 아니라 build 폴더에 둔다
 @SpringBootTest
@@ -83,6 +99,18 @@ class AdminPageTest {
 
     @Autowired
     private ImageStorage imageStorage;
+
+    @Autowired
+    private PostLocationRepository postLocationRepository;
+
+    @Autowired
+    private CommentRepository commentRepository;
+
+    @Autowired
+    private PostTagRepository postTagRepository;
+
+    @Autowired
+    private EntityManager entityManager;
 
     // 개발 DB에 등록해 둔 기기가 있어도 테스트마다 비우고 시작한다 (테스트가 끝나면 되돌아간다)
     @BeforeEach
@@ -194,7 +222,7 @@ class AdminPageTest {
         mockMvc.perform(post("/admin/posts/" + post.getId() + "/delete").session(session)
                 .param("_csrf" , (String) session.getAttribute("admin.csrf")).param("page" , "1"))
                 .andExpect(redirectedUrl("/admin/posts?page=1"))
-                .andExpect(flash().attribute("message" , post.getId() + "번 글을 지웠습니다."));
+                .andExpect(flash().attribute("message" , post.getId() + "번 글을 지웠습니다. 보관함에서 되돌리거나 완전히 지울 수 있습니다."));
         assertThat(postRepository.findById(post.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.DELETED_BY_ADMIN);
     }
 
@@ -270,6 +298,239 @@ class AdminPageTest {
         mockMvc.perform(get("/admin/images/" + held.getThumbnailKey()).session(session))
                 .andExpect(status().isNotFound())
                 .andExpect(header().string("Cache-Control" , "no-store"));
+    }
+
+    // ---- 보관함 (JM-132) ----
+    // 서비스가 이 테스트와 같은 트랜잭션, 같은 JPA 기억 공간(영속성 컨텍스트)에서 돈다. 테스트에서 바꾼 값을 서비스가 새로 읽게 하려고
+    // 요청 앞뒤로 flushAndClear()를 부른다 (운영에서는 요청마다 새로 읽는다)
+
+    // 지운 글(운영자, 작성자)은 지운 시각이 늦은 순으로 모이고, 살아 있는 글은 들어가지 않는다
+    @Test
+    void 보관함은_운영자와_작성자가_지운_글을_지운_시각이_늦은_순으로_보여준다() throws Exception{
+        MockHttpSession session = loggedIn("10.2.0.31");
+        Post active = savePost("보관시험");
+        Post byAuthor = savePost("보관시험");
+        byAuthor.deleteByAuthor();
+        Post byAdmin = savePost("보관시험");
+        byAdmin.deleteByAdmin();
+        postRepository.flush();
+        flushAndClear();
+
+        MvcResult page = mockMvc.perform(get("/admin/archive").session(session))
+                .andExpect(status().isOk())
+                .andExpect(view().name("admin/archive"))
+                .andReturn();
+        ArchivePage archive = (ArchivePage) page.getModelAndView().getModel().get("archive");
+        // 운영자가 나중에 지웠다 (지운 시각이 같으면 번호 큰 순이라 그래도 운영자가 지운 글이 앞)
+        assertThat(archive.posts()).extracting(item -> item.summary().id())
+                .startsWith(byAdmin.getId() , byAuthor.getId())
+                .doesNotContain(active.getId());
+        ArchivedPost first = archive.posts().get(0);
+        assertThat(first.byAdmin()).isTrue();
+        assertThat(first.restorable()).isTrue();
+        assertThat(first.deletedAt()).isNotNull();
+        assertThat(first.summary().nickname()).isEqualTo("보관시험");
+        assertThat(archive.posts().get(1).byAdmin()).isFalse();
+        assertThat(archive.posts().get(1).restorable()).isFalse();
+        assertThat(archive.total()).isGreaterThanOrEqualTo(2);
+        assertThat(page.getModelAndView().getModel().get("csrf")).isEqualTo(session.getAttribute("admin.csrf"));
+    }
+
+    @Test
+    void 로그인하지_않으면_보관함도_로그인_화면으로_보낸다() throws Exception{
+        mockMvc.perform(get("/admin/archive")).andExpect(redirectedUrl("/admin/login"));
+    }
+
+    // 운영자가 지운 글을 되돌리면 피드에 다시 보인다. 위치는 지울 때 남겨 두었으므로 그대로다. 되돌리기도 CSRF 값이 있어야 한다
+    @Test
+    void 운영자가_지운_글을_되돌리면_위치와_함께_다시_보인다_CSRF_값이_없으면_막힌다() throws Exception{
+        MockHttpSession session = loggedIn("10.2.0.32");
+        String csrf = (String) session.getAttribute("admin.csrf");
+        Post post = savePost("되돌림시험");
+        postLocationRepository.save(new PostLocation(post , GeoPoint.of(37.566535 , 126.977969) , Instant.now()));
+        mockMvc.perform(post("/admin/posts/" + post.getId() + "/delete").session(session).param("_csrf" , csrf))
+                .andExpect(redirectedUrl("/admin/posts?page=1"));
+        flushAndClear();
+        assertThat(postLocationRepository.findById(post.getId())).isPresent();
+        mockMvc.perform(get("/posts/" + post.getId())).andExpect(status().isNotFound());
+
+        // 폼에 숨겨 둔 값이 없으면 되돌리지 않는다
+        mockMvc.perform(post("/admin/archive/" + post.getId() + "/restore").session(session))
+                .andExpect(status().isUnauthorized());
+        assertThat(postRepository.findById(post.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.DELETED_BY_ADMIN);
+
+        mockMvc.perform(post("/admin/archive/" + post.getId() + "/restore").session(session).param("_csrf" , csrf).param("page" , "1"))
+                .andExpect(redirectedUrl("/admin/archive?page=1"))
+                .andExpect(flash().attribute("message" , post.getId() + "번 글을 되돌렸습니다. 지우기 전처럼 다시 보입니다."));
+        flushAndClear();
+        Post restored = postRepository.findById(post.getId()).orElseThrow();
+        assertThat(restored.getStatus()).isEqualTo(PostStatus.ACTIVE);
+        assertThat(restored.getDeletedAt()).isNull();
+        assertThat(postLocationRepository.findById(post.getId())).isPresent();
+        mockMvc.perform(get("/posts/" + post.getId())).andExpect(status().isOk());
+    }
+
+    // 작성자가 지운 글은 되돌리지 않는다 (글쓴이가 스스로 내린 글). 살아 있는 글은 보관함에 없다.
+    // 둘 다 에러 화면 대신 보관함 위의 붉은 알림으로 까닭을 보여 준다
+    @Test
+    void 작성자가_지운_글과_살아_있는_글은_되돌리지_못하고_알림으로_까닭을_보여준다() throws Exception{
+        MockHttpSession session = loggedIn("10.2.0.33");
+        String csrf = (String) session.getAttribute("admin.csrf");
+        Post byAuthor = savePost("되돌림시험");
+        byAuthor.deleteByAuthor();
+        Post active = savePost("되돌림시험");
+        postRepository.flush();
+        flushAndClear();
+
+        mockMvc.perform(post("/admin/archive/" + byAuthor.getId() + "/restore").session(session).param("_csrf" , csrf).param("page" , "2"))
+                .andExpect(redirectedUrl("/admin/archive?page=2"))
+                .andExpect(flash().attribute("error" , byAuthor.getId() + "번 글을 되돌리지 못했습니다. 작성자가 지운 글은 되돌릴 수 없습니다."));
+        flushAndClear();
+        assertThat(postRepository.findById(byAuthor.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.DELETED_BY_AUTHOR);
+
+        mockMvc.perform(post("/admin/archive/" + active.getId() + "/restore").session(session).param("_csrf" , csrf))
+                .andExpect(redirectedUrl("/admin/archive?page=1"))
+                .andExpect(flash().attribute("error" , active.getId() + "번 글을 되돌리지 못했습니다. 게시글을 찾을 수 없습니다."));
+    }
+
+    // 주인이 탈퇴한 나만 보기 글 (JM-115와 겹치는 곳): 운영자가 지운 뒤에 회원이 탈퇴하면 탈퇴가 회원 번호를 비운다.
+    // 이런 글을 되돌리면 나만 보기인데 볼 사람이 없으므로, 보관함은 되돌리기 단추를 두지 않고 주소로 보내도 되돌리지 않는다
+    @Test
+    void 주인이_탈퇴한_나만_보기_글은_되돌리지_않는다() throws Exception{
+        MockHttpSession session = loggedIn("10.2.0.38");
+        String csrf = (String) session.getAttribute("admin.csrf");
+        Post post = savePost("탈퇴시험");
+        post.deleteByAdmin();
+        postRepository.flush();
+        // 탈퇴한 회원의 나만 보기 글과 같은 상태로 만든다 (탈퇴는 지운 글까지 회원 번호를 비운다, PostRepository.detachMember)
+        jdbcTemplate.update("UPDATE posts SET visibility = 'PRIVATE' , member_id = NULL WHERE id = ?" , post.getId());
+        flushAndClear();
+
+        MvcResult page = mockMvc.perform(get("/admin/archive").session(session))
+                .andExpect(status().isOk())
+                .andReturn();
+        ArchivePage archive = (ArchivePage) page.getModelAndView().getModel().get("archive");
+        ArchivedPost item = archive.posts().stream()
+                .filter(archived -> archived.summary().id().equals(post.getId()))
+                .findFirst().orElseThrow();
+        assertThat(item.byAdmin()).isTrue();
+        assertThat(item.restorable()).isFalse();
+        assertThat(item.summary().privatePost()).isTrue();
+
+        mockMvc.perform(post("/admin/archive/" + post.getId() + "/restore").session(session).param("_csrf" , csrf))
+                .andExpect(redirectedUrl("/admin/archive?page=1"))
+                .andExpect(flash().attribute("error" , post.getId() + "번 글을 되돌리지 못했습니다. "
+                        + "주인이 탈퇴한 나만 보기 글은 되돌리지 않습니다. 되돌려도 아무도 볼 수 없습니다."));
+        flushAndClear();
+        assertThat(postRepository.findById(post.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.DELETED_BY_ADMIN);
+    }
+
+    // 완전 삭제: 지운 글(여기서는 작성자가 지운 글)을 사진 파일 셋과 댓글, 답글, 태그, 위치, AI 기록까지 지운다. CSRF 값이 있어야 한다
+    @Test
+    void 완전_삭제는_사진_파일과_댓글_태그_위치_AI_기록까지_지운다_CSRF_값이_없으면_막힌다() throws Exception{
+        MockHttpSession session = loggedIn("10.2.0.34");
+        String csrf = (String) session.getAttribute("admin.csrf");
+        String imageKey = imageStorage.saveJpeg(TestImages.jpeg(30 , 30));
+        String thumbnailKey = imageStorage.saveJpeg(TestImages.jpeg(20 , 20));
+        String smallKey = imageStorage.saveJpeg(TestImages.jpeg(10 , 10));
+        Post post = postRepository.save(new Post("완전삭제시험" , passwordEncoder.encode("1234") , "메모" , imageKey , thumbnailKey , null));
+        post.addSmallThumbnail(smallKey);
+        foodAnalysisRepository.save(notFood(post));
+        postLocationRepository.save(new PostLocation(post , GeoPoint.of(37.566535 , 126.977969) , Instant.now()));
+        Comment comment = commentRepository.save(new Comment(post.getId() , "댓글러" , passwordEncoder.encode("1234") , "댓글"));
+        commentRepository.save(new Comment(post.getId() , comment.getId() , "답글러" , passwordEncoder.encode("1234") , "답글"));
+        postTagRepository.save(new PostTag(post.getId() , FoodTag.MEAL , Instant.now()));
+        post.deleteByAuthor();
+        postRepository.flush();
+        flushAndClear();
+        Long id = post.getId();
+
+        // 폼에 숨겨 둔 값이 없으면 지우지 않는다
+        mockMvc.perform(post("/admin/archive/" + id + "/purge").session(session))
+                .andExpect(status().isUnauthorized());
+        assertThat(postRepository.findById(id)).isPresent();
+        assertThat(imageStorage.load(imageKey)).isPresent();
+
+        mockMvc.perform(post("/admin/archive/" + id + "/purge").session(session).param("_csrf" , csrf).param("page" , "1"))
+                .andExpect(redirectedUrl("/admin/archive?page=1"))
+                .andExpect(flash().attribute("message" , id + "번 글을 완전히 지웠습니다. 사진, 댓글, 위치, AI 기록도 함께 지웠습니다."));
+        flushAndClear();
+        assertThat(postRepository.findById(id)).isEmpty();
+        assertThat(foodAnalysisRepository.findById(id)).isEmpty();
+        assertThat(postLocationRepository.findById(id)).isEmpty();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM comments WHERE post_id = ?" , Long.class , id)).isZero();
+        assertThat(postTagRepository.findByPostIdOrderByTag(id)).isEmpty();
+        assertThat(imageStorage.load(imageKey)).isEmpty();
+        assertThat(imageStorage.load(thumbnailKey)).isEmpty();
+        assertThat(imageStorage.load(smallKey)).isEmpty();
+        mockMvc.perform(get("/admin/images/" + imageKey).session(session)).andExpect(status().isNotFound());
+
+        // 다시 누르면(이미 없는 글) 알림으로 알려 준다
+        mockMvc.perform(post("/admin/archive/" + id + "/purge").session(session).param("_csrf" , csrf))
+                .andExpect(redirectedUrl("/admin/archive?page=1"))
+                .andExpect(flash().attribute("error" , id + "번 글을 완전히 지우지 못했습니다. 게시글을 찾을 수 없습니다."));
+    }
+
+    // 살아 있는 글은 보관함의 완전 삭제로 지우지 못한다 (먼저 글 목록에서 지워 보관함으로 옮겨야 한다)
+    @Test
+    void 살아_있는_글은_완전_삭제하지_못한다() throws Exception{
+        MockHttpSession session = loggedIn("10.2.0.36");
+        Post active = savePost("완전삭제시험");
+        flushAndClear();
+
+        mockMvc.perform(post("/admin/archive/" + active.getId() + "/purge").session(session).param("_csrf" , (String) session.getAttribute("admin.csrf")))
+                .andExpect(flash().attribute("error" , active.getId() + "번 글을 완전히 지우지 못했습니다. 게시글을 찾을 수 없습니다."));
+        flushAndClear();
+        assertThat(postRepository.findById(active.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.ACTIVE);
+    }
+
+    // AI 일이 도는 중인 글은 완전 삭제를 멈춘다: 그 일이 결과를 저장하다가 없는 글에 부딪혀 에러를 내지 않게.
+    // 분석을 일꾼이 방금 맡은 글, 태그 채우기가 방금 맡은 글 둘 다
+    @Test
+    void AI가_방금_맡은_글은_완전_삭제를_멈추고_알림으로_까닭을_보여준다() throws Exception{
+        MockHttpSession session = loggedIn("10.2.0.35");
+        String csrf = (String) session.getAttribute("admin.csrf");
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        Instant staleBefore = now.minus(FoodAnalysisService.CLAIM_STALE_AFTER);
+        Post analyzing = savePost("AI처리시험");
+        foodAnalysisRepository.save(new FoodAnalysis(analyzing));
+        analyzing.deleteByAdmin();
+        Post tagging = savePost("AI처리시험");
+        foodAnalysisRepository.save(notFood(tagging));
+        tagging.deleteByAdmin();
+        postRepository.flush();
+        assertThat(foodAnalysisRepository.claimAnalysis(analyzing.getId() , now , staleBefore)).isOne();
+        assertThat(foodAnalysisRepository.claimTagging(tagging.getId() , now , staleBefore)).isOne();
+        flushAndClear();
+
+        for(Long id : List.of(analyzing.getId() , tagging.getId())){
+            mockMvc.perform(post("/admin/archive/" + id + "/purge").session(session).param("_csrf" , csrf))
+                    .andExpect(redirectedUrl("/admin/archive?page=1"))
+                    .andExpect(flash().attribute("error" , id + "번 글을 완전히 지우지 못했습니다. AI가 아직 이 글을 처리하고 있습니다. 몇 분 뒤 다시 해 주세요."));
+            flushAndClear();
+            assertThat(postRepository.findById(id)).isPresent();
+            assertThat(foodAnalysisRepository.findById(id)).isPresent();
+        }
+    }
+
+    // 맡은 지 3분(FoodAnalysisService.CLAIM_STALE_AFTER)이 지난 일은 끝난(죽은) 일로 보고 지운다.
+    // 지운 글은 다시 넣기가 맡지 않아서 PENDING으로 남을 수 있는데, 그런 글도 지울 수 있어야 한다
+    @Test
+    void AI가_맡은_지_오래된_글은_끝난_일로_보고_완전히_지운다() throws Exception{
+        MockHttpSession session = loggedIn("10.2.0.37");
+        Instant tenMinutesAgo = Instant.now().truncatedTo(ChronoUnit.MICROS).minus(Duration.ofMinutes(10));
+        Post stuck = savePost("AI처리시험");
+        foodAnalysisRepository.save(new FoodAnalysis(stuck));
+        stuck.deleteByAdmin();
+        postRepository.flush();
+        assertThat(foodAnalysisRepository.claimAnalysis(stuck.getId() , tenMinutesAgo , tenMinutesAgo.minus(FoodAnalysisService.CLAIM_STALE_AFTER))).isOne();
+        flushAndClear();
+
+        mockMvc.perform(post("/admin/archive/" + stuck.getId() + "/purge").session(session).param("_csrf" , (String) session.getAttribute("admin.csrf")))
+                .andExpect(flash().attribute("message" , stuck.getId() + "번 글을 완전히 지웠습니다. 사진, 댓글, 위치, AI 기록도 함께 지웠습니다."));
+        flushAndClear();
+        assertThat(postRepository.findById(stuck.getId())).isEmpty();
+        assertThat(foodAnalysisRepository.findById(stuck.getId())).isEmpty();
     }
 
     // 운영 통계 화면 (JM-75): 운영자 API와 같은 값을 서버에서 그린다. 머리말의 로그아웃 폼에 CSRF 값이 들어간다
@@ -372,6 +633,27 @@ class AdminPageTest {
         // CSRF 값이 없으면 보내지 않는다
         mockMvc.perform(post("/admin/mail/test").session(session).param("to" , "BOUNCE"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    // 지금까지 바꾼 것을 DB로 내려보내고(flush) JPA의 기억을 비운다(clear). 서비스는 이 테스트의 트랜잭션에 함께 들어가서
+    // 트랜잭션이 끝날 때까지 DB로 내려가지 않은 값이 있다. 내려보내지 않고 비우면 그 값을 잃는다
+    private void flushAndClear(){
+        entityManager.flush();
+        entityManager.clear();
+    }
+
+    // 사진 파일이 없는 글 (사진 이름만 무작위로). 보관함 테스트가 쓴다
+    private Post savePost(String nickname){
+        return postRepository.save(new Post(nickname , passwordEncoder.encode("1234") , null ,
+                UUID.randomUUID() + ".jpg" , UUID.randomUUID() + ".jpg" , null));
+    }
+
+    // AI가 음식이 아니라고 본 분석 기록 (분석이 끝난 글)
+    private static FoodAnalysis notFood(Post post){
+        FoodAnalysis analysis = new FoodAnalysis(post);
+        analysis.markNotFood(new FoodAnalyzerResponse(
+                new FoodAnalysisResult(false , List.of() , "HIGH" , "음식이 아니에요") , "test-model" , 1300 , 50) , 1500);
+        return analysis;
     }
 
     // 이 테스트의 트랜잭션에서 보이는 사용자 흐름 줄 수 (테스트 설정은 요청 스레드에서 바로 저장한다)

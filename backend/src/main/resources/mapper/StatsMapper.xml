@@ -56,7 +56,7 @@
 		WHERE cumulative >= 0.95
 	</select>
 
-	<!-- 글을 지우면 위치는 완전히 지워지므로, 남아 있는 글만 놓고 비율을 본다. 좌표는 읽지 않고 개수만 센다. -->
+	<!-- 지운 글의 위치는 보관함에서 완전 삭제할 때까지 남지만(JM-132), 비율은 남아 있는 글(ACTIVE)만 놓고 본다. 좌표는 읽지 않고 개수만 센다. -->
 	<select id="findLocationCounts" resultType="backend.stats.model.dto.LocationCounts">
 		SELECT COUNT(*) AS active_posts, COUNT(location.post_id) AS with_location
 		FROM posts post
