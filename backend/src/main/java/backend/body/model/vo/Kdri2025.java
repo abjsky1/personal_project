@@ -37,7 +37,7 @@ public final class Kdri2025 {
     static final double PROTEIN_PER_KG = 0.9125;
 
     // 이 칼로리 이하로 나오면 어떤 목표에서도 권장량을 내지 않는다 (의학적 감시가 필요한 초저열량식, 영양 기준 자료 5절의 막는 것, JM-117)
-    // 바른 범위의 키와 몸무게로도 아주 작고 나이 든 몸이면 식이 800 kcal 아래로 나온다 (예: 여 120세, 100 cm, 25 kg, 비활동적 464 kcal)
+    // 바른 범위의 키와 몸무게로도 아주 작고 나이 든 몸이면 식이 800 kcal 아래로 나온다 (예: 여 120세, 100 cm, 25 kg, 비활동적 485 kcal)
     public static final int NO_TARGET_KCAL = 800;
 
     // 탄수화물 권장섭취량 (모든 성인)

@@ -56,6 +56,24 @@ class DayCompareTest {
     }
 
     @Test
+    void 목표_단백질까지_먹은_날은_비율이_띠를_넘어도_높다고_하지_않는다(){
+        // 감량 목표 2,000 kcal (유지 2,500), 단백질 109 g, 단백질 띠 10 ~ 22% (JM-117)
+        DailyTarget lose = new DailyTarget(DailyTarget.Basis.FORMULA , 2000 , 109 , 130 , 50 , 65 , 10 , 22 , 15 , 30 , "30 ~ 49세" , Sex.MALE ,
+                ActivityLevel.LOW_ACTIVE , Goal.LOSE , 2500);
+        // 1,900 kcal(95%, 알맞아요)에 단백질을 목표만큼 109 g 먹으면 23%라 띠를 넘지만, 목표보다 많이 먹은 게 아니다
+        DayCompare exact = DayCompare.of(day(false , "1900" , 240 , 109 , 56 , 1 , 51 , 23 , 27) , lose);
+        assertThat(exact.kcalStatus()).isEqualTo("알맞아요");
+        assertThat(exact.macros().get(1).status()).isEqualTo("알맞아요");
+        assertThat(exact.macros().get(1).lacking()).isFalse();
+        // 105 g은 목표보다 적다: "부족해요"와 "높아요"가 같이 나오지 않는다
+        DayCompare less = DayCompare.of(day(false , "1800" , 230 , 105 , 51 , 1 , 51 , 23 , 25) , lose);
+        assertThat(less.macros().get(1).lacking()).isTrue();
+        assertThat(less.macros().get(1).status()).isEqualTo("알맞아요");
+        // 목표보다 많이 먹고 띠도 넘으면 높아요
+        assertThat(DayCompare.of(day(false , "1900" , 220 , 120 , 56 , 1 , 46 , 25 , 27) , lose).macros().get(1).status()).isEqualTo("높아요");
+    }
+
+    @Test
     void 오늘은_한_마디_대신_남은_칼로리와_모자란_것_하나를_보인다(){
         // 단백질 30 g은 권장 60 g의 절반, 탄수화물 100 g은 130 g의 77%: 더 모자란 단백질
         DayCompare today = DayCompare.of(day(true , "1250" , 100 , 30 , 20 , 2) , TARGET);

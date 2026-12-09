@@ -83,12 +83,15 @@ class GoalRuleTest {
         assertThat(thin.target().goal()).isEqualTo(Goal.MAINTAIN);
         assertThat(thin.target().kcal()).isEqualTo(thin.target().baseKcal());
         assertThat(thin.target().proteinG()).isEqualTo(50);
-        assertThat(thin.goalNotes()).containsExactly("BMI가 18.2로 18.5보다 낮아서 감량 칼로리를 내지 않고 건강 유지로 보여 드려요.");
+        assertThat(thin.goalNotes()).containsExactly("BMI(18.2)가 18.5보다 낮아서 감량 칼로리를 내지 않고 건강 유지로 보여 드려요.");
 
         // 경계: 170 cm 53.4 kg은 18.477이라 막고(반올림한 18.5로 견주지 않는다), 53.5 kg은 18.512라 줄인다
         MyTarget edge = Kdri2025.of(man("170" , "53.4" , Goal.LOSE , null) , TODAY);
         assertThat(edge.target().goal()).isEqualTo(Goal.MAINTAIN);
-        assertThat(edge.goalNotes()).containsExactly("BMI가 18.4로 18.5보다 낮아서 감량 칼로리를 내지 않고 건강 유지로 보여 드려요.");
+        assertThat(edge.goalNotes()).containsExactly("BMI(18.4)가 18.5보다 낮아서 감량 칼로리를 내지 않고 건강 유지로 보여 드려요.");
+        // "17.3로"처럼 숫자 뒤의 조사가 틀리지 않게 숫자는 괄호 안에 (170 cm 50.0 kg은 17.30)
+        assertThat(Kdri2025.of(man("170" , "50.0" , Goal.LOSE , null) , TODAY).goalNotes()).containsExactly(
+                "BMI(17.3)가 18.5보다 낮아서 감량 칼로리를 내지 않고 건강 유지로 보여 드려요.");
         MyTarget over = Kdri2025.of(man("170" , "53.5" , Goal.LOSE , null) , TODAY);
         assertThat(over.target().goal()).isEqualTo(Goal.LOSE);
         assertThat(over.target().kcal()).isEqualTo(over.target().baseKcal() - 500);
@@ -96,6 +99,33 @@ class GoalRuleTest {
 
         // 근육 늘리기는 마른 몸에도 낸다 (칼로리를 줄이지 않아서)
         assertThat(Kdri2025.of(man("173.4" , "55.0" , Goal.MUSCLE , true) , TODAY).target().goal()).isEqualTo(Goal.MUSCLE);
+    }
+
+    @Test
+    void 칼로리를_줄여_권장섭취량이_20퍼센트를_넘으면_운동_영양_기준이라고_하지_않는다(){
+        // 2026년에 40세 여 160 cm 80 kg 비활동적: 1,988 → 1,900, 감량 1,400 kcal. 단백질은 권장섭취량 80 × 0.9125 = 73 g
+        // 73 × 4 = 292 kcal는 1,400 kcal의 20.9%: 띠는 21%까지 넓히지만, 운동 영양 기준이 아니라 줄인 칼로리 때문이라고 적는다
+        MyTarget lose = Kdri2025.of(woman(1986 , "160" , "80" , Goal.LOSE , false) , TODAY);
+        assertThat(lose.target().kcal()).isEqualTo(1400);
+        assertThat(lose.target().proteinG()).isEqualTo(73);
+        assertThat(lose.target().proteinTo()).isEqualTo(21);
+        assertThat(lose.goalNotes()).noneMatch(note -> note.contains("운동 영양 기준"));
+        assertThat(lose.goalNotes()).anyMatch(note -> note.contains("21%까지") && note.contains("칼로리를 줄여서"));
+    }
+
+    @Test
+    void 운동_영양_기준의_단백질은_하루_칼로리의_35퍼센트까지만(){
+        // 같은 여자가 근력운동을 하면 80 × 1.6 = 128 g, 1,400 kcal의 36.6%라 탄수화물 50%와 지방 15%를 함께 지킬 수 없다
+        // 섭취기준이 바탕으로 쓴 IOM 2005의 단백질 적정비율 위 끝 35%에서 멈춘다: 1,400 × 0.35 / 4 = 122.5 → 122 g, 띠 35%
+        MyTarget capped = Kdri2025.of(woman(1986 , "160" , "80" , Goal.LOSE , true) , TODAY);
+        assertThat(capped.target().proteinG()).isEqualTo(122);
+        assertThat(capped.target().proteinTo()).isEqualTo(35);
+        assertThat(capped.target().carbsFrom() + capped.target().fatFrom() + capped.target().proteinTo()).isLessThanOrEqualTo(100);
+        assertThat(capped.goalNotes()).anyMatch(note -> note.contains("35%") && note.contains("122 g"));
+        // 폼이 받는 가장 무거운 몸(250 kg)도 35%를 넘지 않는다
+        DailyTarget heaviest = Kdri2025.of(woman(1986 , "160" , "250" , Goal.MUSCLE , true) , TODAY).target();
+        assertThat(heaviest.proteinTo()).isEqualTo(35);
+        assertThat(heaviest.proteinG() * 400L).isLessThanOrEqualTo(35L * heaviest.kcal());
     }
 
     @Test
