@@ -17,6 +17,7 @@ import 'styles.dart';
 // 웹 글 상세(posts/detail.jsp)의 휴대폰 모양을 따른다. 처음 열 때 한 번 앱 조회 기록을 보낸다 (기획서 19.3절)
 // 분석 중인 글이면 웹처럼 2초마다 분석이 끝났는지 묻고, 끝나면 글을 다시 받아 결과를 보인다 (JM-130)
 // 비회원의 글에는 웹처럼 메모 수정, 글 삭제, 확정하기 칸이 있다 (JM-135, post_edit_forms.dart)
+// 마이페이지에서 로그인한 회원 자신의 글(서버가 준 mine)에도 있고, 그때는 비밀번호를 묻지 않는다 (JM-136, 웹의 글쓴 회원과 같다)
 class PostDetailPage extends StatefulWidget {
   const PostDetailPage({
     super.key,
@@ -108,6 +109,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
   final DeleteDraft _deleteDraft = DeleteDraft();
   // 확정 칸이 없는 글(확정할 수 없거나 이미 확정한 글, 비밀번호로 고치지 않는 글)은 null
   ConfirmDraft? _confirmDraft;
+  // 이 화면이 마지막으로 본 로그인 값 (JM-136 검토). 바뀌면 글을 다시 받는다 (_onLoginChanged)
+  String? _seenToken;
+  // 글을 받으라고 보낸 횟수 (JM-136 검토). 마지막에 보낸 요청의 답만 쓴다:
+  // 로그인이 바뀌기 전에 보낸 요청의 답이 늦게 와서 바뀐 뒤의 답(내 글인지)을 덮지 않게
+  int _loads = 0;
 
   @override
   void initState() {
@@ -116,10 +122,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
     _load();
     _loadLiked();
     _loadComments();
+    _seenToken = widget.api.session.token;
+    widget.api.session.addListener(_onLoginChanged);
   }
 
   @override
   void dispose() {
+    widget.api.session.removeListener(_onLoginChanged);
     _pollTimer?.cancel();
     _memoDraft.dispose();
     _deleteDraft.dispose();
@@ -129,11 +138,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   // 글을 받아 그린다. 처음 받았을 때만 앱 조회 기록을 보낸다. 받았으면 true
   Future<bool> _load() async {
+    final load = ++_loads;
     try {
       // 1. 글을 받는다
       final post = await widget.api.fetchPost(widget.postId);
-      // 그사이 화면을 나갔으면 그릴 곳이 없다 (받기는 했으니 true)
-      if (!mounted) {
+      // 그사이 화면을 나갔으면 그릴 곳이 없다 (받기는 했으니 true). 그사이 다시 받으라고 보냈으면 그 답을 쓴다
+      if (!mounted || load != _loads) {
         return true;
       }
       // 확정은 되돌릴 수 없다 (JM-135 검토): 보던 글이 확정한 글인데 받은 글이 확정 전이면, 확정하기 전에 보낸 요청
@@ -158,6 +168,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
       _watchAnalysis(post);
       return true;
     } catch (error) {
+      // 그사이 다시 받으라고 보냈으면 그 답을 기다린다
+      if (load != _loads) {
+        return true;
+      }
       // 3. 없는 글이나 지운 글(404)이면 보던 글이 있어도 안내 화면으로 바꾸고 피드에서 그 카드를 뺀다 (JM-135)
       //    다른 기기나 웹에서 지운 글을 당겨서 새로 고쳤을 때. 전에는 지운 글을 그대로 두고 "새로 고치지 못했어요."만 알렸다
       if (error is ApiException && error.notFound) {
@@ -174,11 +188,32 @@ class _PostDetailPageState extends State<PostDetailPage> {
     }
   }
 
+  // 로그인 상태가 바뀌었다 (JM-136 검토). 로그인 값이 바뀌었으면 글을 다시 받아 내 글인지(mine)를 맞춘다
+  // - 앱으로 돌아와 로그인이 끝난 것을 알았을 때(홈의 checkLogin): 고치는 칸을 누르기 전에 없앤다
+  // - 앱을 켜고 남긴 로그인을 읽기 전에 연 화면: 읽은 뒤에 내 글의 고치는 칸을 보인다
+  // 닉네임만 바뀐 것(같은 로그인 값)은 글과 상관없어 다시 받지 않는다
+  void _onLoginChanged() {
+    final token = widget.api.session.token;
+    if (token == _seenToken) {
+      return;
+    }
+    _seenToken = token;
+    // 안내 화면(없는 글이거나 받지 못함)이면 그대로 둔다. 처음 받는 중이면 다시 보내 새 답을 쓴다 (_loads)
+    if (_error != null) {
+      return;
+    }
+    _load();
+  }
+
   // 받은 글로 바꾼다 (setState 안에서 부른다). 좋아요 수는 큰 쪽을 두고, 확정 칸의 입력을 받은 글에 맞춘다
+  // 고칠 수 없는 글이 되면(로그인이 끝나 내 글이 아니게 됨) 펼친 칸을 접는다: 메모 수정 칸을 연 동안 숨긴 메모가 다시 보인다 (JM-136 검토)
   void _setPost(PostDetail post) {
     _post = post;
     _error = null;
     _likeCount = LikedPosts.largerCount(_likeCount, post.likeCount);
+    if (!post.passwordPost && !post.mine) {
+      _openAction = null;
+    }
     _syncConfirm(post);
   }
 
@@ -187,7 +222,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
   // 직접 적기를 더 쓸 수 없게 됐으면(한 번 써서) 직접 적기를 고른 줄을 첫 후보로 돌린다
   void _syncConfirm(PostDetail post) {
     final analysis = post.analysis;
-    final rows = post.passwordPost && analysis != null
+    final rows = (post.passwordPost || post.mine) && analysis != null
         ? analysis.confirmRows
         : const <ConfirmRow>[];
     final draft = _confirmDraft;
@@ -202,7 +237,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
       if (draft != null) {
         _disposeLater(draft);
       }
-      _confirmDraft = ConfirmDraft(rows, trusted: widget.password != null);
+      _confirmDraft = ConfirmDraft(
+        rows,
+        trusted: widget.password != null,
+        mine: post.mine,
+      );
       return;
     }
     if (analysis != null && !analysis.typedAllowed) {
@@ -552,14 +591,16 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   // 메모를 고친다 (JM-135). 고치면 서버가 준 글로 바꾸고 칸을 접는다 (웹은 상세 화면을 다시 연다)
   // 고치지 못하면 칸 아래에 까닭을 보인다: 칸 검사(300자, 빈 비밀번호), 틀린 비밀번호, 보내지 못함
+  // 내 글이면(JM-136) 비밀번호 없이 로그인으로 고친다. 로그인이 끝났으면 _notMineAnymore
   Future<void> _saveMemo() async {
     final draft = _memoDraft;
     if (draft.sending) {
       return;
     }
     _closeKeyboard();
+    final mine = _post?.mine ?? false;
     // 1. 빈 비밀번호는 보내지 않는다 (웹은 브라우저가 막는다. 서버도 같은 문구로 막는다)
-    if (draft.password.text.isEmpty) {
+    if (!mine && draft.password.text.isEmpty) {
       setState(() {
         draft.clearMessages();
         draft.fieldErrors = {
@@ -579,13 +620,18 @@ class _PostDetailPageState extends State<PostDetailPage> {
       post = await widget.api.updateMemo(
         widget.postId,
         draft.memo.text,
-        draft.password.text,
+        mine ? null : draft.password.text,
       );
     } catch (error) {
       draft.sending = false;
       // 그사이 지운 글이면 안내 화면으로
       if (error is ApiException && error.code == 'POST_NOT_FOUND') {
         _gone();
+        return;
+      }
+      // 로그인이 끝났거나 내 글이 아니게 됐으면 알리고 글을 다시 받는다 (JM-136)
+      if (error is ApiException && lostOwnership(error)) {
+        await _notMineAnymore(error);
         return;
       }
       if (!mounted) {
@@ -618,14 +664,16 @@ class _PostDetailPageState extends State<PostDetailPage> {
   // 글을 지운다 (JM-135). 보내기 전에 웹처럼 "정말 삭제할까요?"를 묻는다
   // 지웠으면 피드에서 그 카드를 빼고 피드로 돌아간다 (웹은 지운 뒤 목록 화면으로 간다)
   // 지우지 못하면 칸 아래에 까닭을 보인다 (틀린 비밀번호, 보내지 못함)
+  // 내 글이면(JM-136) 비밀번호 없이 로그인으로 지운다. 로그인이 끝났으면 _notMineAnymore
   Future<void> _deletePost() async {
     final draft = _deleteDraft;
     if (draft.sending) {
       return;
     }
     _closeKeyboard();
+    final mine = _post?.mine ?? false;
     // 1. 빈 비밀번호는 보내지 않는다 (웹은 브라우저가 막는다)
-    if (draft.password.text.isEmpty) {
+    if (!mine && draft.password.text.isEmpty) {
       setState(() {
         draft.error = passwordRequiredText;
       });
@@ -642,12 +690,20 @@ class _PostDetailPageState extends State<PostDetailPage> {
       draft.error = null;
     });
     try {
-      await widget.api.deletePost(widget.postId, draft.password.text);
+      await widget.api.deletePost(
+        widget.postId,
+        mine ? null : draft.password.text,
+      );
     } catch (error) {
       draft.sending = false;
       // 이미 지운 글이면(다른 기기에서 지움) 안내 화면으로
       if (error is ApiException && error.code == 'POST_NOT_FOUND') {
         _gone();
+        return;
+      }
+      // 로그인이 끝났거나 내 글이 아니게 됐으면 알리고 글을 다시 받는다 (JM-136)
+      if (error is ApiException && lostOwnership(error)) {
+        await _notMineAnymore(error);
         return;
       }
       if (!mounted) {
@@ -703,13 +759,18 @@ class _PostDetailPageState extends State<PostDetailPage> {
       return;
     }
     _closeKeyboard();
-    // 방금 올린 글이면 그때의 비밀번호, 아니면 칸에 넣은 비밀번호
-    final password = draft.trusted
-        ? widget.password ?? ''
-        : draft.password.text;
+    // 내 글이면 비밀번호 없이 로그인으로 (null, JM-136), 방금 올린 글이면 그때의 비밀번호, 아니면 칸에 넣은 비밀번호
+    final String? password;
+    if (draft.mine) {
+      password = null;
+    } else if (draft.trusted) {
+      password = widget.password ?? '';
+    } else {
+      password = draft.password.text;
+    }
     // 1. 빈 비밀번호와 맞지 않는 값은 보내지 않는다 (웹은 브라우저가 막는다. 서버도 같은 규칙으로 막는다)
     final String? problem;
-    if (password.isEmpty) {
+    if (password != null && password.isEmpty) {
       problem = passwordRequiredText;
     } else if (!draft.valid) {
       problem = invalidConfirmText;
@@ -777,6 +838,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
       _gone();
       return;
     }
+    // 로그인이 끝났거나 내 글이 아니게 됐으면 알리고 글을 다시 받는다 (JM-136). 확정은 되지 않았다
+    if (error is ApiException && lostOwnership(error)) {
+      await _notMineAnymore(error);
+      return;
+    }
     if (!mounted) {
       return;
     }
@@ -812,6 +878,21 @@ class _PostDetailPageState extends State<PostDetailPage> {
             code != 'INVALID_CONFIRMATION')) {
       await _load();
     }
+  }
+
+  // 내 글을 고치려는데 로그인이 끝났거나(401 LOGIN_EXPIRED) 내 글이 아니라는 답(403 NOT_POST_OWNER)을 받았다 (JM-136)
+  // 웹에서 "다른 기기 모두 로그아웃"을 했거나 비밀번호를 바꿨을 때다 (로그인이 끝났으면 ApiClient가 휴대폰의 로그인을 이미 지웠다)
+  // 까닭을 화면 아래에 알리고, 펼친 칸을 접고, 글을 다시 받는다: 로그인하지 않은 모양이라 고치는 칸이 없어진다
+  Future<void> _notMineAnymore(ApiException error) async {
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _openAction = null;
+    });
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(error.message ?? loginEndedText)));
+    await _load();
   }
 
   // 자판을 내린다 (JM-135). 묻는 창이 닫히면 플러터는 이 화면이 마지막으로 기억한 칸에 초점을 되돌려 자판이 다시 올라온다
@@ -977,8 +1058,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
                 style: const TextStyle(fontSize: 16, color: AppColors.text),
               ),
             ),
-          // 3-1. "메모 수정", "글 삭제" (JM-135). 비밀번호로 고치는 글(비회원의 글)에만
-          if (post.passwordPost)
+          // 3-1. "메모 수정", "글 삭제" (JM-135). 비밀번호로 고치는 글(비회원의 글)과 내 글(JM-136)에만
+          //      내 글이면 비밀번호 칸이 없다 (mine, withPassword)
+          if (post.passwordPost || post.mine)
             PostActions(
               key: const ValueKey('post-actions'),
               open: _openAction,
@@ -986,11 +1068,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
               memoForm: MemoEditForm(
                 draft: _memoDraft,
                 onSubmit: _memoDraft.sending ? null : _saveMemo,
+                mine: post.mine,
               ),
               deleteForm: CommentDeleteForm(
                 draft: _deleteDraft,
                 onSubmit: _deleteDraft.sending ? null : _deletePost,
                 buttonText: _deleteDraft.sending ? '삭제하는 중…' : '삭제',
+                withPassword: !post.mine,
               ),
             ),
           // 4. AI 분석 결과 (분석 기록이 없는 옛날 글은 없다). 확정할 수 있는 글이면 그 아래에 확정 칸 (JM-135)

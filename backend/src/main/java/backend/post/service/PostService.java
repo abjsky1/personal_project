@@ -103,7 +103,7 @@ public class PostService {
     // 회원의 글을 저장할 때 회원 줄을 잠그고 지금 닉네임을 읽는다 (JM-115)
     private final MemberRepository memberRepository;
 
-    // 비회원의 글 저장 (앱의 글 올리기 API도 이것을 쓴다)
+    // 비회원의 글 저장 (테스트가 쓴다. 웹 글쓰기와 앱의 글 올리기 API는 아래의 create(form, member)를 부른다, JM-136)
     public Long create(PostCreateForm form){
         return create(form , null);
     }
@@ -449,10 +449,11 @@ public class PostService {
 
     // 앱의 글 상세: 웹 상세 화면과 같은 글(ACTIVE만)과 같은 분석 결과. 없거나 지운 글이면 POST_NOT_FOUND (404)
     // 웹 조회수는 올리지 않는다. 앱에서 연 것은 앱이 따로 recordAppView를 불러 센다 (기획서 19.3)
-    // 앱에는 아직 로그인이 없어서 공개 글만 준다 (JM-115)
+    // viewerId: 앱에 로그인해 보는 회원의 번호 (JM-136, AppLoginReader). 로그인하지 않았으면 null이라 공개 글만 준다 (JM-115).
+    // 로그인한 회원에게는 자기의 나만 보기 글도 주고, 자기 글이면 mine이 true다 (앱이 고치기 칸을 비밀번호 없이 보인다)
     @Transactional(readOnly = true)
-    public AppPostDetail getAppDetail(Long id){
-        return AppPostDetail.from(findVisiblePost(id , null) , foodAnalysisService.getView(id));
+    public AppPostDetail getAppDetail(Long id , Long viewerId){
+        return AppPostDetail.from(findVisiblePost(id , viewerId) , foodAnalysisService.getView(id) , viewerId);
     }
 
     // 앱에서 글 상세를 한 번 연 기록을 한 줄 남긴다 (app_post_views). 없거나 지운 글이면 POST_NOT_FOUND (404)
@@ -693,7 +694,7 @@ public class PostService {
     }
 
     // 지우지 않은 글 중 이 사람에게 보이는 글 (JM-115). 나만 보기 글을 남이 열면 없는 글처럼 POST_NOT_FOUND (있다는 것도 알리지 않는다)
-    // viewerId: 보는 사람의 회원 번호. 로그인하지 않았거나 회원을 볼 수 없는 곳(앱)이면 null → 공개 글만
+    // viewerId: 보는 사람의 회원 번호. 로그인하지 않았으면 null → 공개 글만 (앱은 JM-136부터 실어 보낸 로그인 값으로 본다)
     private Post findVisiblePost(Long id , Long viewerId){
         Post post = findActivePost(id);
         if(!post.isVisibleTo(viewerId)){

@@ -155,6 +155,7 @@ class PostDetail {
     required this.viewCount,
     required this.likeCount,
     required this.passwordPost,
+    this.mine = false,
     required this.analysis,
   });
 
@@ -172,10 +173,12 @@ class PostDetail {
   // 서버가 이 칸을 보내기 전(JM-127 배포 전)에는 null이다. 그때 좋아요 단추는 숫자 없이 "좋아요"만 보여 준다
   final int? likeCount;
   // 글을 올릴 때 넣은 비밀번호로 고치는 글인지 (JM-135, 웹의 passwordPost). 비회원의 글이면 true다
-  // true인 글에만 메모 수정, 글 삭제, 확정 칸을 그린다. 회원의 글과 탈퇴한 회원의 글은 false다
-  // (회원의 글은 웹에서 로그인한 글쓴이만 고친다. 앱에는 아직 로그인이 없다)
+  // true인 글에는 비밀번호를 묻는 메모 수정, 글 삭제, 확정 칸을 그린다. 회원의 글과 탈퇴한 회원의 글은 false다
   // 서버가 이 칸을 보내기 전(JM-135 배포 전)에는 칸이 없어 false로 읽는다: 그때는 고치는 칸이 나오지 않는다
   final bool passwordPost;
+  // 이 앱에 로그인한 회원의 글인지 (JM-136). true면 비밀번호를 묻지 않는 메모 수정, 글 삭제, 확정 칸을 그린다 (웹의 owner)
+  // 로그인하지 않았거나 남의 글이면 false다. 서버가 이 칸을 보내기 전(JM-136 배포 전)에는 칸이 없어 false로 읽는다
+  final bool mine;
   // AI 분석 결과. 분석 기록이 없는 옛날 글은 null
   final Analysis? analysis;
 
@@ -191,6 +194,7 @@ class PostDetail {
       viewCount: json['viewCount'] as int,
       likeCount: (json['likeCount'] as num?)?.toInt(),
       passwordPost: json['passwordPost'] as bool? ?? false,
+      mine: json['mine'] as bool? ?? false,
       analysis: analysis == null ? null : Analysis.fromJson(analysis),
     );
   }
@@ -568,10 +572,11 @@ class PickedPhoto {
 // 글을 올릴 때 보내는 칸들 (JM-130, 웹 글쓰기 폼과 같은 이름)
 // 쓴 그대로 보낸다: 앞뒤 빈칸을 떼는 것과 길이 검사, 사진 검사는 서버가 웹과 같은 규칙으로 한다
 class PostUpload {
+  // 로그인한 회원으로 올리면 nickname과 password를 넣지 않는다 (JM-136)
   PostUpload({
     required this.photo,
-    required this.nickname,
-    required this.password,
+    this.nickname,
+    this.password,
     required this.memo,
     required this.locationConsent,
     required this.uploadKey,
@@ -580,9 +585,10 @@ class PostUpload {
 
   // 고른 사진. 고르지 않았으면 null (서버가 "사진을 골라 주세요."로 답한다)
   final PickedPhoto? photo;
-  final String nickname;
-  // 메모를 고치거나 글을 지울 때 필요한 비밀번호 (서버는 해시로만 남긴다)
-  final String password;
+  // 비회원의 글의 닉네임. 회원으로 올리면 null이다 (서버가 회원의 닉네임을 쓴다)
+  final String? nickname;
+  // 비회원의 글을 고치거나 지울 때 필요한 비밀번호 (서버는 해시로만 남긴다). 회원으로 올리면 null이다
+  final String? password;
   final String memo;
   // 위치와 촬영 시각 제공 동의 (웹의 체크박스처럼 true나 false를 보낸다)
   final bool locationConsent;
@@ -592,11 +598,14 @@ class PostUpload {
   // 칼로리 확정 방식 (JM-135, 웹 글쓰기와 같은 값): AUTO(AI가 바로 확정, 처음 값), USER(AI가 낸 후보를 보고 내가 확정)
   final String confirmMode;
 
-  // 사진 밖의 글자 칸들
+  // 로그인한 회원으로 올리는지 (JM-136). 그러면 ApiClient가 로그인 값을 머리글에 싣는다
+  bool get asMember => nickname == null && password == null;
+
+  // 사진 밖의 글자 칸들. 회원으로 올리면 닉네임과 비밀번호 칸은 보내지 않는다 (?: 값이 null이면 그 칸을 빼고 만든다)
   Map<String, String> fields() {
     return {
-      'nickname': nickname,
-      'password': password,
+      'nickname': ?nickname,
+      'password': ?password,
       'memo': memo,
       'locationConsent': '$locationConsent',
       'uploadKey': uploadKey,

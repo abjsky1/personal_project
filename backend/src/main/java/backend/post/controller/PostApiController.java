@@ -4,10 +4,11 @@ import java.net.URI;
 import java.util.List;
 
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.BindingResult;
-import org.springframework.validation.annotation.Validated;
+import org.springframework.validation.beanvalidation.SpringValidatorAdapter;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -20,6 +21,8 @@ import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.common.error.FieldErrorResponse;
 import backend.common.web.AppAgent;
+import backend.member.model.dto.LoginMember;
+import backend.member.web.AppLoginReader;
 import backend.member.web.MemberNicknames;
 import backend.post.model.dto.AppFeedPage;
 import backend.post.model.dto.AppPostCreated;
@@ -29,11 +32,13 @@ import backend.post.model.dto.FeedFilter;
 import backend.post.model.dto.PostCreateForm;
 import backend.post.service.PostService;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.validation.groups.Default;
+import jakarta.validation.Valid;
+import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 
 // 앱이 부르는 글 API (JM-90, 기획서 19.2). 웹 화면과 같은 글을 JSON으로 준다. 에러도 JSON이다 (ApiExceptionHandler)
-// 로그인은 없다 (앱의 로그인은 회원제를 정할 때 함께 정한다). 읽기 셋(피드와 검색, 글 하나, 태그 목록), 앱 조회 기록, 글 올리기(JM-130)다.
+// 읽기 셋(피드와 검색, 글 하나, 태그 목록), 앱 조회 기록, 글 올리기(JM-130)다.
+// 앱에 로그인한 회원은 머리글 Authorization: Bearer로 로그인 값을 싣는다 (JM-136, AppLoginReader): 글 올리기는 회원의 글이 되고, 글 하나는 자기 글을 알려 준다
 // 글 고치기(메모 수정, 글 삭제, 칼로리 확정)는 PostEditApiController에 있다 (JM-135)
 // 웹의 숫자에는 섞이지 않는다 (기획서 19.3): 방문 수(JM-86)와 사용자 흐름(JM-92)은 /api/**를 세지 않고(VisitConfig),
 // 웹 조회수(JM-72)는 HTML 상세 화면(PostController.detail)에서만 오른다
@@ -43,10 +48,15 @@ public class PostApiController {
 
     private final PostService postService;
     private final MemberNicknames memberNicknames;
+    private final AppLoginReader appLoginReader;
+    private final Validator validator;
 
     // 앱의 글 올리기 (JM-130, 기획서 19.2). 웹 글쓰기 폼(PostController.create)과 같은 칸, 같은 검사, 같은 저장(PostService.create)이다
     // 보내는 값(multipart): image(사진), nickname, password, memo(선택), locationConsent(선택, true면 위치와 촬영 시각 제공에 동의),
     // confirmMode(선택, AUTO 또는 USER, 없으면 AUTO). 앱은 사진 올리기 화면의 "칼로리 확정 방식"에서 고른 값을 보낸다 (JM-135, 웹 글쓰기와 같은 두 가지)
+    // 회원 (JM-136): 로그인 값을 실으면 그 회원의 글이 된다. 닉네임과 비밀번호는 보내지 않는다 (보내도 보지 않는다, 웹의 회원 글쓰기와 같다).
+    //   끼니(meal)와 먹은 날(eatenOn)은 선택이다. 앱은 아직 보내지 않아서 서버가 올린 때로 정한다 (PostService.chosenMealDay, 웹 글 화면에서 고칠 수 있다).
+    //   로그인 값이 끝났거나 틀리면 401 LOGIN_EXPIRED이고 글을 저장하지 않는다 (앱은 다시 로그인하라고 알린다)
     // 성공: 201과 올린 글의 번호 {"id":N}, Location 머리글에 그 글의 앱 주소. 분석은 웹처럼 뒤에서 돈다 (앱은 상세에서 끝났는지 묻는다)
     // 칸 검사(웹 폼과 같은 규칙과 문구, 사진 없음, 회원이 쓰는 닉네임)와 사진 검사(사진이 아님, 해상도가 너무 큼, 펼치면 너무 큼)에
     // 걸리면 400과 칸마다의 문구 (FieldErrorResponse. 사진 검사의 문구는 사진 칸 image에 단다, 웹 화면과 같다)
@@ -55,22 +65,37 @@ public class PostApiController {
     // 사진은 10MB, 요청 전체는 11MB까지다 (웹과 같은 multipart 한도, 넘으면 413 FILE_TOO_LARGE). 앱 API의 64KB 본문 한도에서는 뺐다 (ApiBodyLimitConfig)
     // consumes: multipart로 보낸 요청만 받는다. JSON 같은 다른 본문은 본문을 읽기 전에 415
     @PostMapping(value = "/api/posts" , consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    // @Validated(묶음들): 묶음 없는 규칙(Default, 메모)과 비회원 규칙(Guest, 닉네임과 비밀번호)을 함께 검사한다. 앱은 비회원뿐이다 (JM-115)
-    public ResponseEntity<Object> create(@Validated({Default.class, PostCreateForm.Guest.class}) @ModelAttribute PostCreateForm form ,
+    // @Valid: 묶음 없는 규칙(메모 300자)만 검사한다. 비회원 규칙(Guest, 닉네임과 비밀번호)은 비회원일 때만 아래에서 검사한다 (웹 글쓰기와 같다, JM-136)
+    public ResponseEntity<Object> create(@Valid @ModelAttribute PostCreateForm form ,
             BindingResult bindingResult ,
             HttpServletRequest request){
+        // 웹 글쓰기와 달리 올리기 열쇠(JM-131)는 그대로 둔다: 앱이 답을 받지 못해 다시 보낸 같은 올리기를 알아보는 데 쓴다
+        LoginMember member = appLoginReader.memberOf(request);
         PostImageField.rejectIfMissing(form.getImage() , bindingResult);
-        // 이 주소는 로그인을 보지 않아서(LoginMemberInterceptor가 /api/**를 건너뛴다) 회원의 닉네임은 늘 막힌다.
-        // 앱에는 아직 로그인이 없으니 웹의 비회원과 같다 (댓글 쓰기 API와 같다)
-        memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
+        if(member == null){
+            // 닉네임과 비밀번호 칸의 규칙 (PostCreateForm.Guest). SpringValidatorAdapter: 검사 결과를 BindingResult에 담아 주는 어댑터
+            new SpringValidatorAdapter(validator).validate(form , bindingResult , PostCreateForm.Guest.class);
+            // 비회원은 회원이 쓰는 닉네임을 쓰지 못한다. 이 주소는 쿠키로 로그인을 보지 않아서(LoginMemberInterceptor가 /api/**를 건너뛴다)
+            // 회원의 닉네임은 늘 막힌다. 회원은 로그인 값을 실어 회원의 글로 올린다 (댓글 쓰기 API와 같다)
+            memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
+        }
+        else{
+            // 끼니와 먹은 날 (JM-51): 보냈는데 틀린 값이면 그 칸의 문구. 보내지 않으면 서버가 올린 때로 정한다
+            MealFields.rejectIfInvalid(form.getMeal() , form.getEatenOn() , bindingResult);
+        }
         if(bindingResult.hasErrors()){
             return FieldErrorResponse.badRequest(bindingResult);
         }
 
         Long postId;
         try{
-            postId = postService.create(form);
+            postId = postService.create(form , member);
         }catch(BusinessException e){
+            // 회원으로 올리는 사이(사진 처리의 몇 초) 다른 기기에서 탈퇴했으면 글을 저장하지 않고 FORM_EXPIRED가 난다 (PostService.memberPost).
+            // 그 문구는 웹 화면(쿠키)에 맞춘 말이라, 앱에는 로그인이 끝났다고 답한다: 앱은 기기에 둔 로그인 값을 지운다 (JM-136 검토)
+            if(member != null && e.getErrorCode() == ErrorCode.FORM_EXPIRED){
+                throw new BusinessException(ErrorCode.LOGIN_EXPIRED);
+            }
             // 사진 검사에 걸린 이유는 사진 칸의 문구로 준다. 그 밖의 오류는 그대로 던져 오류 JSON이 된다 (ApiExceptionHandler)
             if(!PostImageField.reject(e , bindingResult)){
                 throw e;
@@ -104,9 +129,16 @@ public class PostApiController {
     }
 
     // 글 하나. 없거나 지운 글이면 404 POST_NOT_FOUND
+    // 로그인 값을 실으면 자기 글인지(mine) 알려 준다 (JM-136). 끝난 로그인 값은 막지 않고 비회원으로 본다 (읽기라서, AppLoginReader.viewerIdOf)
+    // 로그인한 회원이 받은 답은 no-store: 그 회원에게만 맞는 답(mine, 나만 보기 글)이 중간의 캐시나 기기에 남지 않게 (웹 상세가 글쓴이에게 주는 답과 같다, JM-136 검토)
     @GetMapping("/api/posts/{id}")
-    public AppPostDetail detail(@PathVariable Long id){
-        return postService.getAppDetail(id);
+    public ResponseEntity<AppPostDetail> detail(@PathVariable Long id , HttpServletRequest request){
+        Long viewerId = appLoginReader.viewerIdOf(request);
+        AppPostDetail detail = postService.getAppDetail(id , viewerId);
+        if(viewerId != null){
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(detail);
+        }
+        return ResponseEntity.ok(detail);
     }
 
     // 앱에서 글 상세를 한 번 열었다는 기록. 앱은 상세 화면을 처음 열 때만 부른다 (새로 고침은 세지 않는다)

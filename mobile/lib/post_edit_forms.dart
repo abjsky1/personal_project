@@ -10,7 +10,8 @@ import 'styles.dart';
 // 글을 올린 사람이 고치는 칸들 (JM-135). 웹 글 상세의 메모 수정, 글 삭제, 확정하기와 같은 칸, 같은 문구, 같은 모양이다 (값은 app.css)
 // - 메모 아래의 "메모 수정", "글 삭제" (.post-actions): 누르면 그 자리에 칸이 펼쳐진다. 하나를 펼치면 다른 하나는 접힌다
 // - 분석 칸 아래의 "후보에서 고르거나 직접 적어서 확정하기" (.analysis-confirm): 음식마다 후보를 고르거나 이름을 직접 적고 양을 고친다
-// 비밀번호로 고치는 글(비회원의 글)에만 나온다. 회원의 글은 웹에서 로그인한 글쓴이가 고친다
+// 비밀번호로 고치는 글(비회원의 글)과, 이 앱에 로그인한 회원 자신의 글(JM-136, 내 글)에 나온다
+// 내 글이면 비밀번호 칸이 없다 (웹에서 로그인한 글쓴이가 보는 칸과 같다. 서버는 로그인 값으로 글쓴이인지 본다)
 // 칸에 쓴 것과 보내는 중인지는 아래의 MemoDraft, ConfirmDraft(그리고 댓글과 같은 DeleteDraft)가 들고 있고, 글 상세가 지킨다
 // 보내고 받는 일은 글 상세(PostDetailPage)가 맡는다
 
@@ -25,6 +26,12 @@ const String invalidConfirmText =
 
 // 메모 아래에서 펼칠 수 있는 칸
 enum PostAction { memo, delete }
+
+// 내 글을 로그인으로 고치려는데 그럴 수 없게 됐다는 답인지 (JM-136)
+// 로그인이 끝남(401 LOGIN_EXPIRED: 웹에서 다른 기기 모두 로그아웃, 비밀번호 바꿈, 30일 지남), 내 글이 아님(403 NOT_POST_OWNER)
+bool lostOwnership(ApiException error) {
+  return error.code == 'LOGIN_EXPIRED' || error.code == 'NOT_POST_OWNER';
+}
 
 // 메모 수정 칸의 입력과 상태
 class MemoDraft {
@@ -61,14 +68,21 @@ class MemoDraft {
 
 // 확정 칸의 입력과 상태: 음식마다의 줄과 비밀번호
 class ConfirmDraft {
-  // trusted: 이 앱에서 방금 올린 글이라 비밀번호를 묻지 않는지 (웹의 confirmTrusted). 그러면 칸을 처음부터 펼친다 (웹과 같다)
-  ConfirmDraft(List<ConfirmRow> rows, {required this.trusted})
-    : rows = [for (final row in rows) ConfirmRowDraft(row)],
-      open = trusted;
+  // trusted: 비밀번호를 묻지 않는지 (웹의 confirmTrusted). 그러면 칸을 처음부터 펼친다 (웹과 같다)
+  //   이 앱에서 방금 올린 글이거나, 로그인한 회원 자신의 글(mine)이다
+  // mine: 로그인한 회원 자신의 글이라 비밀번호 대신 로그인으로 확정하는지 (JM-136). 그러면 trusted도 true다
+  ConfirmDraft(
+    List<ConfirmRow> rows, {
+    required bool trusted,
+    this.mine = false,
+  }) : rows = [for (final row in rows) ConfirmRowDraft(row)],
+       trusted = trusted || mine,
+       open = trusted || mine;
 
   final List<ConfirmRowDraft> rows;
   final TextEditingController password = TextEditingController();
   bool trusted;
+  final bool mine;
   // 칸을 펼쳤는지
   bool open;
   // 확정하지 못했을 때의 문구. 없으면 null
@@ -307,11 +321,18 @@ class PostActions extends StatelessWidget {
 // 메모 수정 칸 (웹의 .memo-edit-form): 메모(세 줄)가 한 줄을 다 쓰고, 그 아래 한 줄에 비밀번호와 작은 [저장], 그 아래 안내와 문구
 // 비밀번호 칸에서 키보드의 완료를 누르면 [저장]을 누른 것과 같다 (웹은 Enter로 보낸다)
 // onSubmit이 null이면(보내는 중) 단추를 누를 수 없고, 단추는 웹처럼 "저장하는 중…"이 된다
+// mine이면(JM-136, 로그인한 회원 자신의 글) 비밀번호 칸 없이 [저장]만 오른쪽 끝에 두고, 안내에서 비밀번호 줄을 뺀다 (웹과 같다)
 class MemoEditForm extends StatelessWidget {
-  const MemoEditForm({super.key, required this.draft, this.onSubmit});
+  const MemoEditForm({
+    super.key,
+    required this.draft,
+    this.onSubmit,
+    this.mine = false,
+  });
 
   final MemoDraft draft;
   final VoidCallback? onSubmit;
+  final bool mine;
 
   @override
   Widget build(BuildContext context) {
@@ -331,14 +352,16 @@ class MemoEditForm extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: CommentInputField(
-                  controller: draft.password,
-                  maxLength: 20,
-                  label: '비밀번호',
-                  placeholder: true,
-                  password: true,
-                  onSubmitted: () => onSubmit?.call(),
-                ),
+                child: mine
+                    ? const SizedBox.shrink()
+                    : CommentInputField(
+                        controller: draft.password,
+                        maxLength: 20,
+                        label: '비밀번호',
+                        placeholder: true,
+                        password: true,
+                        onSubmitted: () => onSubmit?.call(),
+                      ),
               ),
               const SizedBox(width: 8),
               SmallButton(
@@ -350,9 +373,13 @@ class MemoEditForm extends StatelessWidget {
             ],
           ),
           // 웹은 칸 사이를 8 띄운다 (Hint의 위 4에 4를 더한다)
-          const Padding(
-            padding: EdgeInsets.only(top: 4),
-            child: Hint('글을 올릴 때 넣은 비밀번호를 입력해 주세요. 메모를 비우고 저장하면 메모가 없어져요.'),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Hint(
+              mine
+                  ? '메모를 비우고 저장하면 메모가 없어져요.'
+                  : '글을 올릴 때 넣은 비밀번호를 입력해 주세요. 메모를 비우고 저장하면 메모가 없어져요.',
+            ),
           ),
           FieldErrors(draft.messages, key: draft.messageKey),
         ],
@@ -486,7 +513,9 @@ class ConfirmForm extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Hint(
-            draft.trusted
+            draft.mine
+                ? '내 글이라 비밀번호 없이 확정할 수 있어요.'
+                : draft.trusted
                 ? '이 앱에서 방금 올린 글이라 비밀번호 없이 확정할 수 있어요.'
                 : '글을 올릴 때 넣은 비밀번호를 입력해 주세요.',
           ),

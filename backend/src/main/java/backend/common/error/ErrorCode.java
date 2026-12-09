@@ -94,6 +94,17 @@ public enum ErrorCode {
     // ---- 회원 (JM-114) ----
     // 403: 회원 화면의 form에 숨긴 값이 쿠키와 다름 (오래 열어 둔 화면이거나, 쿠키를 막은 브라우저이거나, 다른 사이트가 보낸 요청)
     FORM_EXPIRED(HttpStatus.FORBIDDEN , "화면이 오래되어 보낼 수 없습니다. 앞 화면을 새로 연 뒤 다시 해 주세요. 쿠키를 막아 두었다면 허용해 주세요."),
+    // 로그인의 실패 셋은 웹 로그인 화면(LoginController)과 앱 로그인 API(AppLoginApiController)가 같은 문구로 쓴다 (JM-136)
+    // 401: 아이디나 비밀번호가 다름 (없는 아이디도 같은 답이다). 막히기 3번 전부터는 남은 횟수를 붙인다 (LoginMessages.wrong)
+    LOGIN_FAILED(HttpStatus.UNAUTHORIZED , "아이디나 비밀번호가 맞지 않아요."),
+    // 403: 비밀번호를 이어서 틀려 로그인을 막음 (LoginService.MAX_FAILURES번). 새 비밀번호를 정하면 풀린다
+    // 웹과 앱에 보이는 문구는 횟수를 넣어 LoginMessages.locked()가 만든다. 아래는 횟수를 모를 때의 문구다
+    LOGIN_LOCKED(HttpStatus.FORBIDDEN , "비밀번호를 여러 번 틀려서 로그인을 막았어요. 가입한 이메일로 안내를 보냈어요. 비밀번호 찾기에서 새 비밀번호를 정하면 다시 로그인할 수 있어요."),
+    // 429: 같은 IP에서 로그인을 너무 자주 함 (MemberLimiter, app.member.login-per-ip-per-minute. 웹과 앱을 함께 센다)
+    TOO_MANY_LOGINS(HttpStatus.TOO_MANY_REQUESTS , "로그인을 너무 자주 했어요. 잠시 후 다시 해 주세요."),
+    // 401: 앱이 실어 보낸 로그인 값이 끝났거나 틀림 (30일이 지남, 로그아웃, 웹에서 비밀번호를 바꾸거나 다른 기기를 모두 로그아웃함, 탈퇴. JM-136)
+    // 앱은 이 답을 받으면 기기에 둔 로그인 값을 지우고 로그인 전 화면으로 돌아간다
+    LOGIN_EXPIRED(HttpStatus.UNAUTHORIZED , "로그인이 끝났어요. 마이페이지에서 다시 로그인해 주세요."),
 
     // ---- 앱 (JM-90) ----
     // 400: 앱 조회 기록(POST /api/posts/{id}/app-view, POST /api/notices/{id}/app-view)에 앱 이름표(User-Agent)가 없거나 모양이 다름

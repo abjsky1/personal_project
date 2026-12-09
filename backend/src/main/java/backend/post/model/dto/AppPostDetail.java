@@ -20,6 +20,8 @@ import backend.post.model.entity.Post;
 // passwordPost: 글 비밀번호로 고치고 지우는 글인지 (비회원의 글, 웹의 PostSummary.passwordPost와 같은 값, JM-135).
 //   앱은 이 글에만 메모 수정, 글 삭제, 칼로리 확정 칸을 보인다 (PostEditApiController). 회원의 글과 탈퇴로 회원 번호가 비워진 글은 false다
 //   (회원의 글은 웹에서 로그인해 고치고, 비워진 글은 누구도 고칠 수 없다. 웹 상세도 이 글들에는 비밀번호 칸을 보이지 않는다)
+// mine: 앱에 로그인한 회원이 보는 자기 글인지 (JM-136. 앱이 머리글 Authorization: Bearer로 로그인 값을 실었을 때만 true).
+//   앱은 이 글에 메모 수정, 글 삭제, 칼로리 확정 칸을 비밀번호 칸 없이 보인다 (웹 상세에서 로그인한 글쓴이가 보는 것과 같다)
 // analysis: 분석 결과. 분석 기록이 없는 옛날 글은 null
 // 보내지 않는 값 (기획서 19.2): 비밀번호 해시, 위치(글과 다른 표에 있다), 사진의 촬영 시각, 분석의 내부 값(모델, 토큰, 걸린 시간, 오류 내용)
 public record AppPostDetail(
@@ -32,6 +34,7 @@ public record AppPostDetail(
         int viewCount ,
         int likeCount ,
         boolean passwordPost ,
+        boolean mine ,
         Analysis analysis) {
 
     // 분석 결과: 웹 상세 화면과 같은 값이다 (FoodAnalysisService.getView)
@@ -46,7 +49,8 @@ public record AppPostDetail(
     // comment: AI의 설명
     // confirmRows: 확정 칸의 줄 (JM-135, 웹 상세의 확정 칸과 같은 재료). 음식마다 몇 번째인지(index), 후보(options: value, name, kcalPer100g.
     //   value "0"이 AI의 첫 답), AI가 추정한 양(amountG). 앱은 이 목록이 있을 때만 확정 칸을 그린다.
-    //   비어 있는 글: 확정한 글(확정은 한 번뿐), 후보가 없는 글("AI가 바로 확정"으로 올린 글, 옛날 글, 분석이 끝나지 않은 글), 앱이 고칠 수 없는 글(passwordPost가 false)
+    //   비어 있는 글: 확정한 글(확정은 한 번뿐), 후보가 없는 글("AI가 바로 확정"으로 올린 글, 옛날 글, 분석이 끝나지 않은 글),
+    //   앱이 고칠 수 없는 글(passwordPost와 mine이 모두 false: 남의 회원 글, 비워진 글)
     // typedAllowed: 후보에 없는 음식의 이름을 직접 적을 수 있는지 (직접 적기는 AI를 한 번 더 부르므로 글마다 한 번뿐이다, 웹과 같다)
     public record Analysis(
             AnalysisStatus status ,
@@ -59,21 +63,24 @@ public record AppPostDetail(
             List<ConfirmRow> confirmRows ,
             boolean typedAllowed) {
 
-        // passwordPost: 앱이 비밀번호로 고칠 수 있는 글인지. 아니면 확정 칸의 재료를 보내지 않는다 (웹도 그런 글에는 확정 칸을 그리지 않는다)
-        static Analysis of(FoodAnalysisView view , boolean passwordPost){
+        // editable: 앱이 고칠 수 있는 글인지 (비밀번호로 고치는 비회원의 글이거나, 로그인한 회원의 자기 글).
+        // 아니면 확정 칸의 재료를 보내지 않는다 (웹도 그런 글에는 확정 칸을 그리지 않는다)
+        static Analysis of(FoodAnalysisView view , boolean editable){
             // 분석이 끝나지 않은 글도 웹의 분석 결과에는 빈 합계(값이 모두 null)가 들어 있다. 앱에는 합계가 없다는 뜻으로 null을 보낸다
             Totals aiTotals = view.aiTotals() == null || view.aiTotals().kcal() == null ? null : view.aiTotals();
             // 확정 방식을 고르기 전(JM-74 전)에 올린 글은 AUTO로 본다 (웹과 같다: FoodAnalysisView.userMode)
             ConfirmMode confirmMode = view.userMode() ? ConfirmMode.USER : ConfirmMode.AUTO;
-            List<ConfirmRow> confirmRows = passwordPost ? view.confirmRows() : List.of();
+            List<ConfirmRow> confirmRows = editable ? view.confirmRows() : List.of();
             return new Analysis(view.status() , confirmMode , aiTotals , view.confirmedTotals() , view.rows() , view.confidenceLabel() ,
                     view.comment() , confirmRows , view.typedAllowed());
         }
     }
 
     // analysis: 그 글의 분석 결과 (FoodAnalysisService.getView, 기록이 없으면 null)
-    public static AppPostDetail from(Post post , FoodAnalysisView analysis){
+    // viewerId: 앱에 로그인해 보는 회원의 번호 (JM-136). 로그인하지 않았으면 null
+    public static AppPostDetail from(Post post , FoodAnalysisView analysis , Long viewerId){
         boolean photoHeld = post.isPhotoHeld(analysis == null ? null : analysis.status());
+        boolean mine = post.isOwnedBy(viewerId);
         return new AppPostDetail(
                 post.getId() ,
                 post.getNickname() ,
@@ -84,6 +91,7 @@ public record AppPostDetail(
                 post.getViewCount() ,
                 post.getLikeCount() ,
                 post.hasPassword() ,
-                analysis == null ? null : Analysis.of(analysis , post.hasPassword()));
+                mine ,
+                analysis == null ? null : Analysis.of(analysis , post.hasPassword() || mine));
     }
 }

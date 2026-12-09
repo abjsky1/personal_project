@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:jjikmuk/api_client.dart';
 import 'package:jjikmuk/common_widgets.dart';
 import 'package:jjikmuk/home_page.dart';
+import 'package:jjikmuk/login_session.dart';
 import 'package:jjikmuk/notice_pages.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,6 +15,7 @@ import 'fake_picker.dart';
 import 'fake_server.dart';
 
 // 가짜 서버로 첫 화면의 아래 탭 막대를 본다 (JM-134): 탭마다 처음 열 때만 받기, 탭을 오가도 남는 상태, 안드로이드의 뒤로 단추
+// 넷째 탭 마이페이지는 JM-136
 void main() {
   // 글 상세가 읽는 휴대폰의 좋아요 기록을 테스트마다 비운다 (JM-127)
   setUp(() {
@@ -78,13 +80,13 @@ void main() {
   }
 
   testWidgets(
-    '탭 막대: 피드, 공지, 피드백. 처음에는 피드만 받고, 공지와 피드백은 처음 누를 때 받는다. 탭을 오가도 다시 받지 않는다',
+    '탭 막대: 피드, 공지, 피드백, 마이페이지. 처음에는 피드만 받고, 공지와 피드백은 처음 누를 때 받는다. 탭을 오가도 다시 받지 않는다',
     (tester) async {
       final server = serverWithBoards();
       await showHome(tester, server);
 
       final bar = find.byType(NavigationBar);
-      for (final label in ['피드', '공지', '피드백']) {
+      for (final label in ['피드', '공지', '피드백', '마이페이지']) {
         expect(
           find.descendant(of: bar, matching: find.text(label)),
           findsOneWidget,
@@ -114,6 +116,78 @@ void main() {
         noticesKey,
         feedbacksKey,
       ]);
+
+      // 마이페이지 (JM-136): 로그인하지 않았으면 로그인 칸. 서버에는 아무것도 묻지 않는다
+      await tapTab(tester, '마이페이지');
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text('마이페이지')),
+        findsOneWidget,
+      );
+      expect(find.text('처음이세요?'), findsOneWidget);
+      expect(server.received.length, 4);
+    },
+  );
+
+  // 다른 앱에 갔다가 돌아오는 순서 (resumed → inactive → hidden → paused → hidden → inactive → resumed)
+  void leaveAndComeBack(WidgetTester tester) {
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+  }
+
+  testWidgets(
+    '앱으로 돌아오면 로그인을 서버에 다시 묻는다 (JM-136). 끝났으면 마이페이지에 알림, 로그인하지 않았으면 묻지 않는다',
+    (tester) async {
+      const meKey = 'GET /api/me';
+      final server = serverWithBoards();
+      final session = LoginSession(
+        user: LoginUser(token: 'a' * 64, nickname: '앱회원'),
+      );
+      final api = ApiClient(
+        baseUrl: 'https://test',
+        client: server.client(),
+        session: session,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HomePage(api: api, picker: FakePicker()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // 그 서버에 로그인을 물은 수 (피드는 첫 화면이 차지 않으면 다음 쪽도 받으므로 따로 센다)
+      int asked() => server.received.where((key) => key == meKey).length;
+      expect(asked(), 0);
+
+      // 1. 그사이 웹에서 "다른 기기 모두 로그아웃"을 했다: 돌아오면 묻고, 끝났으니 로그인을 지운다
+      server.answers[meKey] = errorResponse(
+        401,
+        'LOGIN_EXPIRED',
+        '로그인이 끝났어요. 마이페이지에서 다시 로그인해 주세요.',
+      );
+      leaveAndComeBack(tester);
+      await tester.pumpAndSettle();
+      expect(asked(), 1);
+      expect(
+        server
+            .requests[server.received.indexOf(meKey)]
+            .headers['Authorization'],
+        'Bearer ${'a' * 64}',
+      );
+      expect(session.loggedIn, isFalse);
+      await tapTab(tester, '마이페이지');
+      expect(find.text('로그인이 끝났어요. 다시 로그인해 주세요.'), findsOneWidget);
+
+      // 2. 로그인하지 않은 채 또 돌아온다: 묻지 않는다
+      leaveAndComeBack(tester);
+      await tester.pumpAndSettle();
+      expect(asked(), 1);
     },
   );
 
