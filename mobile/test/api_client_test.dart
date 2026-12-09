@@ -137,12 +137,13 @@ void main() {
     );
   });
 
-  test('앱 조회 기록은 실패해도 던지지 않는다 (화면과 상관없는 기록)', () async {
+  test('앱 조회 기록은 실패해도 던지지 않는다 (화면과 상관없는 기록, 글과 공지)', () async {
     final api = ApiClient(
       baseUrl: 'https://test',
       client: MockClient((request) async => throw http.ClientException('끊김')),
     );
     await api.sendAppView(1);
+    await api.sendNoticeAppView(1);
   });
 
   test('사진 경로 앞에 서버 주소를 붙인다', () {
@@ -526,6 +527,143 @@ void main() {
         'GET /api/posts/203/analysis',
         'GET /api/posts/1/analysis',
       ]);
+    },
+  );
+
+  test('공지와 피드백: 쪽 번호와 글 번호로 부르고 읽는다. 공지의 앱 조회 기록. 없는 공지는 404 NOTICE_NOT_FOUND (JM-134)', () async {
+    final server = FakeServer();
+    server.answerJson(
+      'GET /api/notices?page=2',
+      noticePageJson([noticeRowJson(3)], page: 2, totalPages: 2),
+    );
+    server.answerJson('GET /api/notices/17', noticeJson(17));
+    server.answers['POST /api/notices/17/app-view'] = http.Response('', 204);
+    server.answerJson(
+      'GET /api/feedbacks?page=1',
+      feedbackPageJson([feedbackRowJson(6)]),
+    );
+    server.answerJson('GET /api/feedbacks/6', feedbackJson(6));
+    server.answers['GET /api/notices/99'] = errorResponse(
+      404,
+      'NOTICE_NOT_FOUND',
+      '공지를 찾을 수 없습니다.',
+    );
+    final api = ApiClient(baseUrl: 'https://test', client: server.client());
+
+    expect((await api.fetchNotices(2)).notices.single.id, 3);
+    expect((await api.fetchNotice(17)).title, '앱 시험 안내');
+    await api.sendNoticeAppView(17);
+    expect((await api.fetchFeedbacks(1)).feedbacks.single.nickname, '남긴이6');
+    expect((await api.fetchFeedback(6)).content, '첫 줄\n둘째 줄');
+    await expectLater(
+      api.fetchNotice(99),
+      throwsA(
+        isA<ApiException>()
+            .having((error) => error.statusCode, 'statusCode', 404)
+            .having((error) => error.code, 'code', 'NOTICE_NOT_FOUND'),
+      ),
+    );
+    expect(server.received, [
+      'GET /api/notices?page=2',
+      'GET /api/notices/17',
+      'POST /api/notices/17/app-view',
+      'GET /api/feedbacks?page=1',
+      'GET /api/feedbacks/6',
+      'GET /api/notices/99',
+    ]);
+    // 읽기는 JSON으로 달라고 한다 (오류도 JSON으로 온다)
+    expect(server.requests.first.headers['Accept'], 'application/json');
+  });
+
+  test(
+    '피드백 남기기: 네 칸을 JSON으로 보내고 201의 번호를 받는다. 칸 검사는 칸마다의 문구 (JM-134)',
+    () async {
+      final server = FakeServer();
+      server.answers['POST /api/feedbacks'] = jsonResponse({
+        'id': 31,
+      }, status: 201);
+      final api = ApiClient(baseUrl: 'https://test', client: server.client());
+      final input = FeedbackInput(
+        title: '앱 제목',
+        content: '앱 내용',
+        nickname: '앱닉',
+        password: 'pw1234',
+      );
+
+      expect(await api.writeFeedback(input), 31);
+      expect(lastJsonBody(server, 'POST /api/feedbacks'), {
+        'title': '앱 제목',
+        'content': '앱 내용',
+        'nickname': '앱닉',
+        'password': 'pw1234',
+      });
+      final headers = server.requests.single.headers;
+      expect(headers['Accept'], 'application/json');
+      expect(headers['content-type'], startsWith('application/json'));
+
+      server.answers['POST /api/feedbacks'] = errorResponse(
+        400,
+        'INVALID_REQUEST',
+        '입력값이 올바르지 않습니다.',
+        fieldErrors: [
+          {'field': 'title', 'message': '제목을 입력해 주세요.'},
+          {'field': 'password', 'message': '비밀번호는 4~20자로 입력해 주세요.'},
+        ],
+      );
+      await expectLater(
+        api.writeFeedback(input),
+        throwsA(
+          isA<ApiException>()
+              .having((error) => error.statusCode, 'statusCode', 400)
+              .having((error) => error.fieldErrors, 'fieldErrors', {
+                'title': ['제목을 입력해 주세요.'],
+                'password': ['비밀번호는 4~20자로 입력해 주세요.'],
+              }),
+        ),
+      );
+    },
+  );
+
+  test(
+    '피드백 지우기: 비밀번호를 JSON으로 보내고 204. 틀리면 403과 서버의 문구, 없으면 404 (JM-134)',
+    () async {
+      final server = FakeServer();
+      server.answers['POST /api/feedbacks/6/delete'] = http.Response('', 204);
+      server.answers['POST /api/feedbacks/7/delete'] = errorResponse(
+        403,
+        'INVALID_PASSWORD',
+        '비밀번호가 맞지 않습니다.',
+      );
+      server.answers['POST /api/feedbacks/8/delete'] = errorResponse(
+        404,
+        'FEEDBACK_NOT_FOUND',
+        '피드백을 찾을 수 없습니다.',
+      );
+      final api = ApiClient(baseUrl: 'https://test', client: server.client());
+
+      await api.deleteFeedback(6, 'pw1234');
+      expect(lastJsonBody(server, 'POST /api/feedbacks/6/delete'), {
+        'password': 'pw1234',
+      });
+      await expectLater(
+        api.deleteFeedback(7, 'wrong'),
+        throwsA(
+          isA<ApiException>()
+              .having((error) => error.statusCode, 'statusCode', 403)
+              .having((error) => error.code, 'code', 'INVALID_PASSWORD')
+              .having((error) => error.message, 'message', '비밀번호가 맞지 않습니다.'),
+        ),
+      );
+      await expectLater(
+        api.deleteFeedback(8, 'pw1234'),
+        throwsA(
+          isA<ApiException>().having(
+            (error) => error.code,
+            'code',
+            'FEEDBACK_NOT_FOUND',
+          ),
+        ),
+      );
     },
   );
 }

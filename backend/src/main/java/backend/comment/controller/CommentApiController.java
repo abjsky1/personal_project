@@ -24,7 +24,7 @@ import lombok.RequiredArgsConstructor;
 // 쓰기 셋(달기, 답글, 지우기)은 웹 폼(CommentController)과 같은 검사와 같은 CommentService 처리를 쓰고, 화면 대신 결과를 JSON으로 준다
 // @RestController라서 오류도 JSON이다 (ApiExceptionHandler. 예: 없는 글은 404 POST_NOT_FOUND, 숫자가 아닌 cursor는 400 INVALID_REQUEST)
 // 쓰기의 횟수 제한은 웹처럼 두지 않는다 (기획서 18절: 도배가 생기면 웹과 함께 더한다)
-// 본문은 64KB까지만 읽는다. 넘으면 읽기 전에 413 REQUEST_TOO_LARGE (ApiBodyLimitInterceptor. 웹의 form은 Tomcat이 2MB에서 끊는다)
+// JSON 본문은 64KB까지만 읽는다. 넘으면 읽기 전에 413 REQUEST_TOO_LARGE (ApiBodyLimitInterceptor. multipart로 보내면 읽은 뒤에 413. 웹의 form은 Tomcat이 2MB에서 끊는다)
 @RestController
 @RequiredArgsConstructor
 public class CommentApiController {

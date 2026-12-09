@@ -2,7 +2,7 @@ import 'dart:math' show Random;
 import 'dart:typed_data';
 
 // 서버가 JSON으로 준 값을 담는 클래스들 (JM-90, 기획서 13절 JSON API 표)
-// 칸 이름은 서버의 record(AppFeedPage, AppPostCard, AppPostDetail, AppCommentPage, AppComment)와 같다
+// 칸 이름은 서버의 record(AppFeedPage, AppPostCard, AppPostDetail, AppCommentPage, AppComment, 공지와 피드백의 App 이름들)와 같다
 // 분석 상태(status)와 확정 방식(confirmMode), 음식을 어떻게 했는지(change)는 서버가 보낸 글자 그대로 둔다 (웹 화면의 JSP와 같은 글자로 견준다)
 
 // JSON의 숫자는 225처럼 정수로도, 212.4처럼 소수로도 오므로 double로 맞춘다. 값이 없으면 null
@@ -548,5 +548,283 @@ class CommentInput {
 
   Map<String, String> toJson() {
     return {'nickname': nickname, 'password': password, 'content': content};
+  }
+}
+
+// GET /api/notices?page=N의 답 (JM-134, 웹 공지 목록과 같은 줄, 같은 순서)
+class NoticePage {
+  NoticePage({
+    required this.notices,
+    required this.page,
+    required this.totalPages,
+  });
+
+  // 이 쪽의 줄 (20줄까지, 지운 공지의 자리 포함). 마지막 쪽 뒤의 번호면 빈 목록이다 (앱은 빈 목록을 보고 그만 받는다)
+  final List<NoticeSummary> notices;
+  // 이 쪽의 번호 (1부터)
+  final int page;
+  // 전체 쪽 수 (공지가 하나도 없으면 0)
+  final int totalPages;
+
+  factory NoticePage.fromJson(Map<String, dynamic> json) {
+    final notices = json['notices'] as List<dynamic>;
+    return NoticePage(
+      notices: notices
+          .map(
+            (notice) => NoticeSummary.fromJson(notice as Map<String, dynamic>),
+          )
+          .toList(),
+      page: (json['page'] as num).toInt(),
+      totalPages: (json['totalPages'] as num).toInt(),
+    );
+  }
+}
+
+// 공지 목록의 한 줄 (웹 목록의 한 줄과 같은 값)
+// 지운 공지의 자리(deleted)는 번호만 있다: 분류, 제목, 날짜는 null이고 조회수는 0이다 (웹의 "삭제된 공지입니다." 줄)
+class NoticeSummary {
+  NoticeSummary({
+    required this.id,
+    required this.category,
+    required this.title,
+    required this.date,
+    required this.views,
+    required this.deleted,
+  });
+
+  final int id;
+  // 분류 (예: 안내, 업데이트)
+  final String? category;
+  final String? title;
+  // 공지의 날짜. 시각이 없는 한국 날짜라서 시간대를 바꾸지 않는다 (서버는 "2026-12-09"처럼 보낸다)
+  final DateTime? date;
+  // 웹의 조회수 (앱에서 연 것은 세지 않는다, 기획서 19.3절)
+  final int views;
+  final bool deleted;
+
+  factory NoticeSummary.fromJson(Map<String, dynamic> json) {
+    final date = json['date'] as String?;
+    return NoticeSummary(
+      id: (json['id'] as num).toInt(),
+      category: json['category'] as String?,
+      title: json['title'] as String?,
+      date: date == null ? null : DateTime.parse(date),
+      views: (json['views'] as num).toInt(),
+      deleted: json['deleted'] as bool,
+    );
+  }
+}
+
+// GET /api/notices/{id}의 답 (JM-134, 웹 공지 상세와 같은 값)
+class NoticeDetail {
+  NoticeDetail({
+    required this.id,
+    required this.category,
+    required this.title,
+    required this.date,
+    required this.views,
+    required this.blocks,
+  });
+
+  final int id;
+  final String category;
+  final String title;
+  // 목록과 같은 날짜 (시간대를 바꾸지 않는다)
+  final DateTime date;
+  final int views;
+  // 본문 덩어리들 (웹 상세와 같은 순서)
+  final List<NoticeBlock> blocks;
+
+  factory NoticeDetail.fromJson(Map<String, dynamic> json) {
+    final blocks = json['blocks'] as List<dynamic>;
+    return NoticeDetail(
+      id: (json['id'] as num).toInt(),
+      category: json['category'] as String,
+      title: json['title'] as String,
+      date: DateTime.parse(json['date'] as String),
+      views: (json['views'] as num).toInt(),
+      blocks: blocks
+          .map((block) => NoticeBlock.fromJson(block as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+// 공지 본문의 덩어리 하나: items가 비어 있으면 문단 하나(text), 있으면 점 목록 하나(items)
+// 공지 파일에서 "- "로 시작한 줄들이 점 목록 하나로 묶여 온다 (서버의 NoticeCatalog.toBlocks)
+class NoticeBlock {
+  NoticeBlock({required this.text, required this.items});
+
+  final String text;
+  final List<String> items;
+
+  // 점 목록인지 (아니면 문단)
+  bool get isList => items.isNotEmpty;
+
+  factory NoticeBlock.fromJson(Map<String, dynamic> json) {
+    final items = json['items'] as List<dynamic>? ?? [];
+    return NoticeBlock(
+      text: json['text'] as String? ?? '',
+      items: items.map((item) => item as String).toList(),
+    );
+  }
+}
+
+// GET /api/feedbacks?page=N의 답 (JM-134, 웹 피드백 목록과 같은 글, 같은 순서)
+class FeedbackPage {
+  FeedbackPage({
+    required this.feedbacks,
+    required this.page,
+    required this.totalPages,
+  });
+
+  // 이 쪽의 글 (20개까지, 지운 글의 자리 포함). 마지막 쪽 뒤의 번호면 빈 목록이다
+  final List<FeedbackSummary> feedbacks;
+  final int page;
+  // 전체 쪽 수 (글이 하나도 없으면 0)
+  final int totalPages;
+
+  factory FeedbackPage.fromJson(Map<String, dynamic> json) {
+    final feedbacks = json['feedbacks'] as List<dynamic>;
+    return FeedbackPage(
+      feedbacks: feedbacks
+          .map(
+            (feedback) =>
+                FeedbackSummary.fromJson(feedback as Map<String, dynamic>),
+          )
+          .toList(),
+      page: (json['page'] as num).toInt(),
+      totalPages: (json['totalPages'] as num).toInt(),
+    );
+  }
+}
+
+// 피드백 목록의 한 줄 (웹 목록의 한 줄과 같은 값)
+// 지운 피드백의 자리(deleted)는 번호만 있다: 나머지는 null이고 hasReply는 false다 (웹의 "삭제된 피드백입니다." 줄)
+class FeedbackSummary {
+  FeedbackSummary({
+    required this.id,
+    required this.title,
+    required this.progress,
+    required this.progressLabel,
+    required this.nickname,
+    required this.createdAt,
+    required this.hasReply,
+    required this.deleted,
+  });
+
+  final int id;
+  final String? title;
+  // 처리 상태의 이름 (RECEIVED, IN_PROGRESS, DONE, ON_HOLD). 배지의 색을 고른다
+  final String? progress;
+  // 처리 상태의 글자 ("접수", "진행 중", "반영 완료", "보류"). 서버가 웹의 배지와 같은 글자를 보낸다
+  final String? progressLabel;
+  final String? nickname;
+  // 남긴 시각 (서버는 UTC로 보낸다. 화면에서 휴대폰의 시간대로 바꾼다)
+  final DateTime? createdAt;
+  // 운영자 답변이 하나라도 있는지 (웹의 "답변 있음")
+  final bool hasReply;
+  final bool deleted;
+
+  factory FeedbackSummary.fromJson(Map<String, dynamic> json) {
+    final createdAt = json['createdAt'] as String?;
+    return FeedbackSummary(
+      id: (json['id'] as num).toInt(),
+      title: json['title'] as String?,
+      progress: json['progress'] as String?,
+      progressLabel: json['progressLabel'] as String?,
+      nickname: json['nickname'] as String?,
+      createdAt: createdAt == null ? null : DateTime.parse(createdAt),
+      hasReply: json['hasReply'] as bool,
+      deleted: json['deleted'] as bool,
+    );
+  }
+}
+
+// GET /api/feedbacks/{id}의 답 (JM-134, 웹 피드백 상세와 같은 값)
+class FeedbackDetail {
+  FeedbackDetail({
+    required this.id,
+    required this.title,
+    required this.content,
+    required this.progress,
+    required this.progressLabel,
+    required this.nickname,
+    required this.createdAt,
+    required this.replies,
+  });
+
+  final int id;
+  final String title;
+  // 쓴 그대로의 내용 (줄바꿈 포함)
+  final String content;
+  final String progress;
+  final String progressLabel;
+  final String nickname;
+  final DateTime createdAt;
+  // 운영자 답변 (달린 순서대로, 지운 답변은 빼고). 없으면 빈 목록
+  final List<FeedbackReply> replies;
+
+  factory FeedbackDetail.fromJson(Map<String, dynamic> json) {
+    final replies = json['replies'] as List<dynamic>;
+    return FeedbackDetail(
+      id: (json['id'] as num).toInt(),
+      title: json['title'] as String,
+      content: json['content'] as String,
+      progress: json['progress'] as String,
+      progressLabel: json['progressLabel'] as String,
+      nickname: json['nickname'] as String,
+      createdAt: DateTime.parse(json['createdAt'] as String),
+      replies: replies
+          .map((reply) => FeedbackReply.fromJson(reply as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+// 운영자 답변 하나 (웹 상세의 "운영자 답변" 상자)
+class FeedbackReply {
+  FeedbackReply({
+    required this.id,
+    required this.content,
+    required this.createdAt,
+  });
+
+  final int id;
+  final String content;
+  final DateTime createdAt;
+
+  factory FeedbackReply.fromJson(Map<String, dynamic> json) {
+    return FeedbackReply(
+      id: (json['id'] as num).toInt(),
+      content: json['content'] as String,
+      createdAt: DateTime.parse(json['createdAt'] as String),
+    );
+  }
+}
+
+// 피드백을 남길 때 보내는 네 칸 (JM-134, 웹의 피드백 남기기 폼과 같은 칸)
+// 쓴 그대로 보낸다: 앞뒤 빈칸을 떼는 것과 길이 검사는 서버가 웹과 같은 규칙으로 한다
+class FeedbackInput {
+  FeedbackInput({
+    required this.title,
+    required this.content,
+    required this.nickname,
+    required this.password,
+  });
+
+  final String title;
+  final String content;
+  final String nickname;
+  // 지울 때 필요한 비밀번호 (서버는 해시로만 남긴다)
+  final String password;
+
+  Map<String, String> toJson() {
+    return {
+      'title': title,
+      'content': content,
+      'nickname': nickname,
+      'password': password,
+    };
   }
 }

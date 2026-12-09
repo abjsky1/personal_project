@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 import 'feed_query.dart';
 import 'models.dart';
 
-// 찍먹 서버의 앱 API 셋을 부른다 (JM-90, 기획서 19.2절, 13절 JSON API 표)
+// 찍먹 서버의 앱 API를 부른다 (JM-90, 기획서 19.2절, 13절 JSON API 표)
 // 앱 이름표(User-Agent)는 여기서 붙이지 않는다. 앱이 만드는 모든 연결에 main이 한 번에 붙인다 (AppHttpOverrides)
 class ApiClient {
   // client: 테스트에서 가짜 서버(MockClient)를 넣을 수 있게 받는다. 앱에서는 넘기지 않아 진짜 연결을 쓴다
@@ -121,12 +121,15 @@ class ApiClient {
   }
 
   // POST /api/posts/{id}/app-view (기획서 19.3절). 글 상세를 처음 열 때 한 번 부른다
+  Future<void> sendAppView(int id) {
+    return _sendView(Uri.parse('$baseUrl/api/posts/$id/app-view'));
+  }
+
+  // 앱 조회 기록 하나를 보낸다 (글과 공지가 같이 쓴다)
   // 운영자가 참고하는 기록이라, 실패해도 화면에는 알리지 않고 개발 로그에만 남긴다
-  Future<void> sendAppView(int id) async {
+  Future<void> _sendView(Uri uri) async {
     try {
-      final response = await _client
-          .post(Uri.parse('$baseUrl/api/posts/$id/app-view'))
-          .timeout(_timeout);
+      final response = await _client.post(uri).timeout(_timeout);
       if (response.statusCode != 204) {
         debugPrint('앱 조회 기록을 남기지 못했다: ${response.statusCode}');
       }
@@ -175,6 +178,73 @@ class ApiClient {
     final response = await _client
         .post(
           Uri.parse('$baseUrl/api/posts/$postId/comments/$commentId/delete'),
+          headers: _jsonHeaders,
+          body: jsonEncode({'password': password}),
+        )
+        .timeout(_timeout);
+    if (response.statusCode != 204) {
+      throw _error(response);
+    }
+  }
+
+  // GET /api/notices?page=N (JM-134). 웹 공지 목록과 같은 줄을 20줄씩, 새 공지부터 받는다
+  Future<NoticePage> fetchNotices(int page) async {
+    final uri = Uri.parse('$baseUrl/api/notices')
+        .replace(queryParameters: {'page': '$page'});
+    final json = await _getJson(uri);
+    return NoticePage.fromJson(json);
+  }
+
+  // GET /api/notices/{id} (JM-134). 없는 공지나 지운 공지면 ApiException(404 NOTICE_NOT_FOUND)을 던진다
+  // 앱이 열어도 웹의 조회수는 오르지 않는다 (기획서 19.3절). 앱에서 본 것은 sendNoticeAppView로 따로 센다
+  Future<NoticeDetail> fetchNotice(int id) async {
+    final json = await _getJson(Uri.parse('$baseUrl/api/notices/$id'));
+    return NoticeDetail.fromJson(json);
+  }
+
+  // POST /api/notices/{id}/app-view (JM-134, 기획서 19.3절). 공지 상세를 처음 열 때 한 번 부른다 (글과 같다)
+  Future<void> sendNoticeAppView(int id) {
+    return _sendView(Uri.parse('$baseUrl/api/notices/$id/app-view'));
+  }
+
+  // GET /api/feedbacks?page=N (JM-134). 웹 피드백 목록과 같은 글을 20개씩, 새 글부터 받는다
+  Future<FeedbackPage> fetchFeedbacks(int page) async {
+    final uri = Uri.parse('$baseUrl/api/feedbacks')
+        .replace(queryParameters: {'page': '$page'});
+    final json = await _getJson(uri);
+    return FeedbackPage.fromJson(json);
+  }
+
+  // GET /api/feedbacks/{id} (JM-134). 없는 피드백이나 지운 피드백이면 ApiException(404 FEEDBACK_NOT_FOUND)을 던진다
+  Future<FeedbackDetail> fetchFeedback(int id) async {
+    final json = await _getJson(Uri.parse('$baseUrl/api/feedbacks/$id'));
+    return FeedbackDetail.fromJson(json);
+  }
+
+  // POST /api/feedbacks (JM-134). 웹의 피드백 남기기 폼과 같은 네 칸을 보낸다. 201이면 남긴 피드백의 번호를 돌려준다
+  // 201이 아니면 ApiException을 던진다: 칸 검사에 걸리면 400과 칸마다의 문구(fieldErrors, 웹 폼이 칸 아래에 보여 주는 문구)
+  Future<int> writeFeedback(FeedbackInput input) async {
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/feedbacks'),
+          headers: _jsonHeaders,
+          body: jsonEncode(input.toJson()),
+        )
+        .timeout(_timeout);
+    if (response.statusCode != 201) {
+      throw _error(response);
+    }
+    final json = jsonDecode(_text(response)) as Map<String, dynamic>;
+    return (json['id'] as num).toInt();
+  }
+
+  // POST /api/feedbacks/{id}/delete (JM-134). 남길 때의 비밀번호를 보내 지운다
+  // 204가 아니면 ApiException을 던진다: 비밀번호가 틀리면 403 INVALID_PASSWORD(문구는 message, 웹과 같다),
+  // 없거나 이미 지운 피드백이면 404 FEEDBACK_NOT_FOUND
+  Future<void> deleteFeedback(int id, String password) async {
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/feedbacks/$id/delete'),
           headers: _jsonHeaders,
           body: jsonEncode({'password': password}),
         )
