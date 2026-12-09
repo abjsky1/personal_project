@@ -178,7 +178,7 @@ public class PostService {
             // 셋 이상이 함께 와서 먼저 쪽이 되돌려지면 MySQL이 교착으로 기다리던 쪽 하나를 되돌린다 (잠금 실패. 회원가입의 SignupService와 같다)
             // → 이긴 글의 번호를 준다. 그런 글이 아직 없으면 열쇠와 상관없는 오류이거나 이긴 쪽이 아직 저장 중이라 그대로 던진다
             //   (앱은 실패를 보이고, 다시 누르면 같은 열쇠라 그 글이 열린다)
-            // 진 쪽이 저장한 사진 파일 셋은 남는다: 서버에는 S3의 파일을 지울 권한을 주지 않았고(기획서 10절, 읽기와 쓰기만),
+            // 진 쪽이 저장한 사진 파일 셋은 남는다: 여기서는 지우지 않고(S3 지우기는 보관함의 완전 삭제만 쓴다, JM-132),
             // 글이 없는 사진은 주소로 나가지 않는다 (PhotoVisibility, JM-95). 위의 "DB 저장이 실패하면"과 같은 파일이다
             Long winner = savedByUploadKey(uploadKey);
             if(winner == null){
@@ -607,7 +607,7 @@ public class PostService {
                 PageRequest.of(pageNumber - 1 , PAGE_SIZE , Sort.by(Sort.Direction.DESC , "deletedAt" , "id")));
     }
 
-    // 되돌리기: 운영자가 지운 글을 다시 피드에 보이게 한다. 위치, 댓글, AI 결과는 지울 때 남겨 두었으므로 그대로 다시 보인다.
+    // 되돌리기: 운영자가 지운 글을 지우기 전처럼 다시 보이게 한다 (나만 보기 글은 글쓴 회원에게만). 위치, 댓글, AI 결과는 지울 때 남겨 두었으므로 그대로 다시 보인다.
     // 작성자가 지운 글은 되돌리지 않는다 (POST_NOT_RESTORABLE). 주인이 탈퇴한 나만 보기 글도 되돌리지 않는다 (POST_OWNER_LEFT, 아무도 볼 수 없는 글이 된다).
     // 지운 글이 아니거나 없으면 POST_NOT_FOUND. 운영자 행동이라 로그에 남긴다
     @Transactional

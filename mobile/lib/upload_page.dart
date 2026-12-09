@@ -329,7 +329,7 @@ class _UploadPageState extends State<UploadPage> {
                   ),
                   const Hint(
                     '사진에 담긴 위치(GPS)와 찍은 시각을 지역별, 시간대별 음식 통계에 써요. '
-                    '위치는 다른 사람에게 공개되지 않고, 글을 지우면 함께 지워져요. '
+                    '위치는 다른 사람에게 공개되지 않아요. '
                     '동의하지 않아도 글을 올릴 수 있어요.',
                   ),
                   FieldErrors(

@@ -43,7 +43,7 @@ public enum ErrorCode {
     // 409: 완전 삭제하려는 글을 AI가 아직 처리하고 있음 (분석, 태그 채우기, 직접 적기)
     POST_AI_WORKING(HttpStatus.CONFLICT , "AI가 아직 이 글을 처리하고 있습니다. 몇 분 뒤 다시 해 주세요."),
     // 502: 완전 삭제하다가 사진 파일을 지우지 못함 (S3 권한이 없거나 S3에 닿지 않음). DB를 되돌려서 글은 보관함에 그대로 있다
-    PHOTO_DELETE_FAILED(HttpStatus.BAD_GATEWAY , "사진 파일을 지우지 못해 완전 삭제를 멈췄습니다. 글은 보관함에 그대로 있습니다."),
+    PHOTO_DELETE_FAILED(HttpStatus.BAD_GATEWAY , "사진 파일을 지우지 못해 완전 삭제를 멈췄습니다. 글은 보관함에 그대로 있지만 사진 일부는 이미 지워졌을 수 있으니, 되돌리지 말고 다시 완전 삭제해 주세요."),
     // 429: 글을 너무 자주 올림 (application.properties의 app.rate-limit.upload-*, UploadLimiter, 기획서 7절)
     // (제한 숫자는 설정으로 바뀔 수 있어서 메시지에 숫자를 넣지 않는다)
     // 같은 브라우저에서 1분 동안 너무 자주

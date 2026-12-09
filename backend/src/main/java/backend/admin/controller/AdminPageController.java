@@ -149,14 +149,14 @@ public class AdminPageController {
         return "admin/archive";
     }
 
-    // 보관함의 되돌리기 (JM-132): 운영자가 지운 글을 다시 피드에 보이게 한다.
-    // 되돌리지 못하면(작성자가 지운 글, 그새 완전히 지운 글) 에러 화면 대신 보관함 위에 붉은 알림으로 까닭을 보여 준다
+    // 보관함의 되돌리기 (JM-132): 운영자가 지운 글을 지우기 전처럼 다시 보이게 한다 (나만 보기 글은 글쓴 회원에게만, 가린 사진은 계속 가림).
+    // 되돌리지 못하면(작성자가 지운 글, 주인이 탈퇴한 나만 보기 글, 그새 완전히 지운 글) 에러 화면 대신 보관함 위에 붉은 알림으로 까닭을 보여 준다
     @PostMapping("/archive/{id}/restore")
     public String restore(@PathVariable Long id , @RequestParam(defaultValue = "1") int page ,
             RedirectAttributes redirectAttributes){
         try{
             postService.restoreByAdmin(id);
-            redirectAttributes.addFlashAttribute("message" , id + "번 글을 되돌렸습니다. 다시 피드에 보입니다.");
+            redirectAttributes.addFlashAttribute("message" , id + "번 글을 되돌렸습니다. 지우기 전처럼 다시 보입니다.");
         }catch(BusinessException e){
             redirectAttributes.addFlashAttribute("error" , id + "번 글을 되돌리지 못했습니다. " + e.getErrorCode().getMessage());
         }

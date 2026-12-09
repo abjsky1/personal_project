@@ -66,7 +66,7 @@
 						<div class="admin-actions">
 							<c:if test="${item.restorable}">
 								<form method="post" action="/admin/archive/${post.id}/restore" class="admin-restore"
-									onsubmit="return confirm('${post.id}번 글을 되돌릴까요? 다시 피드에 보입니다.');">
+									onsubmit="return confirm('${post.id}번 글을 되돌릴까요? 지우기 전처럼 다시 보입니다.');">
 									<input type="hidden" name="_csrf" value="${csrf}">
 									<input type="hidden" name="page" value="${archive.nav.page}">
 									<button type="submit">되돌리기</button>

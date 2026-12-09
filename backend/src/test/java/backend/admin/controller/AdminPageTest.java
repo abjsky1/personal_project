@@ -361,7 +361,7 @@ class AdminPageTest {
 
         mockMvc.perform(post("/admin/archive/" + post.getId() + "/restore").session(session).param("_csrf" , csrf).param("page" , "1"))
                 .andExpect(redirectedUrl("/admin/archive?page=1"))
-                .andExpect(flash().attribute("message" , post.getId() + "번 글을 되돌렸습니다. 다시 피드에 보입니다."));
+                .andExpect(flash().attribute("message" , post.getId() + "번 글을 되돌렸습니다. 지우기 전처럼 다시 보입니다."));
         flushAndClear();
         Post restored = postRepository.findById(post.getId()).orElseThrow();
         assertThat(restored.getStatus()).isEqualTo(PostStatus.ACTIVE);
