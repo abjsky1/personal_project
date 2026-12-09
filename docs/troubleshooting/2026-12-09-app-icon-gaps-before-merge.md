@@ -4,7 +4,7 @@
 - **발견**: 2026-12-09
   - ①: 도구를 처음 돌린 뒤 `git diff`
   - ② ~ ④: PR 전 검토 (에이전트 하나: 설정과 그림 파일. 찾은 것은 actool과 그림 비교로 하나씩 다시 재서 맞춰 봄)
-- **상태**: 해결 (JM-133, PR #124). 고치지 않은 것은 아래 "남긴 것"
+- **상태**: 해결 (JM-133, PR #124, 12-09 23:36 머지. 앱과 문서만 바뀌어 서버 배포는 없음). 고치지 않은 것은 아래 "남긴 것"
 - **영향**: 그대로 나갔다면 다음 일이 있었다
   - 아이콘과 상관없는 iOS 빌드 설정 두 줄이 켜고 끄는 값에 맞지 않는 값이 되었다 (①)
   - iOS 빌드마다 Xcode가 아이콘 경고 넷을 냈고, 앱의 Info.plist에 아이콘 파일 목록(`CFBundleIconFiles`)과 따로 두는 아이콘 그림 둘이 빠졌다. 홈 화면 아이콘은 그림 묶음(`Assets.car`)에서 와서 시뮬레이터에서는 보이지 않았고, 앱 스토어에 올릴 때의 검사에 걸리는지는 해 보지 않았다 (②, ③)
@@ -35,6 +35,15 @@
 - 도구를 다시 돌릴 때: 설정 파일(`mobile/flutter_launcher_icons.yaml`) 머리의 "돌린 뒤 할 일" 셋 ([미리 막은 문제: 앱](prevent-app.md) 1, 2)
 - 그림을 다시 내보낼 때: 로고 원본 README의 "다시 만드는 법" 4 (`bleed_edges.py`) ([미리 막은 문제: 앱](prevent-app.md) 3)
 
+## 머지 뒤 확인
+
+12-09 23:36:54 머지 (머지 커밋 36d9270)
+
+- main의 실행(2분 50초): 서버 검사와 앱 검사가 통과하고, 이미지만 만들고(어느 머지로든 되돌릴 수 있게) 배포는 건너뛰었다. 배포를 정하는 단계가 23:39:23에 "앱과 문서만 바뀌었다. 배포를 건너뛴다"를 찍었다 (바뀐 파일 84개가 모두 `mobile/`과 `docs/` 아래)
+- 운영 첫 화면: 23:38:50과 23:40:42에 봇 이름표로 읽어 둘 다 200, 38,307바이트로 같았다
+- 머지된 main으로 두 기기에 다시 빌드해 깔고 다섯 모양을 다시 봤다: 아이폰 18 Pro 시뮬레이터의 홈 화면 기본, 다크, 틴트와 안드로이드 17 에뮬레이터의 앱 목록(적응형), 홈 화면의 테마 아이콘(아이콘 스타일 Minimal). 찍은 뒤 두 기기의 아이콘 설정은 원래대로 돌렸다
+- 실기기와 앱 스토어에 올릴 때의 검사는 아직이다 (위 "남긴 것")
+
 ## 기록
 
-- 기록 저장소 `update_picture/JM-133`: `review-app-icon.txt` (찾은 것, 고친 것, 숫자), `review-app-icon-size.txt` (출시 빌드 크기), `review-app-icon-fringe.jpg`, `review-app-icon-home-iphone.jpg`, `review-app-icon-apps-android.jpg`, `tools/fringe_check.py`, `tools/fringe_sheet.py`, `logo-src/bleed_edges.py`
+- 기록 저장소 `update_picture/JM-133`: `review-app-icon.txt` (찾은 것, 고친 것, 숫자), `review-app-icon-size.txt` (출시 빌드 크기), `review-app-icon-fringe.jpg`, `review-app-icon-home-iphone.jpg`, `review-app-icon-apps-android.jpg`, `tools/fringe_check.py`, `tools/fringe_sheet.py`, `logo-src/bleed_edges.py`, 머지 뒤의 `after-app-icon-*` 사진 다섯 장과 `after-app-icon-compare.jpg`(만들기 전과 머지 뒤를 한 장에)
