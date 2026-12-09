@@ -7,8 +7,13 @@ import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
+import backend.body.model.dto.DayCompare;
+import backend.body.model.dto.MyDayWithTarget;
+import backend.body.model.dto.MyTarget;
+import backend.body.service.BodyService;
 import backend.member.model.dto.LoginMember;
 import backend.member.web.LoginMemberInterceptor;
+import backend.post.model.dto.MyDay;
 import backend.post.model.vo.MealDay;
 import backend.post.service.PostService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -16,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 
 // 마이페이지의 내 글 (JM-115, 기획서 20.10): 로그인한 회원이 올린 글을 최신순 격자로. 공개와 나만 보기 모두
 // 마이페이지의 내 기록 (JM-51, 기획서 20.5, 20.10의 5): 하루에 먹은 내 글을 끼니별로 묶고 칼로리와 탄단지를 더한다
+// 몸 정보가 있으면 하루 권장량과 견준다 (JM-116)
 // /me 아래라 회원 화면의 문지기(MemberPageInterceptor)가 함께 돈다: 회원 기능이 꺼져 있으면 404, 화면을 브라우저에 남기지 않는다
 // 로그인하지 않았으면 로그인 화면으로 보낸다 (계정 화면과 같다)
 @Controller
@@ -26,6 +32,7 @@ public class MyPostsController {
     private static final LocalDate OLDEST_DAY = LocalDate.of(2000 , 1 , 1);
 
     private final PostService postService;
+    private final BodyService bodyService;
 
     // 쪽 번호는 피드와 같은 규칙이다 (24개씩, 범위를 넘으면 마지막 쪽)
     @GetMapping("/me/posts")
@@ -52,7 +59,14 @@ public class MyPostsController {
         if(day == null || day.isAfter(MealDay.today()) || day.isBefore(OLDEST_DAY)){
             day = MealDay.currentDay();
         }
-        model.addAttribute("day" , postService.getMyDay(me.id() , day));
+        MyDayWithTarget read = bodyService.dayWithTarget(me.id() , day);
+        MyDay myDay = read.day();
+        MyTarget myTarget = read.target();
+        model.addAttribute("day" , myDay);
+        model.addAttribute("myTarget" , myTarget);
+        if(myTarget.target() != null){
+            model.addAttribute("compare" , DayCompare.of(myDay , myTarget.target()));
+        }
         return "member/my-days";
     }
 }
