@@ -6,6 +6,7 @@ import java.util.Optional;
 
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -46,4 +47,10 @@ public interface CommentRepository extends JpaRepository<Comment,Long> {
     @Query("select c.postId as postId, count(c) as count from Comment c"
             + " where c.postId in :postIds and c.status = :status group by c.postId")
     List<CommentCount> countByPostIds(@Param("postIds") Collection<Long> postIds , @Param("status") PostStatus status);
+
+    // 보관함의 완전 삭제 (JM-132): 한 글의 댓글과 답글 줄을 모두 지운다 (이미 지운 댓글도) → DELETE FROM comments WHERE post_id = ?
+    // 답글도 같은 post_id를 가지므로 한 번에 지워진다. 댓글끼리는 외래 키로 잇지 않아서(parentId는 번호만) 순서를 따지지 않는다
+    @Modifying
+    @Query("delete from Comment c where c.postId = :postId")
+    int purgeByPostId(@Param("postId") Long postId);
 }

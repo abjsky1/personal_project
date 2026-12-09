@@ -1,0 +1,12 @@
+<%@ page pageEncoding="UTF-8" %>
+<%-- 관리자 화면의 AI 결과 한 칸 (JM-82). 글 목록의 한 줄(post-row.jspf)과 보관함(archive.jsp, JM-132)이 함께 쓴다.
+     include하는 쪽에서 post(PostSummary)를 정해 둔다. 사진을 가린 글(post.photoHeld)은 "검토 중"으로 붉게 쓴다 --%>
+			<c:choose>
+				<c:when test="${post.analysisStatus == 'DONE'}"><span class="admin-ai">AI <fmt:formatNumber value="${post.totalKcal}" maxFractionDigits="0" /> kcal</span></c:when>
+				<c:when test="${post.photoHeld}"><span class="admin-ai warn">AI 음식 아님, 검토 중</span></c:when>
+				<c:when test="${post.analysisStatus == 'NOT_FOOD'}"><span class="admin-ai">AI 음식 아님, 사진 올림</span></c:when>
+				<c:when test="${post.analysisStatus == 'FAILED'}"><span class="admin-ai warn">AI 분석 실패</span></c:when>
+				<c:when test="${post.analysisStatus == 'LIMIT_EXCEEDED'}"><span class="admin-ai warn">AI 하루 상한 초과</span></c:when>
+				<c:when test="${post.analysisStatus == 'PENDING'}"><span class="admin-ai">AI 분석 중</span></c:when>
+				<c:otherwise><span class="admin-ai">AI 기록 없음</span></c:otherwise>
+			</c:choose>

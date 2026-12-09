@@ -2019,6 +2019,33 @@ a.notice-row:hover {
 	padding: 8px 14px;
 }
 
+/* 보관함 (JM-132): 실패 알림은 붉게, 번호는 링크가 아니라 검게, 누가 지웠는지, 되돌리기와 완전 삭제 버튼 */
+.admin-flash.error {
+	background: #fdecea;
+	color: #c62828;
+}
+
+.admin-no.plain {
+	color: #333;
+}
+
+.archive-who {
+	color: #555;
+	font-weight: 600;
+}
+
+.archive-who.by-admin {
+	color: #c62828;
+}
+
+.admin-restore button,
+.admin-purge button {
+	width: auto;
+	margin: 0;
+	padding: 8px 14px;
+	white-space: nowrap;
+}
+
 /* ---- 관리자 통계 (JM-75): 기간 고르기, 카드, 큰 숫자 두 칸, 표 ---- */
 .stats-period {
 	display: flex;

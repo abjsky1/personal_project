@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import backend.admin.auth.AdminAuthService;
+import backend.common.error.BusinessException;
 import backend.post.model.dto.FeedPage;
 import backend.post.service.PostService;
 import backend.stats.service.StatsService;
@@ -24,6 +25,7 @@ import lombok.RequiredArgsConstructor;
 // - /admin/stats: 운영 통계 (JM-75). 운영자 API(/api/admin/stats)와 같은 값을 서버에서 읽어 그린다
 // - /admin/posts: 글 목록. 번호, 사진, 닉네임, 시각, AI 결과를 보고 지운다.
 //   첫 쪽 위에는 AI가 음식이 아니라고 봐서 사진을 가린 글(검토할 사진, JM-80)을 모아 두고, 올리거나 지운다
+// - /admin/archive: 보관함 (JM-132). 지운 글을 모아 보고, 운영자가 지운 글은 되돌리고, 지운 글은 완전히 지운다
 @Controller
 @RequestMapping("/admin")
 @RequiredArgsConstructor
@@ -130,13 +132,49 @@ public class AdminPageController {
         return "admin/stats";
     }
 
-    // 운영자 삭제: 운영자 API의 글 삭제와 같다 (상태만 바꾸고, 위치 정보는 완전히 지운다)
+    // 운영자 삭제: 운영자 API의 글 삭제와 같다 (상태만 바꾼다). 지운 글은 보관함(JM-132)으로 간다
     @PostMapping("/posts/{id}/delete")
     public String deletePost(@PathVariable Long id , @RequestParam(defaultValue = "1") int page ,
             RedirectAttributes redirectAttributes){
         postService.deleteByAdmin(id);
-        redirectAttributes.addFlashAttribute("message" , id + "번 글을 지웠습니다.");
+        redirectAttributes.addFlashAttribute("message" , id + "번 글을 지웠습니다. 보관함에서 되돌리거나 완전히 지울 수 있습니다.");
         return "redirect:/admin/posts?page=" + page;
+    }
+
+    // 보관함 (JM-132): 지운 글(운영자가 지운 글, 작성자가 지운 글)을 지운 시각이 늦은 순으로 24개씩 보여 준다
+    @GetMapping("/archive")
+    public String archive(@RequestParam(defaultValue = "1") int page , HttpServletRequest request , Model model){
+        model.addAttribute("archive" , postService.getArchive(page));
+        model.addAttribute("csrf" , adminAuthService.csrfToken(request.getSession(false)));
+        return "admin/archive";
+    }
+
+    // 보관함의 되돌리기 (JM-132): 운영자가 지운 글을 다시 피드에 보이게 한다.
+    // 되돌리지 못하면(작성자가 지운 글, 그새 완전히 지운 글) 에러 화면 대신 보관함 위에 붉은 알림으로 까닭을 보여 준다
+    @PostMapping("/archive/{id}/restore")
+    public String restore(@PathVariable Long id , @RequestParam(defaultValue = "1") int page ,
+            RedirectAttributes redirectAttributes){
+        try{
+            postService.restoreByAdmin(id);
+            redirectAttributes.addFlashAttribute("message" , id + "번 글을 되돌렸습니다. 다시 피드에 보입니다.");
+        }catch(BusinessException e){
+            redirectAttributes.addFlashAttribute("error" , id + "번 글을 되돌리지 못했습니다. " + e.getErrorCode().getMessage());
+        }
+        return "redirect:/admin/archive?page=" + page;
+    }
+
+    // 보관함의 완전 삭제 (JM-132): 사진 파일과 댓글, 위치, AI 기록까지 DB와 저장소에서 지운다. 되돌릴 수 없다.
+    // 지우지 못하면(AI가 아직 처리 중, 사진 파일을 지우지 못함 등) 보관함 위에 붉은 알림으로 까닭을 보여 준다
+    @PostMapping("/archive/{id}/purge")
+    public String purge(@PathVariable Long id , @RequestParam(defaultValue = "1") int page ,
+            RedirectAttributes redirectAttributes){
+        try{
+            postService.purgeByAdmin(id);
+            redirectAttributes.addFlashAttribute("message" , id + "번 글을 완전히 지웠습니다. 사진, 댓글, 위치, AI 기록도 함께 지웠습니다.");
+        }catch(BusinessException e){
+            redirectAttributes.addFlashAttribute("error" , id + "번 글을 완전히 지우지 못했습니다. " + e.getErrorCode().getMessage());
+        }
+        return "redirect:/admin/archive?page=" + page;
     }
 
     // 사진 검토의 "올리기" (JM-80): 가렸던 사진을 피드와 글 화면에 보이게 한다. 운영자 API의 사진 올리기와 같다

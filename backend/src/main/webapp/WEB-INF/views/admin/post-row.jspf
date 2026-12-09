@@ -1,7 +1,8 @@
 <%@ page pageEncoding="UTF-8" %>
 <%-- 관리자 글 목록의 한 줄 (JM-82). 검토할 사진(JM-80)과 전체 글 두 곳에서 같은 모양으로 쓴다 (admin/posts.jsp).
      include하는 쪽에서 post(이 줄의 글)와 rowPrefix(줄 id의 앞말: 같은 글이 두 곳에 나와도 id가 겹치지 않게)를 정해 둔다.
-     사진을 가린 글(post.photoHeld)은 AI 결과를 "검토 중"으로 붉게 쓰고, 삭제 옆에 "올리기"를 둔다.
+     사진을 가린 글(post.photoHeld)은 AI 결과를 "검토 중"으로 붉게 쓰고(post-ai.jspf), 삭제 옆에 "올리기"를 둔다.
+     삭제한 글은 보관함(archive.jsp, JM-132)으로 간다.
      사진은 관리자 주소(/admin/images/파일이름, JM-95)로 연다: 공개 주소(/images/)는 가린 글의 사진을 내주지 않는다 --%>
 <li class="admin-row<c:if test="${post.photoHeld}"> held</c:if>" id="${rowPrefix}post-${post.id}">
 	<a class="admin-thumb" href="/admin${post.imageUrl}" target="_blank" rel="noopener">
@@ -19,15 +20,7 @@
 			<span>댓글 ${post.commentCount}</span>
 		</p>
 		<p class="admin-meta">
-			<c:choose>
-				<c:when test="${post.analysisStatus == 'DONE'}"><span class="admin-ai">AI <fmt:formatNumber value="${post.totalKcal}" maxFractionDigits="0" /> kcal</span></c:when>
-				<c:when test="${post.photoHeld}"><span class="admin-ai warn">AI 음식 아님, 검토 중</span></c:when>
-				<c:when test="${post.analysisStatus == 'NOT_FOOD'}"><span class="admin-ai">AI 음식 아님, 사진 올림</span></c:when>
-				<c:when test="${post.analysisStatus == 'FAILED'}"><span class="admin-ai warn">AI 분석 실패</span></c:when>
-				<c:when test="${post.analysisStatus == 'LIMIT_EXCEEDED'}"><span class="admin-ai warn">AI 하루 상한 초과</span></c:when>
-				<c:when test="${post.analysisStatus == 'PENDING'}"><span class="admin-ai">AI 분석 중</span></c:when>
-				<c:otherwise><span class="admin-ai">AI 기록 없음</span></c:otherwise>
-			</c:choose>
+			<%@ include file="/WEB-INF/views/admin/post-ai.jspf" %>
 			<c:if test="${not empty post.memo}"><span class="admin-memo"><c:out value="${post.memo}" /></span></c:if>
 		</p>
 	</div>
@@ -41,7 +34,7 @@
 			</form>
 		</c:if>
 		<form method="post" action="/admin/posts/${post.id}/delete" class="admin-delete"
-			onsubmit="return confirm('${post.id}번 글을 지울까요?');">
+			onsubmit="return confirm('${post.id}번 글을 지울까요? 피드에서 사라지고 보관함으로 옮겨집니다.');">
 			<input type="hidden" name="_csrf" value="${csrf}">
 			<input type="hidden" name="page" value="${feed.nav.page}">
 			<button type="submit" class="danger">삭제</button>

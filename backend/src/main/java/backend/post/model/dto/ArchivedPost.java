@@ -1,0 +1,20 @@
+package backend.post.model.dto;
+
+import backend.analysis.model.entity.FoodAnalysis;
+import backend.post.model.entity.Post;
+import backend.post.model.entity.PostStatus;
+
+// 관리자 보관함(JM-132)의 글 하나: 목록 줄의 값(PostSummary)에 누가, 언제 지웠는지를 더한다.
+// summary: 관리자 글 목록과 같은 값 (사진 주소, 닉네임, 메모, AI 결과, 숫자). 화면은 사진을 관리자 주소(/admin/images/)로 연다
+// byAdmin: 운영자가 지운 글이면 true, 작성자가 지운 글이면 false. 되돌리기는 운영자가 지운 글만 된다
+// deletedAt: 지운 시각 "12월 8일 14:05" (한국 시간). 지운 시각이 비어 있는 글이면 null
+public record ArchivedPost(PostSummary summary , boolean byAdmin , String deletedAt) {
+
+    // analysis: 그 글의 분석 기록 (없으면 null), commentCount: 지우지 않은 댓글 수
+    public static ArchivedPost from(Post post , FoodAnalysis analysis , long commentCount){
+        return new ArchivedPost(
+                PostSummary.from(post , analysis , commentCount) ,
+                post.getStatus() == PostStatus.DELETED_BY_ADMIN ,
+                post.getDeletedAt() == null ? null : PostSummary.TIME_FORMAT.format(post.getDeletedAt()));
+    }
+}

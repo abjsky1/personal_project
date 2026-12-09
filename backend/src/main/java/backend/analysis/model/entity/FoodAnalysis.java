@@ -244,6 +244,16 @@ public class FoodAnalysis {
         return typedCalledAt != null;
     }
 
+    // 이 글의 AI 일이 아직 돌고 있을 수 있는지 (JM-132, 보관함의 완전 삭제 전에 본다).
+    // 분석, 태그 채우기, 직접 적기 가운데 하나라도 since 뒤에 맡았는데 아직 끝나지 않았으면 true.
+    // 도는 중에 글을 지우면 그 일이 결과를 저장하다가 없는 글에 부딪혀 에러가 난다. 맡은 지 since보다 오래됐으면 이미 끝난(죽은) 일로 본다
+    public boolean isAiWorkRunning(Instant since){
+        boolean analyzing = status == AnalysisStatus.PENDING && claimedAt != null && claimedAt.isAfter(since);
+        boolean tagging = taggedAt == null && tagCalledAt != null && tagCalledAt.isAfter(since);
+        boolean typing = confirmedAt == null && typedCalledAt != null && typedCalledAt.isAfter(since);
+        return analyzing || tagging || typing;
+    }
+
     // 화면에 보여 줄 칼로리 합계: 확정했으면 확정한 값, 아니면 AI의 첫 답 (목록 카드가 쓴다)
     public BigDecimal getShownTotalKcal(){
         return isConfirmed() ? confirmedTotalKcal : totalKcal;

@@ -1,10 +1,11 @@
 <%@ page pageEncoding="UTF-8" %>
-<%-- 관리자 화면의 머리말 (JM-82). 글 목록, 통계(JM-75), 메일(JM-114)이 함께 쓴다.
-     include하는 쪽에서 adminTab(posts, stats, mail)과 csrf(로그아웃 폼이 보내는 값)를 정해 둔다 --%>
+<%-- 관리자 화면의 머리말 (JM-82). 글 목록, 보관함(JM-132), 통계(JM-75), 메일(JM-114)이 함께 쓴다.
+     include하는 쪽에서 adminTab(posts, archive, stats, mail)과 csrf(로그아웃 폼이 보내는 값)를 정해 둔다 --%>
 	<header class="admin-top">
 		<h1>찍먹 관리자</h1>
 		<nav class="admin-nav">
 			<a href="/admin/posts"<c:if test="${adminTab == 'posts'}"> class="active" aria-current="page"</c:if>>글 목록</a>
+			<a href="/admin/archive"<c:if test="${adminTab == 'archive'}"> class="active" aria-current="page"</c:if>>보관함</a>
 			<a href="/admin/stats"<c:if test="${adminTab == 'stats'}"> class="active" aria-current="page"</c:if>>통계</a>
 			<a href="/admin/mail"<c:if test="${adminTab == 'mail'}"> class="active" aria-current="page"</c:if>>메일</a>
 			<a href="/" target="_blank" rel="noopener">사이트 열기</a>

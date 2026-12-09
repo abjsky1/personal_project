@@ -87,7 +87,7 @@ class AdminApiControllerTest {
     }
 
     @Test
-    void 글을_운영자_삭제하면_상태가_바뀌고_위치는_지워지고_상세는_404다() throws Exception{
+    void 글을_운영자_삭제하면_상태가_바뀌고_위치는_남고_상세는_404다() throws Exception{
         Post post = savePost();
         postLocationRepository.save(new PostLocation(post , GeoPoint.of(37.566535 , 126.977969) , Instant.now()));
 
@@ -99,7 +99,8 @@ class AdminApiControllerTest {
         Post deleted = postRepository.findById(post.getId()).orElseThrow();
         assertThat(deleted.getStatus()).isEqualTo(PostStatus.DELETED_BY_ADMIN);
         assertThat(deleted.getDeletedAt()).isNotNull();
-        assertThat(postLocationRepository.findById(post.getId())).isEmpty();
+        // 지운 글은 보관함으로 가고, 위치는 완전 삭제할 때까지 남는다 (JM-132)
+        assertThat(postLocationRepository.findById(post.getId())).isPresent();
 
         mockMvc.perform(get("/posts/" + post.getId())).andExpect(status().isNotFound());
     }

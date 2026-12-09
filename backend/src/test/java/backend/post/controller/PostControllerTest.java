@@ -163,7 +163,7 @@ class PostControllerTest {
     }
 
     @Test
-    void 글을_삭제하면_위치는_완전히_지운다() throws Exception{
+    void 글을_삭제해도_위치는_완전_삭제_전까지_남는다() throws Exception{
         mockMvc.perform(multipart("/posts").file(photoWithGps)
                 .param("nickname" , "테스터")
                 .param("password" , "1234")
@@ -174,9 +174,9 @@ class PostControllerTest {
         mockMvc.perform(post("/posts/" + postId + "/delete").param("password" , "1234"))
                 .andExpect(redirectedUrl("/"));
 
-        // 게시글은 상태만 바뀌어 남아 있지만, 위치 행은 아예 없어야 한다.
-        assertThat(postRepository.findById(postId)).isPresent();
-        assertThat(postLocationRepository.findById(postId)).isEmpty();
+        // 게시글은 상태만 바뀌어 남는다. 위치도 관리자 보관함에서 완전 삭제할 때까지 남는다 (JM-132 운영자 결정. 전에는 바로 지웠다)
+        assertThat(postRepository.findById(postId).orElseThrow().getStatus()).isEqualTo(PostStatus.DELETED_BY_AUTHOR);
+        assertThat(postLocationRepository.findById(postId)).isPresent();
     }
 
     // 가장 최근에 저장된 글(번호가 가장 큰 글)

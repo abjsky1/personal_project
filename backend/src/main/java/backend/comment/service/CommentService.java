@@ -122,6 +122,13 @@ public class CommentService {
         log.info("Admin deleted comment: commentId={}, postId={}" , commentId , comment.getPostId());
     }
 
+    // 보관함의 완전 삭제 (JM-132): 한 글의 댓글과 답글을 DB에서 모두 지운다. 지운 줄 수를 돌려준다.
+    // 지운 글인지, 지금 지워도 되는지는 부르는 쪽(PostService.purgeByAdmin)이 확인한다
+    @Transactional
+    public int purgeAllOfPost(Long postId){
+        return commentRepository.purgeByPostId(postId);
+    }
+
     // 웹과 앱이 함께 쓰는 댓글 저장: 글을 확인하고 저장한 뒤 한 줄 남긴다
     private Comment saveComment(Long postId , CommentCreateForm form){
         requireActivePost(postId);
