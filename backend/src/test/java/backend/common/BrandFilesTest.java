@@ -3,6 +3,7 @@ package backend.common;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.file.Files;
@@ -27,9 +28,9 @@ import backend.member.web.LoginMemberInterceptor;
 import backend.visit.web.PageFlowInterceptor;
 import backend.visit.web.VisitCountInterceptor;
 
-// 탭 아이콘, 머리의 로고, 링크 미리보기 그림(JM-133, common/head.jspf)을 내주는지,
+// 탭 아이콘, 머리의 로고, 링크 미리보기 그림(JM-133, common/head.jspf)을 내주는지, 탭 아이콘 파일은 하루만 저장하게 하는지(StaticResourceConfig),
 // 그 주소에는 방문 세기와 흐름 기록과 로그인한 회원 찾기가 걸리지 않는지(VisitConfig.EXCLUDED),
-// 사용자 화면이 모두 head.jspf를 끼워 넣는지 검사한다
+// 사용자 화면이 모두 head.jspf를 제자리에 끼워 넣는지 검사한다
 @SpringBootTest
 @AutoConfigureMockMvc
 class BrandFilesTest {
@@ -52,6 +53,14 @@ class BrandFilesTest {
         }
     }
 
+    // /favicon.ico는 지문 없는 주소로만 불려서 하루만 저장하게 한다 (StaticResourceConfig).
+    // 이 등록이 빠지면 개발 설정에서는 저장 시간이 아예 없고, 배포 서버에서는 다른 파일처럼 1년이 된다
+    @Test
+    void 탭_아이콘_파일은_하루만_저장하게_한다() throws Exception{
+        mockMvc.perform(get("/favicon.ico")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control" , "max-age=86400"));
+    }
+
     @Test
     void 그림_주소에는_방문_세기와_흐름_기록과_회원_찾기가_걸리지_않는다() throws Exception{
         // 빼지 않은 파일 주소에는 셋이 다 걸리는지 먼저 본다. 그래야 아래에서 안 걸리는 것이 빼는 규칙 덕분인지 알 수 있다
@@ -66,7 +75,8 @@ class BrandFilesTest {
         }
     }
 
-    // 사용자 화면의 JSP(운영자 화면 admin/은 빼고)는 모두 head.jspf를 끼워 넣는다. 새 화면을 만들고 빠뜨리면 여기서 실패한다
+    // 사용자 화면의 JSP(운영자 화면 admin/은 빼고)는 모두 <head>의 stylesheet 줄 바로 다음 줄에 head.jspf를 끼워 넣는다.
+    // 새 화면을 만들고 빠뜨리거나, 주석 안이나 <body>처럼 다른 자리에 두면 여기서 실패한다
     @Test
     void 사용자_화면은_모두_아이콘과_미리보기_조각을_넣는다() throws Exception{
         Path views = Path.of("src/main/webapp/WEB-INF/views");
@@ -84,7 +94,18 @@ class BrandFilesTest {
                 continue;
             }
             checked.add(name);
-            if(!Files.readString(jsp).contains("<%@ include file=\"/WEB-INF/views/common/head.jspf\" %>")){
+            // 줄마다 앞뒤의 빈칸(들여쓰기, 줄 끝의 \r)을 떼고 본다
+            List<String> lines = Files.readString(jsp).lines().map(String::strip).toList();
+            int stylesheet = -1;
+            for(int i = 0; i < lines.size(); i++){
+                if(lines.get(i).contains("rel=\"stylesheet\"")){
+                    stylesheet = i;
+                    break;
+                }
+            }
+            int include = lines.indexOf("<%@ include file=\"/WEB-INF/views/common/head.jspf\" %>");
+            int headEnd = lines.indexOf("</head>");
+            if(stylesheet < 0 || include != stylesheet + 1 || headEnd < include){
                 missing.add(name);
             }
         }
