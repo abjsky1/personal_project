@@ -1268,6 +1268,179 @@ fieldset.meal-choice {
 	margin: 4px 0 0;
 }
 
+/* 권장량과 견주기 (JM-116): 칼로리 막대, 탄단지 줄의 띠(에너지적정비율)와 점(먹은 비율), 한 마디 꼬리표 */
+.day-status {
+	display: inline-block;
+	margin-left: 4px;
+	padding: 1px 8px;
+	border-radius: 8px;
+	background: #e3f2e4;
+	color: #1f5f24;
+	font-size: 0.8rem;
+	font-weight: 600;
+	vertical-align: middle;
+}
+
+.day-status.warn {
+	background: #fdecea;
+	color: #b3261e;
+}
+
+.kcal-bar {
+	position: relative;
+	display: block;
+	height: 10px;
+	margin: 10px 0 4px;
+	border-radius: 5px;
+	background: #e1e6e1;
+	overflow: hidden;
+}
+
+.kcal-bar span {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	border-radius: 5px;
+	background: #2f7d32;
+}
+
+.macro-rows {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 12px 0 8px;
+	padding: 0;
+	list-style: none;
+}
+
+.macro-rows li {
+	padding: 8px 10px 10px;
+	border-radius: 8px;
+	background: #fff;
+	font-size: 0.85rem;
+}
+
+.macro-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 2px 6px;
+	margin: 0 0 8px;
+}
+
+.macro-head strong {
+	font-size: 1.05rem;
+}
+
+.macro-head small {
+	color: #666;
+}
+
+.macro-pct {
+	margin-left: auto;
+	color: #444;
+}
+
+/* 권장 g (탄수화물 130 g 이상, 단백질 권장섭취량 이상) */
+.macro-goal {
+	margin: -6px 0 8px;
+	color: #666;
+	font-size: 0.8rem;
+}
+
+.macro-band {
+	position: relative;
+	display: block;
+	height: 8px;
+	border-radius: 4px;
+	background: #eceeec;
+}
+
+.macro-range {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	border-radius: 4px;
+	background: #b8dcbc;
+}
+
+.macro-dot {
+	position: absolute;
+	top: 50%;
+	width: 12px;
+	height: 12px;
+	margin: -6px 0 0 -6px;
+	border: 2px solid #fff;
+	border-radius: 50%;
+	background: #2f7d32;
+	box-shadow: 0 0 0 1px #2f7d32;
+}
+
+.day-lack {
+	color: #1f5f24;
+}
+
+.body-link a,
+.day-goal-only {
+	font-weight: 600;
+}
+
+/* 마이페이지의 몸 (JM-116): 맨 위 권장량 상자, 칸 묶음 */
+.body-target {
+	margin-top: 16px;
+	padding: 16px;
+	border-radius: 12px;
+	background: #f6f8f6;
+}
+
+.body-target-kcal {
+	margin: 0 0 6px;
+	font-size: 1rem;
+}
+
+.body-target-kcal strong {
+	font-size: 2rem;
+}
+
+.body-target-list {
+	margin: 0 0 6px;
+	padding-left: 18px;
+	font-size: 0.9rem;
+}
+
+.body-target .hint {
+	margin: 4px 0 0;
+}
+
+.body-next {
+	color: #1f5f24;
+	font-weight: 600;
+}
+
+.body-form h2 {
+	margin: 24px 0 4px;
+	font-size: 1.05rem;
+}
+
+.body-pair {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+}
+
+.choice-column label {
+	display: block;
+}
+
+.body-consent {
+	margin-top: 16px;
+}
+
+.body-delete {
+	margin-top: 32px;
+}
+
 /* 끼니별 묶음: 끼니 이름과 그 끼니의 칼로리, 그 아래 글 줄 */
 .day-meal h2 {
 	margin: 24px 0 8px;
@@ -2484,4 +2657,22 @@ a.notice-row:hover {
 		flex-direction: column;
 		gap: 6px;
 	}
+}
+
+/* 회원의 피드 맨 위 한 줄 (JM-116): 오늘 지금까지 먹은 칼로리와 권장량. 누르면 내 기록 */
+.today-line {
+	margin: 12px 0 0;
+	padding: 10px 14px;
+	border-radius: 10px;
+	background: #f1f7f1;
+	font-size: 0.95rem;
+}
+
+.today-line a {
+	color: #1f5f24;
+	text-decoration: none;
+}
+
+.today-line strong {
+	font-size: 1.05rem;
 }

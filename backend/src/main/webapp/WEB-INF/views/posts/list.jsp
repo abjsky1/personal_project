@@ -168,6 +168,11 @@
 	})();
 	</script>
 
+	<%-- 회원의 오늘 한 줄 (JM-116, 기획서 20.10의 12): 로그인한 회원에게만 첫 쪽 맨 위에. 누르면 마이페이지의 내 기록 (TodayLine) --%>
+	<c:if test="${not empty todayLine}">
+		<p class="today-line"><a href="/me/days">오늘 지금까지 <strong><fmt:formatNumber value="${todayLine.kcal}" /> kcal</strong><c:if test="${not empty todayLine.targetKcal}"> / 권장 <fmt:formatNumber value="${todayLine.targetKcal}" /> kcal</c:if></a></p>
+	</c:if>
+
 	<%-- 검색 결과 줄 (JM-52): 무엇으로 찾았는지, 몇 개인지, 피드로 돌아가는 링크. 필터도 골랐으면 그 이름과 "필터 지우기" (JM-83) --%>
 	<c:if test="${not empty query}">
 		<p class="search-result">'<strong><c:out value="${query}" /></strong>' 검색 결과 ${total}개<c:if test="${filtered}"> (필터: <c:forEach var="label" items="${filter.labels}" varStatus="s">${label}<c:if test="${not s.last}">, </c:if></c:forEach>) <a href="<c:out value='${clearFilterUrl}' />">필터 지우기</a></c:if> <a href="/">전체 보기</a></p>

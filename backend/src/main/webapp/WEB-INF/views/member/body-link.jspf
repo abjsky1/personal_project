@@ -1,0 +1,6 @@
+<%@ page pageEncoding="UTF-8" %>
+<%-- 내 기록의 몸 정보 안내 한 줄 (JM-116): 몸 정보가 없거나 모자라면 무엇을 넣으면 되는지와 몸 탭으로 가는 링크. 단계 2면 보이지 않는다
+     ${myTarget}: MyTarget (MyPostsController.myDays) --%>
+<c:if test="${not empty myTarget.hint}">
+	<p class="hint body-link"><c:out value="${myTarget.hint}" /> <a href="/me/body"><c:choose><c:when test="${myTarget.hasBody}">몸 정보 고치기</c:when><c:otherwise>몸 정보 넣기</c:otherwise></c:choose></a></p>
+</c:if>
