@@ -26,6 +26,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import backend.analysis.model.entity.ConfirmMode;
 import backend.analysis.service.FoodAnalysisService;
+import backend.body.service.BodyService;
 import backend.comment.model.dto.CommentCreateForm;
 import backend.comment.service.CommentService;
 import backend.common.error.BusinessException;
@@ -64,6 +65,7 @@ public class PostController {
     private final FoodAnalysisService foodAnalysisService;
     private final CommentService commentService;
     private final MemberNicknames memberNicknames;
+    private final BodyService bodyService;
     // 비회원의 글에만 거는 규칙(닉네임, 비밀번호)을 따로 검사할 때 쓴다 (PostCreateForm.Guest, JM-115)
     private final Validator validator;
 
@@ -89,12 +91,22 @@ public class PostController {
     // Model: JSP로 넘겨줄 값을 담는 상자. 여기서 넣은 "feed"를 JSP에서 ${feed}로 꺼낸다.
     // 피드 필터 (JM-83): ?tag=KOREAN&tag=SPICY&kcalMin=400&kcalMax=800 처럼 고른 태그와 칼로리 범위. 없으면 지금까지의 피드 그대로다.
     // tag는 List로 받는다 (같은 이름이 여러 번 온다). 모르는 값은 FeedFilter가 버린다
+    // 로그인한 회원이면 첫 쪽 맨 위에 "오늘 지금까지 n kcal" 한 줄 (JM-116). 본인의 기록이라 이 화면을 브라우저에 남기지 않는다
     @GetMapping("/")
     public String list(@RequestParam(defaultValue = "1") int page ,
             @RequestParam(required = false) List<String> tag ,
             @RequestParam(required = false) String kcalMin ,
             @RequestParam(required = false) String kcalMax ,
+            HttpServletRequest request ,
+            HttpServletResponse response ,
             Model model){
+        LoginMember me = LoginMemberInterceptor.loginMemberOf(request);
+        if(me != null){
+            response.setHeader(HttpHeaders.CACHE_CONTROL , CacheControl.noStore().getHeaderValue());
+            if(page == 1){
+                model.addAttribute("todayLine" , bodyService.todayLine(me.id()));
+            }
+        }
         FeedFilter filter = FeedFilter.of(tag , kcalMin , kcalMax);
         if(filter.isEmpty()){
             model.addAttribute("feed" , postService.getFeed(page));

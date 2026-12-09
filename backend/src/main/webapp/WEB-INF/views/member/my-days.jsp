@@ -1,5 +1,6 @@
 <%-- 마이페이지의 내 기록 (JM-51, 기획서 20.5, 20.10의 5): 하루에 먹은 내 글을 끼니별로 묶고 칼로리와 탄단지를 더한다.
-     ${day}: MyDay (PostService.getMyDay). 날짜는 하루씩 앞뒤로 옮긴다. 목표와 권장량은 몸 정보(JM-116)부터 --%>
+     ${day}: MyDay (PostService.getMyDay). 날짜는 하루씩 앞뒤로 옮긴다.
+     권장량과 견주기 (JM-116): ${myTarget}: MyTarget (몸 정보로 구한 권장량과 한 줄 안내), ${compare}: DayCompare (권장량이 있을 때만) --%>
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
 <%@ taglib prefix="fmt" uri="jakarta.tags.fmt" %>
@@ -41,16 +42,50 @@
 		<%-- empty는 EL의 예약어라 day.empty처럼 이름으로 쓸 수 없다. 끼니 묶음 목록이 비었는지로 본다 --%>
 		<c:when test="${empty day.meals}">
 			<p class="empty">이날 먹은 기록이 없어요.<br>로그인한 채 사진을 올리면 먹은 날과 끼니로 여기에 모여요.</p>
+			<c:if test="${not empty compare}"><p class="hint day-goal-only">하루 권장량 <fmt:formatNumber value="${compare.targetKcal}" /> kcal</p></c:if>
+			<%@ include file="/WEB-INF/views/member/body-link.jspf" %>
 		</c:when>
 		<c:otherwise>
 			<%-- 하루 합계: 칼로리, 그리고 탄단지의 g과 비율 --%>
 			<section class="day-total" aria-label="하루 합계">
-				<p class="day-kcal"><strong><fmt:formatNumber value="${day.totalKcal}" maxFractionDigits="0" /></strong> kcal</p>
-				<ul class="day-macros">
-					<li><span>탄수화물</span><strong><fmt:formatNumber value="${day.carbsG}" maxFractionDigits="0" /> g</strong><span class="day-pct">${day.carbsPercent}%</span></li>
-					<li><span>단백질</span><strong><fmt:formatNumber value="${day.proteinG}" maxFractionDigits="0" /> g</strong><span class="day-pct">${day.proteinPercent}%</span></li>
-					<li><span>지방</span><strong><fmt:formatNumber value="${day.fatG}" maxFractionDigits="0" /> g</strong><span class="day-pct">${day.fatPercent}%</span></li>
-				</ul>
+				<c:choose>
+					<%-- 권장량이 있으면 (JM-116): 맨 위 칼로리 막대(먹은 값 / 목표, %), 그 아래 탄단지 줄 셋(에너지적정비율은 띠, 먹은 비율은 점).
+					     지난 날에는 한 마디(적어요, 알맞아요, 많아요), 오늘은 남은 칼로리와 지금까지 모자란 것 하나 (영양 기준 자료 8절) --%>
+					<c:when test="${not empty compare}">
+						<p class="day-kcal"><strong><fmt:formatNumber value="${compare.eatenKcal}" /></strong> / <fmt:formatNumber value="${compare.targetKcal}" /> kcal
+							<span class="day-pct">${compare.kcalPercent}%</span>
+							<c:if test="${not empty compare.kcalStatus}"><span class="day-status<c:if test="${compare.kcalStatus != '알맞아요'}"> warn</c:if>">${compare.kcalStatus}</span></c:if>
+						</p>
+						<span class="kcal-bar" role="img" aria-label="권장량의 ${compare.kcalPercent}%"><span style="width: ${compare.kcalBar}%"></span></span>
+						<c:if test="${not empty compare.kcalLine}"><p class="hint">${compare.kcalLine}</p></c:if>
+						<c:if test="${compare.counted}">
+							<ul class="macro-rows">
+								<c:forEach var="row" items="${compare.macros}">
+									<li>
+										<%-- 첫 줄: 이름, 먹은 g, 상태(지난 날만), 오른쪽에 에너지 비율과 권장 범위. 둘째 줄: 권장 g (탄수화물과 단백질만) --%>
+										<p class="macro-head">
+											<span>${row.name}</span> <strong>${row.grams} g</strong>
+											<c:if test="${row.lacking}"><span class="day-status warn">부족해요</span></c:if>
+											<c:if test="${not empty row.status}"><span class="day-status<c:if test="${row.status != '알맞아요'}"> warn</c:if>">${row.status}</span></c:if>
+											<span class="macro-pct">${row.percent}% <small>(${row.from} ~ ${row.to}%)</small></span>
+										</p>
+										<c:if test="${not empty row.gramTarget}"><p class="macro-goal">권장 ${row.gramTarget}</p></c:if>
+										<span class="macro-band" aria-hidden="true"><span class="macro-range" style="left: ${row.from}%; width: ${row.to - row.from}%"></span><span class="macro-dot" style="left: ${row.dot}%"></span></span>
+									</li>
+								</c:forEach>
+							</ul>
+						</c:if>
+						<c:if test="${not empty compare.lackLine}"><p class="hint day-lack">${compare.lackLine}</p></c:if>
+					</c:when>
+					<c:otherwise>
+						<p class="day-kcal"><strong><fmt:formatNumber value="${day.totalKcal}" maxFractionDigits="0" /></strong> kcal</p>
+						<ul class="day-macros">
+							<li><span>탄수화물</span><strong><fmt:formatNumber value="${day.carbsG}" maxFractionDigits="0" /> g</strong><span class="day-pct">${day.carbsPercent}%</span></li>
+							<li><span>단백질</span><strong><fmt:formatNumber value="${day.proteinG}" maxFractionDigits="0" /> g</strong><span class="day-pct">${day.proteinPercent}%</span></li>
+							<li><span>지방</span><strong><fmt:formatNumber value="${day.fatG}" maxFractionDigits="0" /> g</strong><span class="day-pct">${day.fatPercent}%</span></li>
+						</ul>
+					</c:otherwise>
+				</c:choose>
 				<c:if test="${day.aiCount > 0}">
 					<p class="hint">AI 값 ${day.aiCount}개 포함. 확정하지 않은 글은 AI의 첫 답으로 더했어요.</p>
 				</c:if>
@@ -58,6 +93,8 @@
 					<p class="hint">계산에 넣지 못한 글 ${day.uncountedCount}개 (분석 중이거나 음식으로 보지 않은 글)</p>
 				</c:if>
 				<p class="hint">비율은 탄단지를 에너지(1 g에 4, 4, 9 kcal)로 바꿔 낸 것이라 칼로리 합계와 조금 다를 수 있어요.</p>
+				<c:if test="${not empty compare}"><p class="hint">권장량은 2025 한국인 영양소 섭취기준으로 구한 건강한 성인의 기준이며, 의료나 영양 상담을 대신하지 않아요.</p></c:if>
+				<%@ include file="/WEB-INF/views/member/body-link.jspf" %>
 			</section>
 
 			<%-- 끼니별 묶음: 글이 있는 끼니만, 아침, 점심, 저녁, 야식, 간식 차례. 글을 누르면 글 화면 (끼니와 날짜는 거기서 고친다) --%>
