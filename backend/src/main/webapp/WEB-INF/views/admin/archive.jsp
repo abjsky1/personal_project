@@ -40,13 +40,14 @@
 							<p class="admin-head">
 								<span class="admin-no plain">${post.id}번</span>
 								<strong><c:out value="${post.nickname}" /></strong>
-								<c:if test="${post.privatePost}"><span class="private-tag">나만 보기</span></c:if>
 							</p>
 							<p class="admin-meta">
 								<c:choose>
 									<c:when test="${item.byAdmin}"><span class="archive-who by-admin">운영자가 지움</span></c:when>
 									<c:otherwise><span class="archive-who">작성자가 지움</span></c:otherwise>
 								</c:choose>
+								<%-- 나만 보기 글 (JM-115): 닉네임 옆에 두면 좁은 휴대폰에서 닉네임이 한두 글자로 줄어서, 누가 지웠는지 옆에 둔다 --%>
+								<c:if test="${post.privatePost}"><span class="private-tag">나만 보기</span></c:if>
 								<%-- 주인이 탈퇴한 나만 보기 글 (JM-115): 되돌려도 아무도 볼 수 없어 되돌리기 단추를 두지 않는다 --%>
 								<c:if test="${item.byAdmin and not item.restorable}"><span>주인이 탈퇴해 되돌릴 수 없음</span></c:if>
 								<c:if test="${not empty item.deletedAt}"><span>지운 때 <c:out value="${item.deletedAt}" /></span></c:if>
