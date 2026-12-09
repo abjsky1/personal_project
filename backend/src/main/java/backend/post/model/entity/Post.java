@@ -193,7 +193,7 @@ public class Post {
         this.deletedAt = Instant.now();
     }
 
-    // 보관함의 되돌리기 (JM-132): 운영자가 지운 글을 다시 피드에 보이게 한다. 지운 시각도 비운다 (지금은 지운 글이 아니다).
+    // 보관함의 되돌리기 (JM-132): 운영자가 지운 글을 지우기 전처럼 다시 보이게 한다 (나만 보기 글은 글쓴 회원에게만). 지운 시각도 비운다 (지금은 지운 글이 아니다).
     // 작성자가 지운 글은 되돌리지 않는다: 글쓴이가 스스로 내린 글이다. 그 확인은 PostService.restoreByAdmin이 먼저 한다
     public void restoreByAdmin(){
         this.status = PostStatus.ACTIVE;
