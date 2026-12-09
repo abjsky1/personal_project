@@ -27,11 +27,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import backend.analysis.model.entity.FoodAnalysis;
 import backend.analysis.model.repository.FoodAnalysisRepository;
+import backend.body.model.dto.BodyForm;
 import backend.body.model.dto.DailyTarget;
 import backend.body.model.dto.DayCompare;
 import backend.body.model.dto.MyTarget;
 import backend.body.model.dto.TodayLine;
 import backend.body.model.entity.ExerciseBand;
+import backend.body.model.entity.Goal;
 import backend.body.model.entity.MemberBody;
 import backend.body.model.entity.Sex;
 import backend.body.model.entity.WorkStyle;
@@ -155,10 +157,10 @@ class BodyPagesTest {
 
         mockMvc.perform(csrf(post("/me/body")).cookie(login(member)).param("sex" , "OTHER").param("birthYear" , String.valueOf(thisYear - 13))
                 .param("heightCm" , "99.9").param("weightKg" , "60.25").param("workStyle" , "RUNNING").param("exerciseBand" , "ALWAYS")
-                .param("strengthTraining" , "MAYBE").param("consent" , "true"))
+                .param("strengthTraining" , "MAYBE").param("goal" , "BULK").param("consent" , "true"))
                 .andExpect(view().name("member/my-body"))
                 .andExpect(model().attributeHasFieldErrors("bodyForm" , "sex" , "birthYear" , "heightCm" , "weightKg" , "workStyle" ,
-                        "exerciseBand" , "strengthTraining"));
+                        "exerciseBand" , "strengthTraining" , "goal"));
         // 숫자가 아닌 값과 범위 밖 (몸무게 251, 출생 연도 120년보다 전)
         mockMvc.perform(csrf(post("/me/body")).cookie(login(member)).param("birthYear" , String.valueOf(thisYear - 121)).param("heightCm" , "abc")
                 .param("weightKg" , "251").param("consent" , "true"))
@@ -237,7 +239,7 @@ class BodyPagesTest {
 
         MvcResult noBody = mockMvc.perform(get("/").cookie(login(member))).andExpect(status().isOk()).andReturn();
         // 650.5는 화면의 fmt:formatNumber처럼 650 (0.5는 짝수 쪽, 내 기록과 피드 카드의 숫자와 같게)
-        assertThat(noBody.getModelAndView().getModel().get("todayLine")).isEqualTo(new TodayLine(650 , null));
+        assertThat(noBody.getModelAndView().getModel().get("todayLine")).isEqualTo(new TodayLine(650 , null , null));
         assertThat(noBody.getResponse().getHeader(HttpHeaders.CACHE_CONTROL)).contains("no-store");
 
         saveBody(member);
@@ -275,6 +277,40 @@ class BodyPagesTest {
         // 662 - 9.53 × 40 + 1.25 × (15.91 × 68 + 539.6 × 1.734) = 2,803 → 2,800, 단백질 68 × 0.9125 = 62.05 → 62
         assertThat(target.target().kcal()).isEqualTo(2800);
         assertThat(target.target().proteinG()).isEqualTo(62);
+    }
+
+    @Test
+    void 목표를_저장하면_몸_화면과_내_기록과_피드의_권장량이_목표대로_바뀐다() throws Exception{
+        Member member = saveMember("jmbody10" , "몸열");
+        String birthYear = String.valueOf(MealDay.today().getYear() - 40);
+        mockMvc.perform(csrf(post("/me/body")).cookie(login(member)).param("sex" , "MALE").param("birthYear" , birthYear).param("heightCm" , "173.4")
+                .param("weightKg" , "68.0").param("strengthTraining" , "YES").param("goal" , "LOSE").param("consent" , "true"))
+                .andExpect(redirectedUrl("/me/body"));
+        assertThat(reload(member).getGoal()).isEqualTo(Goal.LOSE);
+
+        // 몸 화면: 유지 2,500에서 500을 던 2,000 kcal, 근력운동을 해서 단백질 68 × 1.6 = 109 g. 칸에는 고른 목표가 남는다
+        MvcResult body = mockMvc.perform(get("/me/body").cookie(login(member))).andExpect(status().isOk()).andReturn();
+        MyTarget target = (MyTarget) body.getModelAndView().getModel().get("myTarget");
+        assertThat(target.target().kcal()).isEqualTo(2000);
+        assertThat(target.target().proteinG()).isEqualTo(109);
+        assertThat(target.goalNotes()).isNotEmpty();
+        assertThat(((BodyForm) body.getModelAndView().getModel().get("bodyForm")).getGoal()).isEqualTo("LOSE");
+
+        // 내 기록과 피드도 같은 목표로 견준다
+        Post post = saveMemberPost(member , Meal.LUNCH , MealDay.currentDay());
+        done(post , "500" , "60" , "30" , "15");
+        DayCompare compare = (DayCompare) mockMvc.perform(get("/me/days").cookie(login(member))).andReturn().getModelAndView().getModel()
+                .get("compare");
+        assertThat(compare.targetKcal()).isEqualTo(2000);
+        TodayLine line = (TodayLine) mockMvc.perform(get("/").cookie(login(member))).andReturn().getModelAndView().getModel().get("todayLine");
+        assertThat(line).isEqualTo(new TodayLine(500 , 2000 , "감량 목표"));
+
+        // 목표를 건강 유지로 바꾸면 섭취기준의 값으로 돌아온다 (고르지 않고 저장해도 건강 유지)
+        mockMvc.perform(csrf(post("/me/body")).cookie(login(member)).param("sex" , "MALE").param("birthYear" , birthYear).param("heightCm" , "173.4")
+                .param("weightKg" , "68.0").param("strengthTraining" , "YES")).andExpect(redirectedUrl("/me/body"));
+        assertThat(reload(member).getGoal()).isNull();
+        TodayLine back = (TodayLine) mockMvc.perform(get("/").cookie(login(member))).andReturn().getModelAndView().getModel().get("todayLine");
+        assertThat(back).isEqualTo(new TodayLine(500 , 2500 , "권장"));
     }
 
     private Member saveMember(String loginId , String nickname){

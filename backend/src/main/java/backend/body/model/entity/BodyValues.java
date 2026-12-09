@@ -2,7 +2,7 @@ package backend.body.model.entity;
 
 import java.math.BigDecimal;
 
-// 몸 정보의 값 일곱 (모두 비울 수 있다). 화면의 칸을 검사한 뒤의 값이고, 권장량 계산(Kdri2025)이 이 값만 본다
+// 몸 정보의 값 여덟 (모두 비울 수 있다). 화면의 칸을 검사한 뒤의 값이고, 권장량 계산(Kdri2025)이 이 값만 본다
 public record BodyValues(
         Sex sex ,
         Integer birthYear ,
@@ -10,11 +10,12 @@ public record BodyValues(
         BigDecimal weightKg ,
         WorkStyle workStyle ,
         ExerciseBand exerciseBand ,
-        Boolean strengthTraining) {
+        Boolean strengthTraining ,
+        Goal goal) {
 
     // 한 칸도 넣지 않았는지
     public boolean isBlank(){
         return sex == null && birthYear == null && heightCm == null && weightKg == null && workStyle == null && exerciseBand == null
-                && strengthTraining == null;
+                && strengthTraining == null && goal == null;
     }
 }

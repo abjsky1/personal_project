@@ -85,6 +85,11 @@ public record DayCompare(
         String status = null;
         if(judge){
             status = percent < from ? "낮아요" : percent > to ? "높아요" : "알맞아요";
+            // 권장 g까지만 먹었으면 비율이 띠를 넘어도 높다고 하지 않는다 (JM-117)
+            // 칼로리를 목표보다 덜 먹은 날은 목표만큼 먹은 단백질도 비율이 올라간다 (2,000 kcal 목표의 109 g을 1,900 kcal에 먹으면 23%)
+            if(percent > to && minGrams != null && grams <= minGrams){
+                status = "알맞아요";
+            }
         }
         String gramTarget = minGrams == null ? null : minGrams + " g 이상";
         boolean lacking = judge && minGrams != null && grams < minGrams;
