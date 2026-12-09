@@ -35,6 +35,8 @@ public enum Screen {
     WITHDRAWN("/me/account/withdrawn"),
     // 마이페이지의 내 글 (JM-115)
     MY_POSTS("/me/posts"),
+    // 마이페이지의 내 기록 (JM-51). 보는 날(?date=)은 남기지 않는다: 경로만 본다
+    MY_DAYS("/me/days"),
     PRIVACY("/privacy"),
     TERMS("/terms");
 

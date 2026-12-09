@@ -249,6 +249,19 @@ public class FoodAnalysis {
         return isConfirmed() ? confirmedTotalKcal : totalKcal;
     }
 
+    // 탄단지도 같은 규칙 (JM-51, 내 기록의 합계. 기획서 20.5)
+    public BigDecimal getShownCarbsG(){
+        return isConfirmed() ? confirmedCarbsG : carbsG;
+    }
+
+    public BigDecimal getShownProteinG(){
+        return isConfirmed() ? confirmedProteinG : proteinG;
+    }
+
+    public BigDecimal getShownFatG(){
+        return isConfirmed() ? confirmedFatG : fatG;
+    }
+
     private void finishCall(FoodAnalyzerResponse response , long latencyMs){
         this.model = response.model();
         this.inputTokens = response.inputTokens();

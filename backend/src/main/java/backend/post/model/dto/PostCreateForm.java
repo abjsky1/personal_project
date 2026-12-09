@@ -40,6 +40,14 @@ public class PostCreateForm {
     // 공개와 나만 보기 (JM-115). 회원만 고른다. 비회원의 글은 보내도 보지 않고 언제나 공개다. 처음에는 공개가 골라져 있다
     private PostVisibility visibility = PostVisibility.PUBLIC;
 
+    // 끼니와 먹은 날 (JM-51). 회원만 고른다. 비회원의 글은 보내도 보지 않는다
+    // 화면이 보낸 글자 그대로 받는다 ("LUNCH", "2026-12-09"): enum이나 날짜로 받으면 손으로 만든 틀린 값에
+    // Spring의 영어 문구(클래스 이름이 든)가 칸 아래에 나온다. 맞는지는 Controller가 보고(MealFields) 우리 문구를 단다
+    // 글쓰기 화면을 열 때 Controller가 지금 시각으로 미리 채운다 (MealDay.guess)
+    private String meal;
+
+    private String eatenOn;
+
     @Size(max = 300 , message = "메모는 300자까지 쓸 수 있어요.")
     private String memo;
 
@@ -98,6 +106,22 @@ public class PostCreateForm {
 
     public void setVisibility(PostVisibility visibility){
         this.visibility = visibility;
+    }
+
+    public String getMeal(){
+        return meal;
+    }
+
+    public void setMeal(String meal){
+        this.meal = meal;
+    }
+
+    public String getEatenOn(){
+        return eatenOn;
+    }
+
+    public void setEatenOn(String eatenOn){
+        this.eatenOn = eatenOn;
     }
 
     public ConfirmMode getConfirmMode(){
