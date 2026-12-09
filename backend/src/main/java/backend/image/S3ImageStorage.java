@@ -12,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
@@ -66,6 +67,14 @@ public class S3ImageStorage implements ImageStorage, DisposableBean {
             // 그런 파일이 없음 → 404로 응답하게 비어 있는 결과를 돌려준다.
             return Optional.empty();
         }
+    }
+
+    // S3에서 파일 하나를 지운다 (JM-132, 보관함의 완전 삭제). 없는 파일을 지워도 S3는 성공으로 답한다 → 다시 눌러도 된다.
+    // 서버 역할(macros-ec2)에 s3:DeleteObject 권한이 있어야 한다. 없으면 S3Exception(403)이 나고, 부른 쪽이 완전 삭제를 멈춘다.
+    // 버킷의 버전 관리가 켜져 있으면 "지웠다는 표시"만 생기고 옛 버전은 남는다 (기획서 10절)
+    @Override
+    public void delete(String key){
+        s3.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(PREFIX + key).build());
     }
 
     @Override

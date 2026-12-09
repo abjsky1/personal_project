@@ -59,7 +59,7 @@ public class PostEditApiController {
     }
 
     // 글 삭제. 보내는 값: {"password":"올릴 때의 비밀번호"}
-    // 성공: 204 (내용 없음). 지운 글은 피드와 상세에서 빠지고(상세는 404), 위치도 지운다 (웹과 같은 deleteByAuthor)
+    // 성공: 204 (내용 없음). 지운 글은 피드와 상세에서 빠지고(상세는 404) 관리자 보관함으로 간다. 위치는 보관함에서 완전 삭제할 때까지 남는다 (웹과 같은 deleteByAuthor, JM-132)
     // 비밀번호가 틀리면 403 INVALID_PASSWORD, 로그인하지 않았는데 password 칸이 없으면 400 INVALID_REQUEST
     // 로그인한 회원은 {}만 보내도 된다 (자기 글이면 비밀번호를 보지 않는다)
     @PostMapping("/api/posts/{id}/delete")

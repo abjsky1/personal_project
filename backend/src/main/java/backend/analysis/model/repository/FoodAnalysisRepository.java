@@ -8,6 +8,7 @@ import java.util.Optional;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -19,6 +20,7 @@ import backend.analysis.model.entity.AnalysisStatus;
 import backend.analysis.model.entity.FoodAnalysis;
 import backend.post.model.entity.PostStatus;
 import backend.post.model.entity.PostVisibility;
+import jakarta.persistence.LockModeType;
 
 public interface FoodAnalysisRepository extends JpaRepository<FoodAnalysis,Long> {
 
@@ -37,6 +39,19 @@ public interface FoodAnalysisRepository extends JpaRepository<FoodAnalysis,Long>
 
     // since 이후에 "직접 적은 음식"으로 AI를 부른 건수 (JM-74). 하루 분석 횟수 상한에 함께 센다.
     long countByTypedCalledAtGreaterThanEqual(Instant since);
+
+    // ---- 보관함의 완전 삭제 (JM-132) ----
+    // 이 글의 분석 기록을 잠그고 읽는다 → SELECT ... FROM food_analyses WHERE post_id = ? FOR UPDATE
+    // 잠근 뒤에 온 일꾼의 맡기(claimAnalysis, claimTagging, claimTyped)는 완전 삭제가 끝날 때까지 기다렸다가, 줄이 없어 0을 받고 손을 뗀다.
+    // 잠그기 전에 이미 맡은 일은 FoodAnalysis.isAiWorkRunning으로 보고 완전 삭제를 멈춘다 (PostService.purgeByAdmin)
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from FoodAnalysis a where a.postId = :postId")
+    Optional<FoodAnalysis> findByIdForUpdate(@Param("postId") Long postId);
+
+    // 이 글의 분석 기록 줄을 지운다 → DELETE FROM food_analyses WHERE post_id = ?
+    @Modifying
+    @Query("delete from FoodAnalysis a where a.postId = :postId")
+    int purgeByPostId(@Param("postId") Long postId);
 
     // ---- 확정과 직접 적기 (JM-74, 고쳐 쓰는 AI) ----
     // 아래 네 개는 값을 읽어서 고치고 저장하는 대신, UPDATE 한 번으로 "조건이 맞을 때만" 바꾼다.

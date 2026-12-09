@@ -244,6 +244,16 @@ public class FoodAnalysis {
         return typedCalledAt != null;
     }
 
+    // 이 글의 AI 일이 아직 돌고 있을 수 있는지 (JM-132, 보관함의 완전 삭제 전에 본다).
+    // 분석, 태그 채우기, 직접 적기 가운데 하나라도 since 뒤에 맡았는데 아직 끝나지 않았으면 true.
+    // 도는 중에 글을 지우면 그 일이 결과를 저장하다가 없는 글에 부딪혀 에러가 난다. 맡은 지 since보다 오래됐으면 이미 끝난(죽은) 일로 본다
+    public boolean isAiWorkRunning(Instant since){
+        boolean analyzing = status == AnalysisStatus.PENDING && claimedAt != null && claimedAt.isAfter(since);
+        boolean tagging = taggedAt == null && tagCalledAt != null && tagCalledAt.isAfter(since);
+        boolean typing = confirmedAt == null && typedCalledAt != null && typedCalledAt.isAfter(since);
+        return analyzing || tagging || typing;
+    }
+
     // 직접 적은 음식을 AI가 아직 계산하는 중인지 (JM-135 검토): AI를 부른 시각이 calledAfter보다 뒤인데, 걸린 시간이 아직 적히지 않았다.
     // 걸린 시간은 AI가 답을 주면 적고(recordTypedCall, recordTypedLatency), 답을 받지 못하면 부른 시각을 지운다(releaseTyped).
     // calledAfter보다 오래전에 부르고도 걸린 시간이 없으면, 답을 적기 전에 app이 꺼진 것(배포)이라 끝난 것으로 본다

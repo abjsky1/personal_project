@@ -15,4 +15,8 @@ public interface ImageStorage {
 
     // key에 해당하는 사진 파일 내용을 꺼낸다. 없으면 비어 있는 Optional
     Optional<byte[]> load(String key);
+
+    // key에 해당하는 사진 파일을 지운다 (JM-132, 보관함의 완전 삭제). 이미 없는 파일이면 아무 일도 하지 않는다.
+    // 지우지 못하면(권한이 없음, 저장소에 닿지 않음 등) 예외를 던진다
+    void delete(String key);
 }

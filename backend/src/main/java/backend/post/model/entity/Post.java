@@ -193,6 +193,13 @@ public class Post {
         this.deletedAt = Instant.now();
     }
 
+    // 보관함의 되돌리기 (JM-132): 운영자가 지운 글을 지우기 전처럼 다시 보이게 한다 (나만 보기 글은 글쓴 회원에게만). 지운 시각도 비운다 (지금은 지운 글이 아니다).
+    // 작성자가 지운 글은 되돌리지 않는다: 글쓴이가 스스로 내린 글이다. 그 확인은 PostService.restoreByAdmin이 먼저 한다
+    public void restoreByAdmin(){
+        this.status = PostStatus.ACTIVE;
+        this.deletedAt = null;
+    }
+
     // 메모 수정 (JM-53, 지인 피드백 7번): 작성자가 비밀번호를 확인받고 메모를 고친다. null이면 메모 없음.
     // 고칠 수 있는 값은 메모뿐이다 (운영자 결정). 사진, 닉네임, 작성 시각은 바꾸는 메서드를 두지 않는다.
     public void changeMemo(String memo){
@@ -217,6 +224,12 @@ public class Post {
     // 나만 보는 글인지
     public boolean isPrivate(){
         return visibility == PostVisibility.PRIVATE;
+    }
+
+    // 주인이 탈퇴한 나만 보기 글인지 (JM-132): 탈퇴(JM-115)는 지운 글까지 그 회원의 모든 글에서 회원 번호를 비운다.
+    // 이런 글을 되돌리면 나만 보기인데 볼 수 있는 사람이 없으므로 보관함에서 되돌리지 않는다 (탈퇴가 나만 보기 글을 지운 글로 바꾸는 것과 같은 까닭)
+    public boolean isPrivateWithoutOwner(){
+        return isPrivate() && memberId == null;
     }
 
     // 이 사람에게 보이는 글인지: 공개 글은 누구에게나, 나만 보기 글은 글쓴 회원에게만 (memberId: 보는 사람, 로그인하지 않았으면 null)

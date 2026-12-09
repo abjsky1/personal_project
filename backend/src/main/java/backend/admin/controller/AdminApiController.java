@@ -35,7 +35,7 @@ public class AdminApiController {
     private final FeedbackService feedbackService;
     private final StatsService statsService;
 
-    // 게시글 운영자 삭제 (위치 정보는 작성자 삭제 때와 같이 완전히 지운다)
+    // 게시글 운영자 삭제 (상태만 바꾼다). 관리자 화면의 삭제와 같아서 지운 글은 보관함(JM-132)으로 가고, 위치도 완전 삭제할 때까지 남는다
     @PostMapping("/posts/{id}/delete")
     public AdminDeleteResponse deletePost(@PathVariable Long id){
         postService.deleteByAdmin(id);

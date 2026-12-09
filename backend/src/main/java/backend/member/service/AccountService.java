@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import backend.body.model.repository.BodyCompositionRepository;
 import backend.body.model.repository.MemberBodyRepository;
 import backend.location.model.repository.PostLocationRepository;
 import backend.member.model.entity.Member;
@@ -51,6 +52,7 @@ public class AccountService {
     private final PostRepository postRepository;
     private final PostLocationRepository postLocationRepository;
     private final MemberBodyRepository memberBodyRepository;
+    private final BodyCompositionRepository bodyCompositionRepository;
     private final LoginService loginService;
     private final PasswordEncoder passwordEncoder;
     private final TransactionTemplate transactionTemplate;
@@ -204,6 +206,8 @@ public class AccountService {
         memberLoginRepository.deleteByMemberId(memberId);
         // 몸 정보 (JM-116, 기획서 20.6): DB에서 바로 지운다. 저장 중이던 몸 정보(BodyService.save)는 회원 줄을 먼저 잠그므로 이 앞에서 끝나 있다
         memberBodyRepository.deleteOf(memberId);
+        // 체성분 측정 (JM-118): 몸 정보와 같이 DB에서 바로 지운다. 저장 중이던 측정(BodyCompService.save)도 회원 줄을 먼저 잠근다
+        bodyCompositionRepository.deleteAllOf(memberId);
         // 글 (JM-115, 기획서 20.6): 회원 번호를 비우기 전에 그 회원의 글 위치를 모두 지운다 (PostLocationRepository).
         // 나만 보기 글은 작성자가 지운 글로 바꾼다 (주인이 없어지면 아무도 볼 수 없는 글이라서).
         // 남는 공개 글은 회원 번호를 비운다 (닉네임은 올린 때의 것이 남는다). 그 글은 이제 아무도 고치거나 지울 수 없다 (운영자는 지운다)

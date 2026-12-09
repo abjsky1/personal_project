@@ -989,8 +989,9 @@ textarea {
 	resize: none;
 }
 
-/* 날짜 칸 (JM-51의 먹은 날). 아이폰이 확대하지 않게 글자 16px */
-input[type="date"] {
+/* 날짜 칸 (JM-51의 먹은 날)과 시각 칸 (JM-118의 검사 시각). 아이폰이 확대하지 않게 글자 16px */
+input[type="date"],
+input[type="time"] {
 	padding: 8px;
 	font-size: 1rem;
 }
@@ -1463,6 +1464,228 @@ fieldset.meal-choice {
 
 .body-delete {
 	margin-top: 32px;
+}
+
+/* 체성분 (JM-118): 권장량 상자의 체성분 기준 둘째 줄, 변화 그래프, 측정 목록 */
+.body-comp-target {
+	margin-top: 12px;
+	padding-top: 10px;
+	border-top: 1px solid #e1e6e1;
+}
+
+.body-comp-kcal {
+	margin: 0;
+	font-size: 1rem;
+}
+
+.body-comp-kcal strong {
+	font-size: 1.4rem;
+}
+
+.comp-add {
+	margin: 8px 0 0;
+}
+
+/* 변화 그래프: 그래프마다 이름, 가장 최근 값, 첫 점과의 차이. 선은 SVG(늘어나도 굵기 2px), 점은 HTML(동그랗게 남는다) */
+.comp-charts {
+	margin-top: 16px;
+}
+
+.comp-chart {
+	margin: 0 0 12px;
+}
+
+.comp-chart figcaption {
+	font-size: 0.9rem;
+}
+
+.comp-chart figcaption strong {
+	margin-left: 4px;
+}
+
+.comp-chart figcaption small {
+	margin-left: 4px;
+	color: #666;
+}
+
+.comp-plot {
+	position: relative;
+	height: 56px;
+	margin-top: 4px;
+	border-bottom: 1px solid #e1e6e1;
+}
+
+.comp-plot svg {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	overflow: visible;
+}
+
+.comp-plot polyline {
+	fill: none;
+	stroke: #2f7d32;
+	stroke-width: 2;
+	stroke-linejoin: round;
+	stroke-linecap: round;
+	vector-effect: non-scaling-stroke;
+}
+
+/* 점은 8px, 둘레에 흰 테 2px (선과 겹쳐도 보이게). 마우스를 올릴 자리는 점보다 넓게 */
+.comp-dot {
+	position: absolute;
+	width: 8px;
+	height: 8px;
+	margin: -4px 0 0 -4px;
+	border-radius: 50%;
+	background: #2f7d32;
+	box-shadow: 0 0 0 2px #fff;
+}
+
+.comp-dot::after {
+	content: "";
+	position: absolute;
+	inset: -8px;
+}
+
+.comp-axis {
+	display: flex;
+	justify-content: space-between;
+	margin: 0;
+	color: #666;
+	font-size: 0.8rem;
+}
+
+.comp-rows {
+	margin: 12px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.comp-rows li + li {
+	border-top: 1px solid #eee;
+}
+
+.comp-rows a {
+	display: block;
+	padding: 10px 0;
+	color: inherit;
+	text-decoration: none;
+}
+
+.comp-row-head,
+.comp-row-values {
+	display: block;
+}
+
+.comp-row-device,
+.comp-row-source {
+	margin-left: 4px;
+	color: #666;
+	font-size: 0.85rem;
+}
+
+.comp-row-values {
+	margin-top: 2px;
+	color: #444;
+	font-size: 0.9rem;
+}
+
+/* 맞춰 보기에 걸린 칸과 측정 (색만으로 알리지 않게 "확인" 글자를 함께 둔다) */
+.comp-flag-tag {
+	display: inline-block;
+	margin-left: 4px;
+	padding: 0 6px;
+	border-radius: 6px;
+	background: #fff3c4;
+	color: #7a5b00;
+	font-size: 0.75rem;
+	font-weight: 600;
+	vertical-align: middle;
+}
+
+.comp-delete-all {
+	margin-top: 16px;
+}
+
+.comp-delete-all button {
+	margin-top: 8px;
+}
+
+/* 체성분 직접 입력 화면: 칸은 둘씩 한 줄, 연구항목과 더 보기는 접어 둔다 */
+.comp-title {
+	margin: 16px 0 4px;
+	font-size: 1.1rem;
+}
+
+.comp-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0 12px;
+}
+
+.comp-form input[type="date"],
+.comp-form input[type="time"] {
+	width: 100%;
+}
+
+.comp-field.comp-flag input {
+	border: 1px solid #d4a017;
+	background: #fff8db;
+}
+
+.comp-computed {
+	margin: 4px 0 0;
+}
+
+.comp-more {
+	margin-top: 20px;
+}
+
+.comp-more summary {
+	color: #2f7d32;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.comp-mismatch {
+	margin-top: 12px;
+	padding: 12px 14px;
+	border-left: 4px solid #d4a017;
+	border-radius: 8px;
+	background: #fff8db;
+}
+
+.comp-mismatch p {
+	margin: 0;
+}
+
+.comp-mismatch ul {
+	margin: 6px 0;
+	padding-left: 18px;
+	font-size: 0.9rem;
+}
+
+.comp-buttons {
+	display: flex;
+	gap: 8px;
+	margin-top: 20px;
+}
+
+/* 내 기록의 체성분 기준 둘째 줄: 권장량 막대보다 얇고 옅게 (참고 값이라서) */
+.day-comp {
+	margin: 8px 0 0;
+	font-size: 0.9rem;
+}
+
+.kcal-bar-comp {
+	height: 6px;
+	margin-top: 4px;
+}
+
+.kcal-bar-comp span {
+	background: #8fbf91;
 }
 
 /* 끼니별 묶음: 끼니 이름과 그 끼니의 칼로리, 그 아래 글 줄 */
@@ -2529,6 +2752,33 @@ a.notice-row:hover {
 	width: auto;
 	margin: 0;
 	padding: 8px 14px;
+}
+
+/* 보관함 (JM-132): 실패 알림은 붉게, 번호는 링크가 아니라 검게, 누가 지웠는지, 되돌리기와 완전 삭제 버튼 */
+.admin-flash.error {
+	background: #fdecea;
+	color: #c62828;
+}
+
+.admin-no.plain {
+	color: #333;
+}
+
+.archive-who {
+	color: #555;
+	font-weight: 600;
+}
+
+.archive-who.by-admin {
+	color: #c62828;
+}
+
+.admin-restore button,
+.admin-purge button {
+	width: auto;
+	margin: 0;
+	padding: 8px 14px;
+	white-space: nowrap;
 }
 
 /* ---- 관리자 통계 (JM-75): 기간 고르기, 카드, 큰 숫자 두 칸, 표 ---- */
