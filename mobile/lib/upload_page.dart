@@ -8,11 +8,11 @@ import 'photo_picker.dart';
 import 'styles.dart';
 
 // 사진 올리기 화면 (JM-130). 웹의 글쓰기 화면(posts/new.jsp)과 같은 칸, 같은 문구, 같은 차례다
-// 사진과 안내 둘, 닉네임, 비밀번호와 안내, 메모 (선택), 위치와 촬영 시각 제공 동의 (선택)와 안내, [올리기]
-// 웹에 있는 칼로리 확정 방식은 아직 두지 않는다: 앱에서 올린 글은 AI가 바로 확정이다 (확정은 뒤의 조각에서 함께 붙인다)
-// 동의 안내의 개인정보처리방침 링크도 뒤의 조각(약관 링크)에서 붙인다
+// 사진과 안내 둘, 닉네임, 비밀번호와 안내, 메모 (선택), 칼로리 확정 방식과 안내 (JM-135), 위치와 촬영 시각 제공 동의 (선택)와 안내, [올리기]
+// 동의 안내의 개인정보처리방침 링크는 뒤의 조각(약관 링크)에서 붙인다
 // 칸 검사(빈칸, 길이, 회원이 쓰는 닉네임, 진짜 사진인지)는 서버가 웹과 같은 규칙으로 하고, 앱은 서버가 준 문구를 그 칸 아래에 보여 준다
 // 올리면 이 화면을 그 글의 상세로 바꾼다 (웹이 올린 뒤 그 글의 상세로 가는 것과 같다)
+// 그때 넣은 비밀번호를 상세에 넘긴다: 방금 올린 글은 비밀번호를 다시 묻지 않고 확정할 수 있다 (JM-135, 웹의 confirmTrusted)
 class UploadPage extends StatefulWidget {
   const UploadPage({
     super.key,
@@ -29,7 +29,9 @@ class UploadPage extends StatefulWidget {
   // 처음부터 골라 둔 사진. 안드로이드가 사진을 고르는 동안 앱을 닫았다가 다시 열었을 때, 그때의 사진을 넣는다 (JM-130 검토)
   final PickedPhoto? initialPhoto;
   // 올린 글의 상세 화면을 만든다 (피드가 만든다: 카드 숫자를 맞추는 알림을 달아 준다)
-  final Widget Function(int postId) detailPage;
+  // password: 올릴 때 넣은 비밀번호 (JM-135). 상세가 떠 있는 동안만 들고 있다 (휴대폰에 남기지 않는다)
+  //   어느 비밀번호로 올라간 글인지 모르면 null이다 (상세의 확정 칸이 비밀번호를 묻는다)
+  final Widget Function(int postId, String? password) detailPage;
   // 글이 올라갔거나, 답을 받지 못해 올라갔는지 모를 때 부른다. 피드가 1쪽부터 다시 받아 새 글을 맨 위에 보인다
   final VoidCallback onFeedChanged;
 
@@ -47,9 +49,15 @@ class _UploadPageState extends State<UploadPage> {
   // 이 열쇠로 보낸 올리기 가운데 올라갔을 수도 있는 것이 있었는지 (JM-131 검토)
   // 있었으면 그 뒤의 실패가 "올라가지 않았어요"로 확실해도 다시 누르라는 문구를 보인다: 앞서 보낸 것이 올라갔을 수 있다
   bool _maybeSaved = false;
+  // 올라갔을 수도 있는 올리기(같은 열쇠)에 넣었던 비밀번호들 (JM-135 검토)
+  // 그 올리기가 저장됐으면 서버는 다시 보낸 값을 버리고 그 글을 준다 (JM-131). 그사이 비밀번호를 바꿔 다시 보냈으면
+  // 받은 글이 어느 비밀번호의 글인지 알 수 없어서, 상세에 비밀번호를 넘기지 않는다
+  final Set<String> _maybeSavedPasswords = {};
   final TextEditingController _nickname = TextEditingController();
   final TextEditingController _password = TextEditingController();
   final TextEditingController _memo = TextEditingController();
+  // 칼로리 확정 방식 (JM-135): AUTO(AI가 바로 확정, 처음 값, 웹과 같다), USER(AI가 낸 후보를 보고 내가 확정)
+  String _confirmMode = 'AUTO';
   // 위치와 촬영 시각 제공 동의 (처음에는 동의하지 않음, 웹과 같다)
   bool _consent = false;
   // 칸마다의 문구 (칸 이름 image, nickname, password, memo → 문구들). 서버가 준 것과, 보내기 전에 앱이 본 사진 크기
@@ -71,6 +79,7 @@ class _UploadPageState extends State<UploadPage> {
     'nickname',
     'password',
     'memo',
+    'confirmMode',
     'locationConsent',
   ];
   // 사진 칸 아래의 크기 문구 (웹이 보내기 전에 띄우는 알림과 같은 글)
@@ -106,6 +115,7 @@ class _UploadPageState extends State<UploadPage> {
         _photo = photo;
         _uploadKey = null;
         _maybeSaved = false;
+        _maybeSavedPasswords.clear();
         _fieldErrors = Map.of(_fieldErrors)..remove('image');
       });
     } catch (error) {
@@ -157,6 +167,7 @@ class _UploadPageState extends State<UploadPage> {
       memo: _memo.text,
       locationConsent: _consent,
       uploadKey: uploadKey,
+      confirmMode: _confirmMode,
     );
     try {
       final id = await widget.api.uploadPost(upload);
@@ -168,13 +179,21 @@ class _UploadPageState extends State<UploadPage> {
       if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) {
         return;
       }
+      // 올라갔을 수도 있는 앞선 올리기와 비밀번호가 다르면 넘기지 않는다 (위의 _maybeSavedPasswords)
+      final password =
+          _maybeSavedPasswords.every((sent) => sent == upload.password)
+          ? upload.password
+          : null;
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (context) => widget.detailPage(id)),
+        MaterialPageRoute(
+          builder: (context) => widget.detailPage(id, password),
+        ),
       );
     } catch (error) {
       // 4. 올라갔을 수도 있으면 피드를 새로 받게 해 두고, 다시 누르라고 알린다 (uploadMaybeSaved, 같은 열쇠라 글은 하나. JM-131)
       if (uploadMaybeSaved(error)) {
         _maybeSaved = true;
+        _maybeSavedPasswords.add(upload.password);
         widget.onFeedChanged();
       }
       if (!mounted) {
@@ -280,7 +299,25 @@ class _UploadPageState extends State<UploadPage> {
                     lines: 3,
                   ),
                   FieldErrors(_fieldErrors['memo'], key: keyOf('memo')),
-                  // 5. 위치와 촬영 시각 제공 동의 (선택)
+                  // 5. 칼로리 확정 방식 (JM-135, 웹의 fieldset: 이름과 둘 중 하나를 고르는 칸, 그 아래 안내)
+                  _ConfirmModeChoice(
+                    value: _confirmMode,
+                    onChanged: _sending
+                        ? null
+                        : (mode) => setState(() {
+                            _confirmMode = mode;
+                          }),
+                  ),
+                  const Hint(
+                    '내가 확정하기를 고르면 AI가 음식마다 후보 세 개와 양을 내요. '
+                    '글을 올리면 바로 맞는 것을 고르거나, 후보에 없으면 이름을 직접 적고, 양을 고쳐서 확정할 수 있어요. '
+                    '확정은 한 번만 할 수 있고, 확정하지 않으면 AI의 첫 답이 그대로 보여요.',
+                  ),
+                  FieldErrors(
+                    _fieldErrors['confirmMode'],
+                    key: keyOf('confirmMode'),
+                  ),
+                  // 6. 위치와 촬영 시각 제공 동의 (선택)
                   Padding(
                     padding: const EdgeInsets.only(top: 16),
                     child: _ConsentBox(
@@ -299,7 +336,7 @@ class _UploadPageState extends State<UploadPage> {
                     _fieldErrors['locationConsent'],
                     key: keyOf('locationConsent'),
                   ),
-                  // 6. [올리기] (웹의 form button: 가득 채우고 위로 24)
+                  // 7. [올리기] (웹의 form button: 가득 채우고 위로 24)
                   Padding(
                     padding: const EdgeInsets.only(top: 24),
                     child: GreenButton(
@@ -451,6 +488,57 @@ class _PickButton extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         textStyle: const TextStyle(fontSize: 15),
+      ),
+    );
+  }
+}
+
+// 칼로리 확정 방식 (JM-135, 웹의 fieldset.choice): 굵은 이름 "칼로리 확정 방식"과 둘 중 하나를 고르는 동그라미 칸 둘
+// 글을 눌러도 고를 수 있다 (웹의 label.checkbox). RadioGroup: 안의 동그라미 칸들이 한 값을 나눠 쓰고, 하나를 고르면 onChanged를 부른다
+// onChanged가 null이면(올리는 중) 고를 수 없다
+class _ConfirmModeChoice extends StatelessWidget {
+  const _ConfirmModeChoice({required this.value, required this.onChanged});
+
+  final String value;
+  final ValueChanged<String>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final changed = onChanged;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const FormLabel('칼로리 확정 방식'),
+        RadioGroup<String>(
+          groupValue: value,
+          onChanged: (mode) {
+            if (mode != null && changed != null) {
+              changed(mode);
+            }
+          },
+          child: Column(
+            children: [
+              _modeTile('AUTO', 'AI가 바로 확정해요', changed != null),
+              _modeTile('USER', 'AI가 낸 후보를 보고 내가 확정할게요', changed != null),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // 동그라미 칸과 글 한 줄 (동의 칸과 같은 크기와 글자)
+  Widget _modeTile(String mode, String text, bool enabled) {
+    return RadioListTile<String>(
+      value: mode,
+      enabled: enabled,
+      controlAffinity: ListTileControlAffinity.leading,
+      contentPadding: EdgeInsets.zero,
+      dense: true,
+      activeColor: AppColors.green,
+      title: Text(
+        text,
+        style: const TextStyle(fontSize: 16, color: AppColors.text),
       ),
     );
   }

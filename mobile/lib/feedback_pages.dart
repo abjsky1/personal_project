@@ -207,7 +207,9 @@ class _FeedbackDetailPageState extends State<FeedbackDetailPage> {
     if (_deleting) {
       return;
     }
-    FocusScope.of(context).unfocus();
+    // 자판을 내린다. 칸의 초점을 칸에서 직접 푼다: 화면(FocusScope)에서 풀면 화면이 칸을 기억해 두어, 묻는 창이 닫힐 때
+    // 비밀번호 칸에 초점이 돌아가 자판이 다시 올라온다 (JM-135에서 찾음. 글 상세의 확정, 글 삭제와 같은 까닭)
+    FocusManager.instance.primaryFocus?.unfocus();
     final password = _password.text;
     if (password.isEmpty) {
       setState(() {

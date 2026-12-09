@@ -154,6 +154,7 @@ class PostDetail {
     required this.createdAt,
     required this.viewCount,
     required this.likeCount,
+    required this.passwordPost,
     required this.analysis,
   });
 
@@ -170,6 +171,11 @@ class PostDetail {
   // 좋아요 수 (JM-127, 웹 상세의 "좋아요 N"과 같은 값)
   // 서버가 이 칸을 보내기 전(JM-127 배포 전)에는 null이다. 그때 좋아요 단추는 숫자 없이 "좋아요"만 보여 준다
   final int? likeCount;
+  // 글을 올릴 때 넣은 비밀번호로 고치는 글인지 (JM-135, 웹의 passwordPost). 비회원의 글이면 true다
+  // true인 글에만 메모 수정, 글 삭제, 확정 칸을 그린다. 회원의 글과 탈퇴한 회원의 글은 false다
+  // (회원의 글은 웹에서 로그인한 글쓴이만 고친다. 앱에는 아직 로그인이 없다)
+  // 서버가 이 칸을 보내기 전(JM-135 배포 전)에는 칸이 없어 false로 읽는다: 그때는 고치는 칸이 나오지 않는다
+  final bool passwordPost;
   // AI 분석 결과. 분석 기록이 없는 옛날 글은 null
   final Analysis? analysis;
 
@@ -184,6 +190,7 @@ class PostDetail {
       createdAt: DateTime.parse(json['createdAt'] as String),
       viewCount: json['viewCount'] as int,
       likeCount: (json['likeCount'] as num?)?.toInt(),
+      passwordPost: json['passwordPost'] as bool? ?? false,
       analysis: analysis == null ? null : Analysis.fromJson(analysis),
     );
   }
@@ -199,6 +206,8 @@ class Analysis {
     required this.foods,
     required this.confidenceLabel,
     required this.comment,
+    required this.confirmRows,
+    required this.typedAllowed,
   });
 
   // 분석 상태: PENDING, DONE, NOT_FOOD, FAILED, LIMIT_EXCEEDED
@@ -215,6 +224,11 @@ class Analysis {
   final String? confidenceLabel;
   // AI의 설명
   final String? comment;
+  // 확정 칸의 줄들 (JM-135, 웹의 확정 칸과 같은 재료): 음식마다 후보 셋과 AI가 본 양
+  // 확정할 수 있는 글(내가 보고 확정으로 올림, 후보가 있음, 아직 확정 전, 비밀번호로 고치는 글)에만 있고, 나머지는 빈 목록이다
+  final List<ConfirmRow> confirmRows;
+  // 후보에 없는 음식의 이름을 직접 적을 수 있는지. 직접 적기는 AI를 한 번 더 부르므로 글마다 한 번이고, 쓰면 false가 된다
+  final bool typedAllowed;
 
   // "내가 보고 확정"으로 올린 글인지. 이런 글에만 REAL 줄을 그린다 (웹과 같다)
   bool get userMode => confirmMode == 'USER';
@@ -226,6 +240,8 @@ class Analysis {
     final aiTotals = json['aiTotals'] as Map<String, dynamic>?;
     final confirmedTotals = json['confirmedTotals'] as Map<String, dynamic>?;
     final foods = json['foods'] as List<dynamic>? ?? [];
+    // JM-135 배포 전의 서버는 두 칸을 보내지 않는다: 확정 칸이 없는 글로 읽는다
+    final confirmRows = json['confirmRows'] as List<dynamic>? ?? [];
     return Analysis(
       status: json['status'] as String,
       confirmMode: json['confirmMode'] as String,
@@ -238,7 +254,73 @@ class Analysis {
           .toList(),
       confidenceLabel: json['confidenceLabel'] as String?,
       comment: json['comment'] as String?,
+      confirmRows: confirmRows
+          .map((row) => ConfirmRow.fromJson(row as Map<String, dynamic>))
+          .toList(),
+      typedAllowed: json['typedAllowed'] as bool? ?? false,
     );
+  }
+}
+
+// 확정 칸의 한 줄 (JM-135, 서버의 FoodAnalysisView.ConfirmRow): 몇 번째 음식인지(0부터), 후보들, AI가 본 양(g)
+class ConfirmRow {
+  ConfirmRow({
+    required this.index,
+    required this.options,
+    required this.amountG,
+  });
+
+  final int index;
+  final List<ConfirmOption> options;
+  final double amountG;
+
+  factory ConfirmRow.fromJson(Map<String, dynamic> json) {
+    final options = json['options'] as List<dynamic>? ?? [];
+    return ConfirmRow(
+      index: (json['index'] as num).toInt(),
+      options: options
+          .map(
+            (option) => ConfirmOption.fromJson(option as Map<String, dynamic>),
+          )
+          .toList(),
+      amountG: _toDouble(json['amountG']) ?? 0,
+    );
+  }
+}
+
+// 후보 하나: 고를 때 보내는 값("0"이 AI의 첫 답, 그다음 "1", "2"), 음식 이름, 100g당 칼로리
+class ConfirmOption {
+  ConfirmOption({
+    required this.value,
+    required this.name,
+    required this.kcalPer100g,
+  });
+
+  final String value;
+  final String name;
+  final double kcalPer100g;
+
+  factory ConfirmOption.fromJson(Map<String, dynamic> json) {
+    return ConfirmOption(
+      value: json['value'] as String,
+      name: json['name'] as String,
+      kcalPer100g: _toDouble(json['kcalPer100g']) ?? 0,
+    );
+  }
+}
+
+// 확정할 때 음식마다 보내는 값 (JM-135, 서버의 AppPostConfirmForm.Food, 웹 확정 폼의 pick, amount, name과 같다)
+// pick: 고른 후보의 값("0", "1", "2"), 직접 적기면 "typed", 이 음식 아님이면 "-1"
+// amount: 양(g)을 쓴 그대로 (뺀 음식은 서버가 보지 않는다), name: 직접 적은 이름 (직접 적기가 아니면 빈 글자)
+class ConfirmFood {
+  ConfirmFood({required this.pick, required this.amount, required this.name});
+
+  final String pick;
+  final String amount;
+  final String name;
+
+  Map<String, String> toJson() {
+    return {'pick': pick, 'amount': amount, 'name': name};
   }
 }
 
@@ -485,7 +567,6 @@ class PickedPhoto {
 
 // 글을 올릴 때 보내는 칸들 (JM-130, 웹 글쓰기 폼과 같은 이름)
 // 쓴 그대로 보낸다: 앞뒤 빈칸을 떼는 것과 길이 검사, 사진 검사는 서버가 웹과 같은 규칙으로 한다
-// 웹에 있는 칼로리 확정 방식(confirmMode)은 아직 보내지 않는다: 서버는 보내지 않으면 AI가 바로 확정으로 본다
 class PostUpload {
   PostUpload({
     required this.photo,
@@ -494,6 +575,7 @@ class PostUpload {
     required this.memo,
     required this.locationConsent,
     required this.uploadKey,
+    this.confirmMode = 'AUTO',
   });
 
   // 고른 사진. 고르지 않았으면 null (서버가 "사진을 골라 주세요."로 답한다)
@@ -507,6 +589,8 @@ class PostUpload {
   // 올리기 열쇠 (JM-131, newUploadKey): 같은 올리기를 다시 보낼 때 같은 값을 보낸다.
   // 서버는 이 열쇠로 이미 만든 글이 있으면 새 글을 만들지 않고 그 글의 번호를 준다 (웹 글쓰기는 보내지 않는다)
   final String uploadKey;
+  // 칼로리 확정 방식 (JM-135, 웹 글쓰기와 같은 값): AUTO(AI가 바로 확정, 처음 값), USER(AI가 낸 후보를 보고 내가 확정)
+  final String confirmMode;
 
   // 사진 밖의 글자 칸들
   Map<String, String> fields() {
@@ -516,6 +600,7 @@ class PostUpload {
       'memo': memo,
       'locationConsent': '$locationConsent',
       'uploadKey': uploadKey,
+      'confirmMode': confirmMode,
     };
   }
 }

@@ -2,6 +2,7 @@ package backend.post.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -9,9 +10,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
 import backend.post.model.entity.Post;
@@ -92,6 +95,22 @@ class PostLikeApiTest {
         Post other = savePost();
         mockMvc.perform(post(likeUrl(other)))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.likeCount").value(1));
+    }
+
+    @Test
+    void JSON을_받지_않는다고_한_요청도_오른_수를_JSON으로_받고_한_번만_오른다() throws Exception{
+        // 답의 형식을 정해 두지 않으면, Accept에 JSON이 없는 요청은 좋아요를 올린 뒤에 406이 된다 (찾은 문제 2026-12-08).
+        // 406을 보고 다시 누르면 두 번 오른다. 글 올리기 API처럼 형식을 정해 둔다 (JM-135)
+        Post post = savePost();
+
+        ResultActions result = mockMvc.perform(post(likeUrl(post)).accept(MediaType.TEXT_HTML));
+
+        // 1. 한 번 올랐다 (고치기 전에도 올랐다)
+        assertThat(likeCountOf(post)).isEqualTo(1);
+        // 2. 답은 200과 오른 수의 JSON이다 (고치기 전에는 올린 뒤 406)
+        result.andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.likeCount").value(1));
     }
 

@@ -34,6 +34,7 @@ import lombok.RequiredArgsConstructor;
 
 // 앱이 부르는 글 API (JM-90, 기획서 19.2). 웹 화면과 같은 글을 JSON으로 준다. 에러도 JSON이다 (ApiExceptionHandler)
 // 로그인은 없다 (앱의 로그인은 회원제를 정할 때 함께 정한다). 읽기 셋(피드와 검색, 글 하나, 태그 목록), 앱 조회 기록, 글 올리기(JM-130)다.
+// 글 고치기(메모 수정, 글 삭제, 칼로리 확정)는 PostEditApiController에 있다 (JM-135)
 // 웹의 숫자에는 섞이지 않는다 (기획서 19.3): 방문 수(JM-86)와 사용자 흐름(JM-92)은 /api/**를 세지 않고(VisitConfig),
 // 웹 조회수(JM-72)는 HTML 상세 화면(PostController.detail)에서만 오른다
 @RestController
@@ -45,7 +46,7 @@ public class PostApiController {
 
     // 앱의 글 올리기 (JM-130, 기획서 19.2). 웹 글쓰기 폼(PostController.create)과 같은 칸, 같은 검사, 같은 저장(PostService.create)이다
     // 보내는 값(multipart): image(사진), nickname, password, memo(선택), locationConsent(선택, true면 위치와 촬영 시각 제공에 동의),
-    // confirmMode(선택, AUTO 또는 USER, 없으면 AUTO). 지금의 앱은 confirmMode를 보내지 않는다 (확정 화면과 함께 넣는다)
+    // confirmMode(선택, AUTO 또는 USER, 없으면 AUTO). 앱은 사진 올리기 화면의 "칼로리 확정 방식"에서 고른 값을 보낸다 (JM-135, 웹 글쓰기와 같은 두 가지)
     // 성공: 201과 올린 글의 번호 {"id":N}, Location 머리글에 그 글의 앱 주소. 분석은 웹처럼 뒤에서 돈다 (앱은 상세에서 끝났는지 묻는다)
     // 칸 검사(웹 폼과 같은 규칙과 문구, 사진 없음, 회원이 쓰는 닉네임)와 사진 검사(사진이 아님, 해상도가 너무 큼, 펼치면 너무 큼)에
     // 걸리면 400과 칸마다의 문구 (FieldErrorResponse. 사진 검사의 문구는 사진 칸 image에 단다, 웹 화면과 같다)

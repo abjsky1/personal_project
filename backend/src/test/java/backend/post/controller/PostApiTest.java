@@ -246,20 +246,25 @@ class PostApiTest {
         Map<String,Object> root = detail.read("$");
         // 보내는 값은 이것뿐이다 (비밀번호 해시, 위치, 촬영 시각은 없다)
         assertThat(root).containsOnlyKeys("id" , "nickname" , "memo" , "imagePath" , "photoHeld" , "createdAt" , "viewCount" , "likeCount" ,
-                "analysis");
+                "passwordPost" , "analysis");
         assertThat(root).containsEntry("nickname" , "앱시험")
                 .containsEntry("memo" , "앱으로 보는 글")
                 .containsEntry("imagePath" , "/images/" + post.getImageKey())
                 .containsEntry("photoHeld" , false)
                 .containsEntry("viewCount" , 0)
-                .containsEntry("likeCount" , 0);
+                .containsEntry("likeCount" , 0)
+                // 비회원의 글이라 비밀번호로 고칠 수 있다 (JM-135)
+                .containsEntry("passwordPost" , true);
         assertThat(decimal(root.get("id")).longValue()).isEqualTo(post.getId());
         assertUtcSeconds((String) root.get("createdAt") , post.getCreatedAt());
 
         Map<String,Object> analysis = detail.read("$.analysis");
-        // 분석의 내부 값(모델, 토큰, 걸린 시간, 오류 내용)과 확정 칸의 재료(후보)는 없다
+        // 분석의 내부 값(모델, 토큰, 걸린 시간, 오류 내용)은 없다. 확정 칸의 재료(confirmRows, typedAllowed)는 JM-135부터 보낸다
         assertThat(analysis).containsOnlyKeys("status" , "confirmMode" , "aiTotals" , "confirmedTotals" , "foods" , "confidenceLabel" ,
-                "comment");
+                "comment" , "confirmRows" , "typedAllowed");
+        // 확정한 글이라 확정 칸의 줄이 없다 (이 글은 후보도 남기지 않았다. 확정 전 글의 줄은 PostEditApiTest가 본다)
+        List<Object> confirmRows = detail.read("$.analysis.confirmRows");
+        assertThat(confirmRows).isEmpty();
         assertThat(analysis).containsEntry("status" , "DONE")
                 .containsEntry("confirmMode" , "USER")
                 .containsEntry("confidenceLabel" , "높음")
