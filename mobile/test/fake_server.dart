@@ -348,3 +348,144 @@ Map<String, dynamic> tagsJson() {
     'kcalTop': 3000,
   };
 }
+
+// 공지 목록의 한 줄 (JM-134, 서버의 AppNoticeSummary와 같은 모양). 지운 공지의 자리(deleted)는 번호만 있다
+Map<String, dynamic> noticeRowJson(
+  int id, {
+  String? title,
+  int views = 0,
+  String date = '2026-12-09',
+  bool deleted = false,
+}) {
+  if (deleted) {
+    return {
+      'id': id,
+      'category': null,
+      'title': null,
+      'date': null,
+      'views': 0,
+      'deleted': true,
+    };
+  }
+  return {
+    'id': id,
+    'category': '안내',
+    'title': title ?? '공지 $id',
+    'date': date,
+    'views': views,
+    'deleted': false,
+  };
+}
+
+// 공지 목록 한 쪽 (서버의 AppNoticePage)
+Map<String, dynamic> noticePageJson(
+  List<Map<String, dynamic>> notices, {
+  int page = 1,
+  int totalPages = 1,
+}) {
+  return {'notices': notices, 'page': page, 'totalPages': totalPages};
+}
+
+// 공지 하나 (서버의 AppNoticeDetail): 문단, 점 목록 하나, 문단 (문단은 items가 빈 목록, 점 목록은 text가 빈 글자)
+Map<String, dynamic> noticeJson(int id) {
+  return {
+    'id': id,
+    'category': '안내',
+    'title': '앱 시험 안내',
+    'date': '2026-12-09',
+    'views': 1234,
+    'blocks': [
+      {'text': '찍먹 앱을 시험하고 있어요.', 'items': <String>[]},
+      {
+        'text': '',
+        'items': ['피드를 볼 수 있어요.', '공지와 피드백도 볼 수 있어요.'],
+      },
+      {'text': '감사합니다.', 'items': <String>[]},
+    ],
+  };
+}
+
+// 피드백 목록의 한 줄 (JM-134, 서버의 AppFeedbackSummary와 같은 모양). 지운 피드백의 자리(deleted)는 번호만 있다
+Map<String, dynamic> feedbackRowJson(
+  int id, {
+  String? title,
+  String progress = 'RECEIVED',
+  String progressLabel = '접수',
+  bool hasReply = false,
+  bool deleted = false,
+}) {
+  if (deleted) {
+    return {
+      'id': id,
+      'title': null,
+      'progress': null,
+      'progressLabel': null,
+      'nickname': null,
+      'createdAt': null,
+      'hasReply': false,
+      'deleted': true,
+    };
+  }
+  return {
+    'id': id,
+    'title': title ?? '피드백 $id',
+    'progress': progress,
+    'progressLabel': progressLabel,
+    'nickname': '남긴이$id',
+    'createdAt': '2026-12-09T05:30:00Z',
+    'hasReply': hasReply,
+    'deleted': false,
+  };
+}
+
+// 피드백 목록 한 쪽 (서버의 AppFeedbackPage)
+Map<String, dynamic> feedbackPageJson(
+  List<Map<String, dynamic>> feedbacks, {
+  int page = 1,
+  int totalPages = 1,
+}) {
+  return {'feedbacks': feedbacks, 'page': page, 'totalPages': totalPages};
+}
+
+// 피드백 하나 (서버의 AppFeedbackDetail). 내용은 두 줄이다
+Map<String, dynamic> feedbackJson(
+  int id, {
+  String progress = 'IN_PROGRESS',
+  String progressLabel = '진행 중',
+  List<Map<String, dynamic>> replies = const [],
+}) {
+  return {
+    'id': id,
+    'title': '피드백 $id',
+    'content': '첫 줄\n둘째 줄',
+    'progress': progress,
+    'progressLabel': progressLabel,
+    'nickname': '남긴이$id',
+    'createdAt': '2026-12-09T05:30:00Z',
+    'replies': replies,
+  };
+}
+
+// 운영자 답변 하나 (서버의 AppFeedbackReply)
+Map<String, dynamic> feedbackReplyJson(
+  int id,
+  String content, {
+  String createdAt = '2026-12-09T07:00:00Z',
+}) {
+  return {'id': id, 'content': content, 'createdAt': createdAt};
+}
+
+// 서버의 JSON 오류 (code, message, traceId). 칸 검사 오류는 fieldErrors를 더 준다
+http.Response errorResponse(
+  int status,
+  String code,
+  String message, {
+  List<Map<String, String>>? fieldErrors,
+}) {
+  return jsonResponse({
+    'code': code,
+    'message': message,
+    'traceId': 'test',
+    'fieldErrors': ?fieldErrors,
+  }, status: status);
+}

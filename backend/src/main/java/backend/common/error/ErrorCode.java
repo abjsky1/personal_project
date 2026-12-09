@@ -85,7 +85,8 @@ public enum ErrorCode {
     FORM_EXPIRED(HttpStatus.FORBIDDEN , "화면이 오래되어 보낼 수 없습니다. 앞 화면을 새로 연 뒤 다시 해 주세요. 쿠키를 막아 두었다면 허용해 주세요."),
 
     // ---- 앱 (JM-90) ----
-    // 400: 앱 조회 기록(POST /api/posts/{id}/app-view)에 앱 이름표(User-Agent)가 없거나 모양이 다름 (AppAgent, 기획서 19.3)
+    // 400: 앱 조회 기록(POST /api/posts/{id}/app-view, POST /api/notices/{id}/app-view)에 앱 이름표(User-Agent)가 없거나 모양이 다름
+    // (AppAgent, 기획서 19.3)
     INVALID_APP_AGENT(HttpStatus.BAD_REQUEST , "앱 정보(User-Agent)가 올바르지 않습니다."),
 
     // ---- 운영자 API ----

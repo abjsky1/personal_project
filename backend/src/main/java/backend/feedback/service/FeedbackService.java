@@ -13,6 +13,9 @@ import org.springframework.transaction.annotation.Transactional;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.common.web.PageNav;
+import backend.feedback.model.dto.AppFeedbackDetail;
+import backend.feedback.model.dto.AppFeedbackPage;
+import backend.feedback.model.dto.AppFeedbackSummary;
 import backend.feedback.model.dto.FeedbackCreateForm;
 import backend.feedback.model.dto.FeedbackDetail;
 import backend.feedback.model.dto.FeedbackPage;
@@ -39,7 +42,7 @@ public class FeedbackService {
     private final FeedbackReplyRepository feedbackReplyRepository;
     private final PasswordEncoder passwordEncoder;
 
-    // 저장. 저장된 번호를 돌려준다.
+    // 저장. 저장된 번호를 돌려준다. 웹의 폼과 앱의 남기기 API(JM-134)가 함께 쓴다
     @Transactional
     public Long create(FeedbackCreateForm form){
         Feedback saved = feedbackRepository.save(new Feedback(
@@ -96,7 +99,32 @@ public class FeedbackService {
         return FeedbackDetail.from(feedback , replies);
     }
 
-    // 작성자 삭제: 비밀번호가 맞으면 상태만 바꾼다
+    // ---- 앱 (JM-134, 기획서 19.2) ----
+
+    // 앱의 피드백 목록 한 쪽: 웹 목록(getPage)과 같은 글(지운 글의 자리 포함)을 같은 순서로 준다 (같은 loadPage와 답변 확인 한 번).
+    // 웹과 다른 점 하나: 마지막 쪽 뒤의 쪽 번호면 마지막 쪽을 다시 읽지 않고 빈 목록을 준다 (앱의 피드와 같다. 앱은 빈 목록을 보고 그만 받는다).
+    // 0이나 음수는 웹처럼 1쪽, 아주 큰 쪽 번호는 DB가 읽을 수 있는 가장 큰 쪽으로 본다 (PageNav.readablePage, 그런 쪽은 빈 목록)
+    @Transactional(readOnly = true)
+    public AppFeedbackPage getAppPage(int requestedPage){
+        Page<Feedback> page = loadPage(PageNav.readablePage(requestedPage , PAGE_SIZE));
+        List<Feedback> feedbacks = page.getContent();
+        Set<Long> replied = repliedIdsAmong(feedbacks);
+        return new AppFeedbackPage(
+                feedbacks.stream().map(feedback -> AppFeedbackSummary.from(feedback , replied.contains(feedback.getId()))).toList() ,
+                page.getNumber() + 1 ,
+                page.getTotalPages());
+    }
+
+    // 앱의 피드백 하나: 웹 상세(getDetail)와 같은 글과 운영자 답변(달린 순서대로, 지운 답변은 빼고).
+    // 없거나 지운 글이면 FEEDBACK_NOT_FOUND (404 JSON)
+    @Transactional(readOnly = true)
+    public AppFeedbackDetail getAppDetail(Long id){
+        Feedback feedback = findActive(id);
+        List<FeedbackReply> replies = feedbackReplyRepository.findByFeedbackIdAndStatusOrderByIdAsc(id , PostStatus.ACTIVE);
+        return AppFeedbackDetail.from(feedback , replies);
+    }
+
+    // 작성자 삭제: 비밀번호가 맞으면 상태만 바꾼다 (웹의 삭제 폼과 앱의 지우기 API가 함께 쓴다)
     @Transactional
     public void deleteByAuthor(Long id , String password){
         Feedback feedback = findActive(id);

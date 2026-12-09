@@ -43,6 +43,20 @@ class AppColors {
   static const Color inputBorder = Color(0xFF767676);
   // 누를 수 없는 테두리 단추의 테두리 (보내는 동안의 사진 단추, JM-130)
   static const Color disabledLine = Color(0xFFDDDDDD);
+  // 피드백 처리 상태 배지의 바탕과 글자 (웹의 .badge-received, .badge-in-progress, .badge-done, .badge-on-hold, JM-134)
+  static const Color receivedBack = Color(0xFFEEEEEE);
+  static const Color receivedText = Color(0xFF555555);
+  static const Color inProgressBack = Color(0xFFE3F2FD);
+  static const Color inProgressText = Color(0xFF1565C0);
+  static const Color doneBack = Color(0xFFE8F5E9);
+  static const Color doneText = Color(0xFF2E7D32);
+  static const Color onHoldBack = Color(0xFFFFF3E0);
+  static const Color onHoldText = Color(0xFFEF6C00);
+  // 운영자 답변 상자의 바탕 (웹의 .admin-reply, JM-134)
+  static const Color replyBack = Color(0xFFF7F7F7);
+  // 공지 상세의 [목록으로] 테두리와 글자 (웹의 .notice-back, JM-134. 좋아요 단추와 같은 색)
+  static const Color backBorder = Color(0xFFCCCCCC);
+  static const Color backText = Color(0xFF444444);
 }
 
 // 숫자마다 폭이 같은 글꼴 모양 (웹의 font-variant-numeric: tabular-nums)

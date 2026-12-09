@@ -260,4 +260,103 @@ void main() {
     // 마지막 쪽은 다음 위치가 null
     expect(CommentPage.fromJson(commentPageJson([])).nextCursor, isNull);
   });
+
+  test('공지: 날짜는 받은 날짜 그대로, 지운 자리는 번호만, 본문은 문단과 점 목록 (JM-134)', () {
+    final page = NoticePage.fromJson(
+      noticePageJson(
+        [noticeRowJson(17, views: 1234), noticeRowJson(16, deleted: true)],
+        page: 1,
+        totalPages: 2,
+      ),
+    );
+    expect(page.page, 1);
+    expect(page.totalPages, 2);
+    final first = page.notices.first;
+    expect(first.id, 17);
+    expect(first.category, '안내');
+    expect(first.title, '공지 17');
+    expect(first.views, 1234);
+    expect(first.deleted, isFalse);
+    // 시각이 없는 날짜라 휴대폰의 그날로 읽는다 (UTC가 아니다)
+    expect(first.date, DateTime(2026, 12, 9));
+    expect(first.date!.isUtc, isFalse);
+    final deleted = page.notices.last;
+    expect(deleted.id, 16);
+    expect(deleted.deleted, isTrue);
+    expect(deleted.category, isNull);
+    expect(deleted.title, isNull);
+    expect(deleted.date, isNull);
+    expect(deleted.views, 0);
+
+    final notice = NoticeDetail.fromJson(noticeJson(17));
+    expect(notice.title, '앱 시험 안내');
+    expect(notice.views, 1234);
+    expect(notice.date, DateTime(2026, 12, 9));
+    expect(notice.blocks.map((block) => block.isList), [false, true, false]);
+    expect(notice.blocks[0].text, '찍먹 앱을 시험하고 있어요.');
+    expect(notice.blocks[1].items, ['피드를 볼 수 있어요.', '공지와 피드백도 볼 수 있어요.']);
+    expect(notice.blocks[2].text, '감사합니다.');
+  });
+
+  test('피드백: 지운 자리는 번호만, 시각은 UTC, 답변은 달린 순서 그대로, 보낼 네 칸 (JM-134)', () {
+    final page = FeedbackPage.fromJson(
+      feedbackPageJson([
+        feedbackRowJson(
+          6,
+          progress: 'DONE',
+          progressLabel: '반영 완료',
+          hasReply: true,
+        ),
+        feedbackRowJson(5, deleted: true),
+      ]),
+    );
+    final first = page.feedbacks.first;
+    expect(first.id, 6);
+    expect(first.title, '피드백 6');
+    expect(first.progress, 'DONE');
+    expect(first.progressLabel, '반영 완료');
+    expect(first.nickname, '남긴이6');
+    expect(first.createdAt, DateTime.utc(2026, 12, 9, 5, 30));
+    expect(first.hasReply, isTrue);
+    expect(first.deleted, isFalse);
+    final deleted = page.feedbacks.last;
+    expect(deleted.id, 5);
+    expect(deleted.deleted, isTrue);
+    expect(deleted.title, isNull);
+    expect(deleted.progress, isNull);
+    expect(deleted.nickname, isNull);
+    expect(deleted.createdAt, isNull);
+    expect(deleted.hasReply, isFalse);
+
+    final feedback = FeedbackDetail.fromJson(
+      feedbackJson(
+        6,
+        replies: [
+          feedbackReplyJson(20, '먼저 단 답변'),
+          feedbackReplyJson(21, '나중에 단 답변', createdAt: '2026-12-10T01:02:03Z'),
+        ],
+      ),
+    );
+    expect(feedback.content, '첫 줄\n둘째 줄');
+    expect(feedback.progressLabel, '진행 중');
+    expect(feedback.replies.map((reply) => reply.id), [20, 21]);
+    expect(
+      feedback.replies.last.createdAt,
+      DateTime.utc(2026, 12, 10, 1, 2, 3),
+    );
+    expect(FeedbackDetail.fromJson(feedbackJson(7)).replies, isEmpty);
+
+    final input = FeedbackInput(
+      title: '제목',
+      content: '내용',
+      nickname: '닉네임',
+      password: '1234',
+    );
+    expect(input.toJson(), {
+      'title': '제목',
+      'content': '내용',
+      'nickname': '닉네임',
+      'password': '1234',
+    });
+  });
 }

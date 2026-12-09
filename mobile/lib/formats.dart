@@ -90,6 +90,12 @@ String formatDetailTime(DateTime createdAt) {
   return '${local.month}월 ${local.day}일 ${_twoDigits(local.hour)}:${_twoDigits(local.minute)}';
 }
 
+// 공지의 날짜 "2026.12.09" (웹의 공지 목록과 상세와 같은 모양, JM-134)
+// 공지의 날짜는 시각이 없는 한국 날짜라서 시간대를 바꾸지 않고 받은 날짜 그대로 쓴다
+String formatNoticeDate(DateTime date) {
+  return '${date.year}.${_twoDigits(date.month)}.${_twoDigits(date.day)}';
+}
+
 // 한 자리 숫자 앞에 0을 붙인다. 예: 7 → 07
 String _twoDigits(int value) {
   return value.toString().padLeft(2, '0');
