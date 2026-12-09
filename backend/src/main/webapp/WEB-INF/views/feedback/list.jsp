@@ -8,12 +8,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>피드백 - 찍먹</title>
 <link rel="stylesheet" href="<c:url value='/css/app.css' />">
+<%@ include file="/WEB-INF/views/common/head.jspf" %>
 </head>
 <body>
 <main>
 	<%-- 머리 (JM-60): 피드 첫 화면과 같은 틀. 첫 줄은 제목과 피드백 남기기 버튼, 둘째 줄은 메뉴 링크 (app.css의 .top-menu) --%>
 	<header class="top top-menu">
-		<h1>피드백</h1>
+		<%-- 로고 (JM-133): 탭 아이콘과 같은 기호 그림 (피드 머리는 글자까지 담은 딱지 그림). 꾸밈용이라 alt는 비운다 --%>
+		<h1><img class="logo" src="<c:url value='/brand/logo.svg' />" alt="" width="32" height="32">피드백</h1>
 		<%-- 오른쪽 끝: 로그인(마이페이지) 링크와 버튼 (JM-114) --%>
 		<div class="top-right">
 			<%@ include file="/WEB-INF/views/common/account-link.jspf" %>

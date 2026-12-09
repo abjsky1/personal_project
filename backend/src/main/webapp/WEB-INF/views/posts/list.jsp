@@ -17,13 +17,16 @@
 <%-- 모든 화면이 함께 쓰는 스타일 (src/main/webapp/css/app.css) --%>
 <%-- c:url: 배포 서버에서는 주소 뒤에 파일 내용의 지문이 붙는다 (/css/app-3f2a….css). 개발 PC에서는 그대로 /css/app.css --%>
 <link rel="stylesheet" href="<c:url value='/css/app.css' />">
+<%@ include file="/WEB-INF/views/common/head.jspf" %>
 </head>
 <body>
 <main>
 	<%-- 머리 (JM-60): PC는 첫 줄에 제목 | 한 줄 소개(가운데) | 사진 올리기, 둘째 줄 왼쪽에 메뉴 링크 (사진 바로 위)
 	     휴대폰은 첫 줄에 제목과 버튼, 둘째 줄에 한 줄 소개, 셋째 줄에 메뉴 링크 (자리는 app.css의 .top-menu) --%>
 	<header class="top top-menu">
-		<h1>찍먹</h1>
+		<%-- 글자 로고 (JM-133): 앱 아이콘을 옆으로 늘린 초록 딱지에 밥그릇과 직접 그린 통통 튀는 글자 "찍먹"을 담은 그림 (12-09 운영자가 고른 2번 딱지와 6-3 글자).
+		     글자도 그림이라 기기마다 기본 글꼴이 달라도 같은 모양으로 보인다. 화면 읽기 프로그램은 alt의 "찍먹"을 제목으로 읽는다 --%>
+		<h1><img class="wordmark" src="<c:url value='/brand/wordmark.svg' />" alt="찍먹" width="92" height="40"></h1>
 		<%-- 한 줄 소개: 처음 온 사람이 뭘 하는 곳인지 바로 알게 (11-05). "알려줘요"는 운영자 요청으로 붙여 쓴다 (11-10) --%>
 		<p class="slogan">찍고 먹자 !<small>먹은 사진을 올리면 AI가 칼로리를 알려줘요</small></p>
 		<%-- 오른쪽 끝: 로그인(마이페이지) 링크와 버튼 (JM-114) --%>

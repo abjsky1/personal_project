@@ -1514,6 +1514,41 @@ a.notice-row:hover {
 .top-menu h1 {
 	grid-row: 1;
 	grid-column: 1;
+	/* 로고와 제목 글자를 한 줄에 나란히, 세로 가운데를 맞춘다 (JM-133) */
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	/* 아래 @container가 이 제목 칸의 폭을 물어볼 수 있게 한다. 칸의 폭은 글자 길이가 아니라 첫 줄에 남는 자리로 정해진다 */
+	container-type: inline-size;
+}
+
+/* 공지와 피드백 머리의 로고 (JM-133): 32픽셀에 맞춰 선을 굵게 한 그림 (brand/logo.svg). 휴대폰에서는 28픽셀
+   flex: none: 첫 줄이 좁아져도 로고는 찌그러지지 않는다 */
+.top-menu .logo {
+	display: block;
+	flex: none;
+	width: 32px;
+	height: 32px;
+}
+
+/* 피드 머리의 글자 로고 (JM-133): 초록 딱지에 밥그릇과 "찍먹"을 담은 그림 (brand/wordmark.svg, 가로 392 : 세로 170).
+   폭만 정하고 높이(auto)는 그림 비율을 따른다. PC는 폭 92px(높이 40px)로 오른쪽 "사진 올리기" 버튼과 키가 비슷하고, 휴대폰은 폭 78px
+   max-width: 100%: 첫 줄에 남는 자리가 그림보다 좁으면 그림이 비율을 지킨 채 함께 줄어든다. 제목 글자가 그림 안에 있어서 아래 @container처럼 숨기지 않는다 */
+.top-menu .wordmark {
+	display: block;
+	flex: none;
+	width: 92px;
+	max-width: 100%;
+	height: auto;
+}
+
+/* 제목 칸이 좁으면 로고만 숨긴다 (JM-133 draft1에서 찾음).
+   폭 360 휴대폰에서 로그인하면 피드백 화면의 첫 줄에 "마이페이지"와 "피드백 남기기"가 함께 있어, 로고를 넣자 "피드백"이 두 줄로 꺾였다.
+   100px: 휴대폰의 로고 28 + 사이 8 + 가장 긴 제목 "피드백" 58에 여유를 조금 더한 값 */
+@container (max-width: 100px) {
+	.top-menu .logo {
+		display: none;
+	}
 }
 
 .top-menu .slogan {
@@ -1844,6 +1879,15 @@ a.notice-row:hover {
 
 	.top-menu .top-right {
 		grid-column: 2;
+	}
+
+	.top-menu .logo {
+		width: 28px;
+		height: 28px;
+	}
+
+	.top-menu .wordmark {
+		width: 78px;
 	}
 
 	.top-menu .slogan {

@@ -1,0 +1,24 @@
+<%-- 탭 아이콘, 휴대폰 홈 화면 아이콘, 링크 미리보기 (JM-133). 사용자 화면마다 <head>의 stylesheet 줄 바로 아래에 끼워 넣는다.
+     운영자 화면에는 넣지 않는다: 브라우저가 알아서 /favicon.ico를 부르므로 탭 아이콘은 그 파일로 보인다.
+     그림 원본과 만드는 법은 비공개 기록 저장소의 update_picture/JM-133/logo-src --%>
+<%@ page pageEncoding="UTF-8" %>
+<%-- 탭 아이콘: 32픽셀은 선을 굵게 한 그림, 16픽셀은 픽셀 칸에 맞춰 따로 그린 그림. 크기마다 파일을 나눠 두면 브라우저가 맞는 크기를 고른다
+     c:url: 배포 서버에서는 주소 뒤에 파일 내용의 지문이 붙는다 (/brand/og-3f2a….png). 그림을 바꾸면 주소도 바뀌어서,
+     그림을 주소로 오래 기억하는 곳(브라우저, 카카오톡)도 새 그림을 가져간다 --%>
+<link rel="icon" type="image/png" sizes="32x32" href="<c:url value='/brand/favicon-32.png' />">
+<link rel="icon" type="image/png" sizes="16x16" href="<c:url value='/brand/favicon-16.png' />">
+<%-- 아이폰 "홈 화면에 추가"의 아이콘 (180픽셀, 앱 아이콘과 같은 그림). 모서리는 아이폰이 둥글게 깎는다 --%>
+<link rel="apple-touch-icon" href="<c:url value='/brand/apple-touch-icon.png' />">
+<%-- 링크 미리보기: 카카오톡 같은 곳에 주소를 보내면 이 태그(og)를 읽어 그림과 글을 보여 준다. 모든 화면이 같은 그림 한 장을 쓴다.
+     글의 사진은 미리보기로 쓰지 않는다: 카카오톡은 미리보기를 그림 주소로 기억해서, 글을 지워도 사진이 채팅방에 남는다 (JM-95와 같은 문제) --%>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="찍먹">
+<meta property="og:title" content="찍먹">
+<meta property="og:description" content="먹은 사진을 올리면 AI가 칼로리를 알려줘요">
+<%-- og:image는 https://부터 적은 전체 주소여야 한다. 카카오톡은 가운데를 2:1로 잘라 보여 주므로 글자는 그 안에 두었다 --%>
+<meta property="og:image" content="https://jjikmuk.com<c:url value='/brand/og.png' />">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="찍먹: 사진 한 장이면 칼로리가 바로!">
+<meta property="og:locale" content="ko_KR">
+<meta name="twitter:card" content="summary_large_image">

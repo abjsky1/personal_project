@@ -8,6 +8,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>문제가 생겼어요 - 찍먹</title>
 <link rel="stylesheet" href="<c:url value='/css/app.css' />">
+<%@ include file="/WEB-INF/views/common/head.jspf" %>
 </head>
 <body>
 <main class="error-page">
