@@ -226,6 +226,12 @@ public class Post {
         return visibility == PostVisibility.PRIVATE;
     }
 
+    // 주인이 탈퇴한 나만 보기 글인지 (JM-132): 탈퇴(JM-115)는 지운 글까지 그 회원의 모든 글에서 회원 번호를 비운다.
+    // 이런 글을 되돌리면 나만 보기인데 볼 수 있는 사람이 없으므로 보관함에서 되돌리지 않는다 (탈퇴가 나만 보기 글을 지운 글로 바꾸는 것과 같은 까닭)
+    public boolean isPrivateWithoutOwner(){
+        return isPrivate() && memberId == null;
+    }
+
     // 이 사람에게 보이는 글인지: 공개 글은 누구에게나, 나만 보기 글은 글쓴 회원에게만 (memberId: 보는 사람, 로그인하지 않았으면 null)
     // 지운 글인지는 따로 본다 (ACTIVE인 글만 찾는 쿼리)
     public boolean isVisibleTo(Long memberId){

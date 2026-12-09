@@ -327,9 +327,11 @@ class AdminPageTest {
                 .doesNotContain(active.getId());
         ArchivedPost first = archive.posts().get(0);
         assertThat(first.byAdmin()).isTrue();
+        assertThat(first.restorable()).isTrue();
         assertThat(first.deletedAt()).isNotNull();
         assertThat(first.summary().nickname()).isEqualTo("보관시험");
         assertThat(archive.posts().get(1).byAdmin()).isFalse();
+        assertThat(archive.posts().get(1).restorable()).isFalse();
         assertThat(archive.total()).isGreaterThanOrEqualTo(2);
         assertThat(page.getModelAndView().getModel().get("csrf")).isEqualTo(session.getAttribute("admin.csrf"));
     }
@@ -389,6 +391,38 @@ class AdminPageTest {
         mockMvc.perform(post("/admin/archive/" + active.getId() + "/restore").session(session).param("_csrf" , csrf))
                 .andExpect(redirectedUrl("/admin/archive?page=1"))
                 .andExpect(flash().attribute("error" , active.getId() + "번 글을 되돌리지 못했습니다. 게시글을 찾을 수 없습니다."));
+    }
+
+    // 주인이 탈퇴한 나만 보기 글 (JM-115와 겹치는 곳): 운영자가 지운 뒤에 회원이 탈퇴하면 탈퇴가 회원 번호를 비운다.
+    // 이런 글을 되돌리면 나만 보기인데 볼 사람이 없으므로, 보관함은 되돌리기 단추를 두지 않고 주소로 보내도 되돌리지 않는다
+    @Test
+    void 주인이_탈퇴한_나만_보기_글은_되돌리지_않는다() throws Exception{
+        MockHttpSession session = loggedIn("10.2.0.38");
+        String csrf = (String) session.getAttribute("admin.csrf");
+        Post post = savePost("탈퇴시험");
+        post.deleteByAdmin();
+        postRepository.flush();
+        // 탈퇴한 회원의 나만 보기 글과 같은 상태로 만든다 (탈퇴는 지운 글까지 회원 번호를 비운다, PostRepository.detachMember)
+        jdbcTemplate.update("UPDATE posts SET visibility = 'PRIVATE' , member_id = NULL WHERE id = ?" , post.getId());
+        flushAndClear();
+
+        MvcResult page = mockMvc.perform(get("/admin/archive").session(session))
+                .andExpect(status().isOk())
+                .andReturn();
+        ArchivePage archive = (ArchivePage) page.getModelAndView().getModel().get("archive");
+        ArchivedPost item = archive.posts().stream()
+                .filter(archived -> archived.summary().id().equals(post.getId()))
+                .findFirst().orElseThrow();
+        assertThat(item.byAdmin()).isTrue();
+        assertThat(item.restorable()).isFalse();
+        assertThat(item.summary().privatePost()).isTrue();
+
+        mockMvc.perform(post("/admin/archive/" + post.getId() + "/restore").session(session).param("_csrf" , csrf))
+                .andExpect(redirectedUrl("/admin/archive?page=1"))
+                .andExpect(flash().attribute("error" , post.getId() + "번 글을 되돌리지 못했습니다. "
+                        + "주인이 탈퇴한 나만 보기 글은 되돌리지 않습니다. 되돌려도 아무도 볼 수 없습니다."));
+        flushAndClear();
+        assertThat(postRepository.findById(post.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.DELETED_BY_ADMIN);
     }
 
     // 완전 삭제: 지운 글(여기서는 작성자가 지운 글)을 사진 파일 셋과 댓글, 답글, 태그, 위치, AI 기록까지 지운다. CSRF 값이 있어야 한다

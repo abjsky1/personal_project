@@ -19,7 +19,7 @@ class LocalImageStorageTest {
     @Test
     void 사진을_지우면_다시_읽을_수_없고_없는_사진을_다시_지워도_괜찮다() throws Exception{
         LocalImageStorage storage = new LocalImageStorage(folder.toString());
-        String key = storage.saveJpeg(new byte[] {1 , 2 , 3});
+        String key = storage.saveJpeg(new byte[] {1, 2, 3});
         assertThat(storage.load(key)).isPresent();
 
         storage.delete(key);

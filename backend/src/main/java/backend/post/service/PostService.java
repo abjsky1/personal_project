@@ -608,12 +608,16 @@ public class PostService {
     }
 
     // 되돌리기: 운영자가 지운 글을 다시 피드에 보이게 한다. 위치, 댓글, AI 결과는 지울 때 남겨 두었으므로 그대로 다시 보인다.
-    // 작성자가 지운 글은 되돌리지 않는다 (POST_NOT_RESTORABLE). 지운 글이 아니거나 없으면 POST_NOT_FOUND. 운영자 행동이라 로그에 남긴다
+    // 작성자가 지운 글은 되돌리지 않는다 (POST_NOT_RESTORABLE). 주인이 탈퇴한 나만 보기 글도 되돌리지 않는다 (POST_OWNER_LEFT, 아무도 볼 수 없는 글이 된다).
+    // 지운 글이 아니거나 없으면 POST_NOT_FOUND. 운영자 행동이라 로그에 남긴다
     @Transactional
     public void restoreByAdmin(Long id){
         Post post = findArchivedPostForUpdate(id);
         if(post.getStatus() != PostStatus.DELETED_BY_ADMIN){
             throw new BusinessException(ErrorCode.POST_NOT_RESTORABLE);
+        }
+        if(post.isPrivateWithoutOwner()){
+            throw new BusinessException(ErrorCode.POST_OWNER_LEFT);
         }
         post.restoreByAdmin();
         log.info("Admin restored post: postId={}" , id);
