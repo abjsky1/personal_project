@@ -182,6 +182,8 @@ public class Post {
     // 작성자 삭제: DB에서 지우지 않고 상태만 바꾼다. (기획서 5.1절)
     // 엔티티의 값만 바꾸면, @Transactional이 끝날 때 JPA가 바뀐 것을 알아채고 UPDATE를 실행한다 (변경 감지).
     // → save()를 따로 부르지 않아도 된다.
+    // 서비스(PostService)는 JM-138부터 이 메서드 대신 "살아 있는 글일 때만" 바꾸는 UPDATE 한 문장(PostRepository.markDeleted)으로 지운다:
+    // 같은 글의 삭제 둘이 겹치면 늦은 쪽이 먼저 지운 쪽의 값을 덮어썼다. 이 메서드와 아래 deleteByAdmin은 테스트가 지운 글을 만들 때 쓴다
     public void deleteByAuthor(){
         this.status = PostStatus.DELETED_BY_AUTHOR;
         this.deletedAt = Instant.now();
