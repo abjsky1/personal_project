@@ -14,6 +14,7 @@ import backend.post.model.dto.MyDay;
 // kcalStatus: 지난 날의 한 마디 (적어요, 알맞아요, 많아요). 오늘은 하루가 끝나지 않아서 null
 // kcalLine: 오늘의 한 줄 ("목표까지 1,250 kcal 남았어요"). 지난 날은 null
 // macros: 탄수화물, 단백질, 지방 / lackLine: 오늘 지금까지 모자란 것 하나 ("단백질이 지금까지 38 g, 권장 62 g까지 24 g 남았어요")
+// 앱의 내 기록(AppMyDay, JM-140)이 이 record를 그대로 JSON으로 보낸다: 칸 이름을 바꾸면 앱도 함께 바꿔야 한다 (AppMyApiTest가 이름을 본다)
 public record DayCompare(
         boolean counted ,
         int eatenKcal ,

@@ -482,12 +482,14 @@ void main() {
   });
 
   group('마이페이지', () {
-    // 마이페이지 탭 화면만 띄운다
+    // 마이페이지 탭 화면만 띄운다. 로그인하면 첫 탭(내 글)이 부르는 내 글 1쪽은 빈 목록으로 답한다 (JM-140)
     Future<({FakeServer server, ApiClient api})> showMyPage(
       WidgetTester tester, {
       LoginSession? session,
     }) async {
       final server = FakeServer();
+      server.answerJson('GET /api/me/posts?page=1', feedPageJson([]));
+      server.answerJson('GET /api/me/days', myDayJson());
       final api = ApiClient(
         baseUrl: 'https://test',
         client: server.client(),
@@ -501,6 +503,12 @@ void main() {
     // 입력 칸 (0 아이디, 1 비밀번호)
     Finder field(int index) {
       return find.byType(TextField).at(index);
+    }
+
+    // 로그인한 마이페이지의 계정 탭을 연다 (JM-140: 로그인하면 내 글 탭부터 보인다)
+    Future<void> openAccount(WidgetTester tester) async {
+      await tester.tap(find.text('계정'));
+      await tester.pumpAndSettle();
     }
 
     String fieldText(WidgetTester tester, int index) {
@@ -569,11 +577,16 @@ void main() {
         expect(fieldText(tester, 0), 'jmapp');
         expect(fieldText(tester, 1), isEmpty);
 
-        // 3. 맞음: 닉네임 님과 [로그아웃]
+        // 3. 맞음: 탭 셋(내 글, 내 기록, 계정)이 나오고 내 글부터 보인다. 계정 탭에 닉네임 님과 [로그아웃] (JM-140)
         server.answerJson(loginKey, {'token': tokenA, 'nickname': '회원시험'});
         await tester.enterText(field(1), 'jjikmuk-1234');
         await tester.testTextInput.receiveAction(TextInputAction.done);
         await tester.pumpAndSettle();
+        expect(
+          find.text('아직 올린 사진이 없어요.\n로그인한 채 올린 사진이 여기에 모여요.'),
+          findsOneWidget,
+        );
+        await openAccount(tester);
         expect(find.text('회원시험 님', findRichText: true), findsOneWidget);
         expect(
           find.text('이 앱에서는 닉네임과 비밀번호 없이 글을 올리고, 내 글은 비밀번호 없이 고치거나 지울 수 있어요.'),
@@ -665,6 +678,7 @@ void main() {
           user: LoginUser(token: tokenA, nickname: '회원시험'),
         ),
       );
+      await openAccount(tester);
       expect(find.text('회원시험 님', findRichText: true), findsOneWidget);
 
       await api.session.expire(tokenA);
@@ -677,6 +691,7 @@ void main() {
       await tester.enterText(field(1), 'jjikmuk-1234');
       await tester.tap(find.text('로그인'));
       await tester.pumpAndSettle();
+      await openAccount(tester);
       expect(find.text('회원시험 님', findRichText: true), findsOneWidget);
       // 로그아웃해도 끝났다는 안내는 다시 나오지 않는다
       server.answers[logoutKey] = http.Response('', 204);

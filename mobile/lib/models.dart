@@ -55,6 +55,8 @@ class FeedPost {
     required this.commentCount,
     required this.viewCount,
     required this.createdAt,
+    this.mealLabel,
+    this.privatePost = false,
   });
 
   final int id;
@@ -73,6 +75,11 @@ class FeedPost {
   final int? viewCount;
   // 올린 시각 (서버는 UTC로 보낸다. 화면에서 휴대폰의 시간대로 바꾼다)
   final DateTime createdAt;
+  // 끼니 이름 ("저녁", JM-140). 회원의 글에만 있고 비회원의 글은 null이다 (웹 카드의 끼니 표시와 같은 값)
+  // 서버가 이 칸을 보내기 전(JM-140 배포 전)에도 null이다. 그때 카드는 끼니를 보여 주지 않는다
+  final String? mealLabel;
+  // 나만 보기 글인지 (JM-140). 내 글(GET /api/me/posts)에서만 true가 온다 (피드와 검색에는 나만 보기 글이 없다)
+  final bool privatePost;
 
   factory FeedPost.fromJson(Map<String, dynamic> json) {
     return FeedPost(
@@ -86,6 +93,8 @@ class FeedPost {
       commentCount: (json['commentCount'] as num?)?.toInt(),
       viewCount: (json['viewCount'] as num?)?.toInt(),
       createdAt: DateTime.parse(json['createdAt'] as String),
+      mealLabel: json['mealLabel'] as String?,
+      privatePost: json['privatePost'] as bool? ?? false,
     );
   }
 
@@ -102,6 +111,8 @@ class FeedPost {
       commentCount: commentCount,
       viewCount: viewCount,
       createdAt: createdAt,
+      mealLabel: mealLabel,
+      privatePost: privatePost,
     );
   }
 
@@ -118,6 +129,8 @@ class FeedPost {
       commentCount: count,
       viewCount: viewCount,
       createdAt: createdAt,
+      mealLabel: mealLabel,
+      privatePost: privatePost,
     );
   }
 
@@ -139,6 +152,8 @@ class FeedPost {
       commentCount: commentCount,
       viewCount: viewCount,
       createdAt: createdAt,
+      mealLabel: mealLabel,
+      privatePost: privatePost,
     );
   }
 }
@@ -156,6 +171,8 @@ class PostDetail {
     required this.likeCount,
     required this.passwordPost,
     this.mine = false,
+    this.mealLabel,
+    this.privatePost = false,
     required this.analysis,
   });
 
@@ -179,6 +196,12 @@ class PostDetail {
   // 이 앱에 로그인한 회원의 글인지 (JM-136). true면 비밀번호를 묻지 않는 메모 수정, 글 삭제, 확정 칸을 그린다 (웹의 owner)
   // 로그인하지 않았거나 남의 글이면 false다. 서버가 이 칸을 보내기 전(JM-136 배포 전)에는 칸이 없어 false로 읽는다
   final bool mine;
+  // 끼니 이름 ("저녁", JM-140). 회원의 글에만 있다. 닉네임 줄에 보인다 (웹 상세와 같다)
+  // 서버가 이 칸을 보내기 전(JM-140 배포 전)에는 null이다
+  final String? mealLabel;
+  // 나만 보기 글인지 (JM-140). 글쓴 회원에게만 오는 글이다. 웹 상세처럼 조회수 대신 "나만 보기"를 보이고, 좋아요와 댓글을 두지 않는다
+  // (서버가 나만 보기 글의 좋아요와 댓글에 404로 답한다)
+  final bool privatePost;
   // AI 분석 결과. 분석 기록이 없는 옛날 글은 null
   final Analysis? analysis;
 
@@ -195,6 +218,8 @@ class PostDetail {
       likeCount: (json['likeCount'] as num?)?.toInt(),
       passwordPost: json['passwordPost'] as bool? ?? false,
       mine: json['mine'] as bool? ?? false,
+      mealLabel: json['mealLabel'] as String?,
+      privatePost: json['privatePost'] as bool? ?? false,
       analysis: analysis == null ? null : Analysis.fromJson(analysis),
     );
   }
@@ -920,5 +945,274 @@ class FeedbackInput {
       'nickname': nickname,
       'password': password,
     };
+  }
+}
+
+// GET /api/me/days의 답: 내 기록의 하루 (JM-140). 웹의 내 기록(member/my-days.jsp)에 보이는 값이다
+// 칼로리와 g은 서버가 웹 화면처럼 반올림한 정수로 보낸다. 앱은 세 자리마다 쉼표만 찍는다 (formatCount)
+class MyDay {
+  MyDay({
+    required this.day,
+    required this.dayLabel,
+    required this.today,
+    required this.previousDay,
+    required this.nextDay,
+    required this.totalKcal,
+    required this.carbsG,
+    required this.proteinG,
+    required this.fatG,
+    required this.carbsPercent,
+    required this.proteinPercent,
+    required this.fatPercent,
+    required this.aiCount,
+    required this.uncountedCount,
+    required this.meals,
+    required this.compare,
+    required this.targetName,
+    required this.comp,
+    required this.bodyHint,
+    required this.hasBody,
+  });
+
+  // 보는 날 ("2026-12-09"). 날짜를 옮길 때 서버에 보내는 값과 같은 모양이다
+  final String day;
+  // 화면에 보이는 날 ("12월 9일 (수)")
+  final String dayLabel;
+  // 먹은 날로 치는 오늘인지 (새벽 5시 전이면 어제가 오늘이다). 오늘이면 날짜 뒤에 "오늘"이 붙고 다음 날로 갈 수 없다
+  final bool today;
+  // 전날 ("2026-12-08")
+  final String previousDay;
+  // 다음 날. 오늘이면 null
+  final String? nextDay;
+  // 더한 칼로리와 탄단지 g
+  final int totalKcal;
+  final int carbsG;
+  final int proteinG;
+  final int fatG;
+  // 탄단지를 에너지(1 g에 4, 4, 9 kcal)로 바꾼 비율 (%)
+  final int carbsPercent;
+  final int proteinPercent;
+  final int fatPercent;
+  // 더한 글 가운데 확정하지 않아 AI의 첫 답으로 더한 글 수
+  final int aiCount;
+  // 더하지 못한 글 수 (분석 중이거나 음식으로 보지 않은 글)
+  final int uncountedCount;
+  // 끼니별 묶음 (글이 있는 끼니만, 아침, 점심, 저녁, 야식, 간식 차례). 비어 있으면 그날 먹은 기록이 없다
+  final List<MyMeal> meals;
+  // 권장량과 견준 것. 몸 정보로 권장량을 구하지 못하면 null
+  final DayCompare? compare;
+  // 권장량의 이름 ("권장량" 또는 "감량 목표"). 기록이 없는 날의 "하루 권장량 2,300 kcal"에 쓴다. 권장량이 없으면 null
+  final String? targetName;
+  // 체성분 기준 줄 (측정이 없거나 권장량이 없으면 null)
+  final CompLine? comp;
+  // 몸 정보 안내 한 줄 (무엇을 넣으면 되는지). 몸 정보를 다 넣었으면 null
+  final String? bodyHint;
+  // 몸 정보가 있는지 (안내 뒤의 링크가 "몸 정보 고치기"인지 "몸 정보 넣기"인지)
+  final bool hasBody;
+
+  factory MyDay.fromJson(Map<String, dynamic> json) {
+    final meals = json['meals'] as List<dynamic>;
+    final compare = json['compare'] as Map<String, dynamic>?;
+    final comp = json['comp'] as Map<String, dynamic>?;
+    return MyDay(
+      day: json['day'] as String,
+      dayLabel: json['dayLabel'] as String,
+      today: json['today'] as bool,
+      previousDay: json['previousDay'] as String,
+      nextDay: json['nextDay'] as String?,
+      totalKcal: (json['totalKcal'] as num).toInt(),
+      carbsG: (json['carbsG'] as num).toInt(),
+      proteinG: (json['proteinG'] as num).toInt(),
+      fatG: (json['fatG'] as num).toInt(),
+      carbsPercent: (json['carbsPercent'] as num).toInt(),
+      proteinPercent: (json['proteinPercent'] as num).toInt(),
+      fatPercent: (json['fatPercent'] as num).toInt(),
+      aiCount: (json['aiCount'] as num).toInt(),
+      uncountedCount: (json['uncountedCount'] as num).toInt(),
+      meals: meals
+          .map((meal) => MyMeal.fromJson(meal as Map<String, dynamic>))
+          .toList(),
+      compare: compare == null ? null : DayCompare.fromJson(compare),
+      targetName: json['targetName'] as String?,
+      comp: comp == null ? null : CompLine.fromJson(comp),
+      bodyHint: json['bodyHint'] as String?,
+      hasBody: json['hasBody'] as bool,
+    );
+  }
+}
+
+// 내 기록의 끼니 하나: 끼니 이름 ("아침"), 이 끼니에서 더한 칼로리, 그 끼니의 글 (올린 차례)
+class MyMeal {
+  MyMeal({required this.label, required this.kcal, required this.items});
+
+  final String label;
+  final int kcal;
+  final List<MyDayItem> items;
+
+  factory MyMeal.fromJson(Map<String, dynamic> json) {
+    final items = json['items'] as List<dynamic>;
+    return MyMeal(
+      label: json['label'] as String,
+      kcal: (json['kcal'] as num).toInt(),
+      items: items
+          .map((item) => MyDayItem.fromJson(item as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+// 내 기록의 글 하나
+class MyDayItem {
+  MyDayItem({
+    required this.postId,
+    required this.thumbnailPath,
+    required this.photoHeld,
+    required this.kcal,
+    required this.shownBy,
+    required this.note,
+    required this.privatePost,
+  });
+
+  final int postId;
+  // 썸네일의 경로 (/images/파일이름). 사진을 가린 글(JM-80)은 null이고 photoHeld가 true다
+  final String? thumbnailPath;
+  final bool photoHeld;
+  // 더한 칼로리. 더하지 못한 글은 null이고 그 까닭이 note에 있다
+  final int? kcal;
+  // "REAL"(확정한 값) 또는 "AI"(AI의 첫 답). 더하지 못한 글은 null
+  final String? shownBy;
+  // 더하지 못한 까닭 ("분석 중", "음식이 아님" 등)
+  final String? note;
+  final bool privatePost;
+
+  factory MyDayItem.fromJson(Map<String, dynamic> json) {
+    return MyDayItem(
+      postId: (json['postId'] as num).toInt(),
+      thumbnailPath: json['thumbnailPath'] as String?,
+      photoHeld: json['photoHeld'] as bool,
+      kcal: (json['kcal'] as num?)?.toInt(),
+      shownBy: json['shownBy'] as String?,
+      note: json['note'] as String?,
+      privatePost: json['privatePost'] as bool,
+    );
+  }
+}
+
+// 하루를 권장량과 견준 것 (서버의 DayCompare 그대로, 웹의 내 기록과 같은 값)
+class DayCompare {
+  DayCompare({
+    required this.counted,
+    required this.eatenKcal,
+    required this.targetKcal,
+    required this.kcalPercent,
+    required this.kcalBar,
+    required this.kcalStatus,
+    required this.kcalLine,
+    required this.macros,
+    required this.lackLine,
+  });
+
+  // 더한 글이 하나라도 있는지. 없으면 탄단지 줄을 그리지 않는다
+  final bool counted;
+  // 먹은 칼로리와 권장 칼로리 (반올림한 정수)
+  final int eatenKcal;
+  final int targetKcal;
+  // 먹은 칼로리가 권장의 몇 %인지와 막대의 너비 (0 ~ 100)
+  final int kcalPercent;
+  final int kcalBar;
+  // 지난 날의 한 마디 ("적어요", "알맞아요", "많아요"). 오늘은 null
+  final String? kcalStatus;
+  // 칼로리 아래 안내 한 줄 ("목표까지 1,500 kcal 남았어요" 등). 없으면 null
+  final String? kcalLine;
+  // 탄수화물, 단백질, 지방 차례의 줄
+  final List<MacroRow> macros;
+  // 오늘 지금까지 모자란 것 한 줄. 없으면 null
+  final String? lackLine;
+
+  factory DayCompare.fromJson(Map<String, dynamic> json) {
+    final macros = json['macros'] as List<dynamic>;
+    return DayCompare(
+      counted: json['counted'] as bool,
+      eatenKcal: (json['eatenKcal'] as num).toInt(),
+      targetKcal: (json['targetKcal'] as num).toInt(),
+      kcalPercent: (json['kcalPercent'] as num).toInt(),
+      kcalBar: (json['kcalBar'] as num).toInt(),
+      kcalStatus: json['kcalStatus'] as String?,
+      kcalLine: json['kcalLine'] as String?,
+      macros: macros
+          .map((row) => MacroRow.fromJson(row as Map<String, dynamic>))
+          .toList(),
+      lackLine: json['lackLine'] as String?,
+    );
+  }
+}
+
+// 탄단지 줄 하나: 먹은 g과 에너지 비율, 권장 범위(에너지적정비율), 띠 위의 점 자리, 한 마디, 권장 g
+class MacroRow {
+  MacroRow({
+    required this.name,
+    required this.grams,
+    required this.percent,
+    required this.from,
+    required this.to,
+    required this.dot,
+    required this.status,
+    required this.gramTarget,
+    required this.lacking,
+  });
+
+  // "탄수화물", "단백질", "지방"
+  final String name;
+  final int grams;
+  // 먹은 탄단지 에너지 가운데 이것의 비율 (%)
+  final int percent;
+  // 권장 범위 (%): from ~ to
+  final int from;
+  final int to;
+  // 띠 위의 점 자리 (0 ~ 100)
+  final int dot;
+  // 지난 날의 한 마디 ("적어요", "알맞아요", "많아요"). 오늘은 null
+  final String? status;
+  // 권장 g ("130 g 이상"). 지방은 없어 null
+  final String? gramTarget;
+  // 권장 g보다 모자란지 (지난 날만). true면 "부족해요"
+  final bool lacking;
+
+  factory MacroRow.fromJson(Map<String, dynamic> json) {
+    return MacroRow(
+      name: json['name'] as String,
+      grams: (json['grams'] as num).toInt(),
+      percent: (json['percent'] as num).toInt(),
+      from: (json['from'] as num).toInt(),
+      to: (json['to'] as num).toInt(),
+      dot: (json['dot'] as num).toInt(),
+      status: json['status'] as String?,
+      gramTarget: json['gramTarget'] as String?,
+      lacking: json['lacking'] as bool,
+    );
+  }
+}
+
+// 체성분 기준 줄 (JM-118): 체성분 기준 하루 칼로리, 먹은 칼로리가 그 몇 %인지, 막대의 너비 (0 ~ 100), 쓴 측정의 날 ("12월 7일")
+class CompLine {
+  CompLine({
+    required this.kcal,
+    required this.percent,
+    required this.bar,
+    required this.measuredLabel,
+  });
+
+  final int kcal;
+  final int percent;
+  final int bar;
+  final String measuredLabel;
+
+  factory CompLine.fromJson(Map<String, dynamic> json) {
+    return CompLine(
+      kcal: (json['kcal'] as num).toInt(),
+      percent: (json['percent'] as num).toInt(),
+      bar: (json['bar'] as num).toInt(),
+      measuredLabel: json['measuredLabel'] as String,
+    );
   }
 }

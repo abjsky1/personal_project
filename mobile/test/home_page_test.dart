@@ -191,6 +191,38 @@ void main() {
     },
   );
 
+  testWidgets('로그인했으면 마이페이지 탭에 돌아올 때마다 내 글을 조용히 다시 받는다 (JM-140)', (
+    tester,
+  ) async {
+    const myPostsKey = 'GET /api/me/posts?page=1';
+    final server = serverWithBoards();
+    server.answerJson(myPostsKey, feedPageJson([feedPostJson(12)]));
+    server.answerJson('GET /api/me/posts?page=2', feedPageJson([], page: 2));
+    final api = ApiClient(
+      baseUrl: 'https://test',
+      client: server.client(),
+      session: LoginSession(
+        user: LoginUser(token: 'a' * 64, nickname: '앱회원'),
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HomePage(api: api, picker: FakePicker()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    int myPosts() => server.received.where((key) => key == myPostsKey).length;
+    expect(myPosts(), 0);
+
+    await tapTab(tester, '마이페이지');
+    expect(myPosts(), 1);
+    expect(find.text('찍먹러12'), findsOneWidget);
+    await tapTab(tester, '피드');
+    expect(myPosts(), 1);
+    await tapTab(tester, '마이페이지');
+    expect(myPosts(), 2);
+  });
+
   testWidgets('안드로이드의 뒤로 단추: 공지 탭이면 피드 탭으로 가고, 피드 탭에서는 막지 않는다 (앱이 닫힌다)', (
     tester,
   ) async {

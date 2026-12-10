@@ -22,6 +22,9 @@ import backend.post.model.entity.Post;
 //   (회원의 글은 웹에서 로그인해 고치고, 비워진 글은 누구도 고칠 수 없다. 웹 상세도 이 글들에는 비밀번호 칸을 보이지 않는다)
 // mine: 앱에 로그인한 회원이 보는 자기 글인지 (JM-136. 앱이 머리글 Authorization: Bearer로 로그인 값을 실었을 때만 true).
 //   앱은 이 글에 메모 수정, 글 삭제, 칼로리 확정 칸을 비밀번호 칸 없이 보인다 (웹 상세에서 로그인한 글쓴이가 보는 것과 같다)
+// mealLabel: 끼니 이름 ("저녁", JM-140). 회원의 글에만 있고 비회원의 글은 null이다 (웹 상세의 닉네임 줄에 있는 끼니와 같은 값)
+// privatePost: 나만 보기 글인지 (JM-140). 글쓴 회원에게만 오는 값이다 (남에게는 404). 웹 상세처럼 앱도 이 글에는 좋아요와 댓글을 두지 않는다
+//   (서버도 나만 보기 글의 좋아요, 댓글, 앱 조회 기록에 404로 답한다)
 // analysis: 분석 결과. 분석 기록이 없는 옛날 글은 null
 // 보내지 않는 값 (기획서 19.2): 비밀번호 해시, 위치(글과 다른 표에 있다), 사진의 촬영 시각, 분석의 내부 값(모델, 토큰, 걸린 시간, 오류 내용)
 public record AppPostDetail(
@@ -35,6 +38,8 @@ public record AppPostDetail(
         int likeCount ,
         boolean passwordPost ,
         boolean mine ,
+        String mealLabel ,
+        boolean privatePost ,
         Analysis analysis) {
 
     // 분석 결과: 웹 상세 화면과 같은 값이다 (FoodAnalysisService.getView)
@@ -92,6 +97,8 @@ public record AppPostDetail(
                 post.getLikeCount() ,
                 post.hasPassword() ,
                 mine ,
+                post.getMeal() == null ? null : post.getMeal().getLabel() ,
+                post.isPrivate() ,
                 analysis == null ? null : Analysis.of(analysis , post.hasPassword() || mine));
     }
 }

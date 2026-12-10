@@ -856,12 +856,18 @@ class FeedCard extends StatelessWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 1. 사진: 정사각형, 모서리를 둥글게 (가린 사진은 안내 글)
+              // 1. 사진: 정사각형, 모서리를 둥글게 (가린 사진은 안내 글). 왼쪽 아래에 나만 보기와 끼니 (JM-140, _marks)
               AspectRatio(
                 aspectRatio: 1,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: _photo(),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: _photo(),
+                    ),
+                    if (_markTexts().isNotEmpty) _marks(context),
+                  ],
                 ),
               ),
               const SizedBox(height: 6),
@@ -910,25 +916,69 @@ class FeedCard extends StatelessWidget {
       right: 4,
       child: Align(
         alignment: Alignment.topRight,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-          decoration: BoxDecoration(
-            color: AppColors.whenBack,
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Text(
-            formatCardWhen(post.createdAt, now),
-            semanticsLabel: speakCardWhen(post.createdAt, now),
-            textScaler: MediaQuery.textScalerOf(context)
-                .clamp(maxScaleFactor: 1.3),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 10.4,
-              height: 1.4,
-              color: Colors.white,
-            ),
-          ),
+        child: _band(
+          context,
+          formatCardWhen(post.createdAt, now),
+          semanticsLabel: speakCardWhen(post.createdAt, now),
+        ),
+      ),
+    );
+  }
+
+  // 사진의 왼쪽 아래에 얹는 글자 (JM-140): 나만 보기 글이면 "나만 보기", 회원의 글이면 끼니 ("저녁"). 없으면 빈 목록
+  // 나만 보기 글은 내 글에만 나온다 (피드와 검색에는 나만 보기 글이 없다). 끼니는 공개 값이라 피드에도 나온다 (웹 카드와 같다)
+  List<String> _markTexts() {
+    final texts = <String>[];
+    if (post.privatePost) {
+      texts.add('나만 보기');
+    }
+    final meal = post.mealLabel;
+    if (meal != null) {
+      texts.add(meal);
+    }
+    return texts;
+  }
+
+  // 나만 보기와 끼니의 띠 (JM-140). 웹 카드는 나만 보기를 왼쪽 위, 끼니를 오른쪽 위에 얹는다.
+  // 앱 카드는 오른쪽 위에 올린 때의 띠가 있어서 둘을 사진의 왼쪽 아래에 나란히 둔다
+  // 띠가 사진 폭보다 넓으면(글자를 아주 크게 키운 휴대폰) 각 띠의 끝을 …로 줄인다 (Flexible)
+  Widget _marks(BuildContext context) {
+    final texts = _markTexts();
+    return Positioned(
+      left: 4,
+      right: 4,
+      bottom: 4,
+      child: Row(
+        children: [
+          for (var i = 0; i < texts.length; i++) ...[
+            if (i > 0) const SizedBox(width: 3),
+            Flexible(child: _band(context, texts[i])),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // 사진 위에 얹는 작은 띠: 검정 60%에 흰 글자 (올린 때, 나만 보기, 끼니)
+  // 글자 크기는 휴대폰 설정을 따르되 1.3배까지만 키운다: 더 키우면 띠가 사진을 많이 가린다
+  // semanticsLabel: 화면 읽기 프로그램이 읽을 글 (주지 않으면 보이는 글 그대로)
+  Widget _band(BuildContext context, String text, {String? semanticsLabel}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      decoration: BoxDecoration(
+        color: AppColors.whenBack,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        text,
+        semanticsLabel: semanticsLabel,
+        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          fontSize: 10.4,
+          height: 1.4,
+          color: Colors.white,
         ),
       ),
     );
@@ -1011,17 +1061,22 @@ class FeedCard extends StatelessWidget {
 
   // 가린 사진이면 안내, 아니면 썸네일
   // 안내 글은 위를 28 띄워 올린 때의 띠(1.3배 글자에서 높이 21쯤, 위에서 4) 아래에서 시작한다. 띠가 글을 가리지 않는다
+  // 왼쪽 아래에 나만 보기나 끼니의 띠가 있으면 아래도 28 띄운다 (JM-140)
   Widget _photo() {
     final path = post.thumbnailPath;
     if (post.photoHeld || path == null) {
-      return const HeldPhoto(
+      return HeldPhoto(
         fontSize: 11.2,
         padding: 6,
         topPadding: 28,
+        bottomPadding: _markTexts().isEmpty ? null : 28,
         background: AppColors.photoBack,
       );
     } else {
-      return CardPhoto(url: api.imageUrl(path));
+      return CardPhoto(
+        url: api.imageUrl(path),
+        headers: api.photoHeaders(post.privatePost),
+      );
     }
   }
 

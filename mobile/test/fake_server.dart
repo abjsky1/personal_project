@@ -171,6 +171,7 @@ http.Response jsonResponse(Object json, {int status = 200}) {
 
 // 글 하나. 바꾸고 싶은 값만 이름을 붙여 넘긴다
 // 좋아요, 댓글, 조회수(likeCount, commentCount, viewCount)는 JM-124에서 더한 칸이다
+// 끼니와 나만 보기(mealLabel, privatePost)는 JM-140에서 더한 칸이다. 비회원의 글은 끼니가 없다 (null)
 Map<String, dynamic> feedPostJson(
   int id, {
   String status = 'DONE',
@@ -180,6 +181,8 @@ Map<String, dynamic> feedPostJson(
   int comments = 0,
   int views = 0,
   String createdAt = '2026-11-28T08:24:58Z',
+  String? meal,
+  bool privatePost = false,
 }) {
   return {
     'id': id,
@@ -192,6 +195,8 @@ Map<String, dynamic> feedPostJson(
     'commentCount': comments,
     'viewCount': views,
     'createdAt': createdAt,
+    'mealLabel': meal,
+    'privatePost': privatePost,
   };
 }
 
@@ -576,4 +581,135 @@ http.Response errorResponse(
     'traceId': 'test',
     'fieldErrors': ?fieldErrors,
   }, status: status);
+}
+
+// 내 기록의 하루 (JM-140, GET /api/me/days). 바꾸고 싶은 값만 이름을 붙여 넘긴다
+// 모양은 서버의 AppMyDay와 같다 (AppMyApiTest가 칸 이름을 본다). 기본은 기록도 몸 정보도 없는 오늘이다
+Map<String, dynamic> myDayJson({
+  String day = '2026-12-10',
+  String dayLabel = '12월 10일 (목)',
+  bool today = true,
+  String previousDay = '2026-12-09',
+  String? nextDay,
+  int totalKcal = 0,
+  List<int> grams = const [0, 0, 0],
+  List<int> percents = const [0, 0, 0],
+  int countedCount = 0,
+  int aiCount = 0,
+  int uncountedCount = 0,
+  List<Map<String, dynamic>> meals = const [],
+  Map<String, dynamic>? compare,
+  String? targetName,
+  Map<String, dynamic>? comp,
+  String? bodyHint = '몸 정보를 넣으면 하루 권장량과 견줘 볼 수 있어요.',
+  bool hasBody = false,
+}) {
+  return {
+    'day': day,
+    'dayLabel': dayLabel,
+    'today': today,
+    'previousDay': previousDay,
+    'nextDay': nextDay,
+    'totalKcal': totalKcal,
+    'carbsG': grams[0],
+    'proteinG': grams[1],
+    'fatG': grams[2],
+    'carbsPercent': percents[0],
+    'proteinPercent': percents[1],
+    'fatPercent': percents[2],
+    'countedCount': countedCount,
+    'aiCount': aiCount,
+    'uncountedCount': uncountedCount,
+    'meals': meals,
+    'compare': compare,
+    'targetName': targetName,
+    'comp': comp,
+    'bodyHint': bodyHint,
+    'hasBody': hasBody,
+  };
+}
+
+// 내 기록의 끼니 하나와 글 하나 (JM-140)
+Map<String, dynamic> myMealJson(
+  String label,
+  int kcal,
+  List<Map<String, dynamic>> items,
+) {
+  return {'label': label, 'kcal': kcal, 'items': items};
+}
+
+// kcal이 없으면 더하지 못한 글이다 (note에 까닭)
+Map<String, dynamic> myItemJson(
+  int postId, {
+  int? kcal,
+  String? shownBy,
+  String? note,
+  bool photoHeld = false,
+  bool privatePost = false,
+}) {
+  return {
+    'postId': postId,
+    'thumbnailPath': photoHeld ? null : '/images/thumb-$postId.jpg',
+    'photoHeld': photoHeld,
+    'kcal': kcal,
+    'shownBy': shownBy,
+    'note': note,
+    'privatePost': privatePost,
+  };
+}
+
+// 권장량과 견준 것 (서버의 DayCompare). 기본은 AppMyApiTest의 감량 목표 오늘과 같은 값이다:
+// 2,000 kcal 목표에 점심 500 kcal (탄수화물 60 g, 단백질 30 g, 지방 15 g)
+Map<String, dynamic> dayCompareJson({
+  bool counted = true,
+  int eaten = 500,
+  int target = 2000,
+  int percent = 25,
+  int bar = 25,
+  String? status,
+  String? kcalLine = '목표까지 1,500 kcal 남았어요',
+  List<Map<String, dynamic>>? macros,
+  String? lackLine = '단백질이 지금까지 30 g, 권장 109 g까지 79 g 남았어요',
+}) {
+  return {
+    'counted': counted,
+    'eatenKcal': eaten,
+    'targetKcal': target,
+    'kcalPercent': percent,
+    'kcalBar': bar,
+    'kcalStatus': status,
+    'kcalLine': kcalLine,
+    'macros':
+        macros ??
+        [
+          macroRowJson('탄수화물', 60, 48, 55, 65, gramTarget: '130 g 이상'),
+          macroRowJson('단백질', 30, 24, 10, 22, gramTarget: '109 g 이상'),
+          macroRowJson('지방', 15, 27, 15, 30),
+        ],
+    'lackLine': lackLine,
+  };
+}
+
+// 탄단지 줄 하나 (서버의 DayCompare.MacroRow). 점 자리(dot)는 비율과 같게 둔다
+Map<String, dynamic> macroRowJson(
+  String name,
+  int grams,
+  int percent,
+  int from,
+  int to, {
+  String? status,
+  String? gramTarget,
+  bool lacking = false,
+}) {
+  return {
+    'name': name,
+    'grams': grams,
+    'percent': percent,
+    'from': from,
+    'to': to,
+    'dot': percent,
+    'status': status,
+    'gramTarget': gramTarget,
+    'lacking': lacking,
+  };
 }

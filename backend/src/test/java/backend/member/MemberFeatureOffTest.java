@@ -86,6 +86,9 @@ class MemberFeatureOffTest {
                 .andExpect(status().isNotFound());
         mockMvc.perform(post("/api/logout").header(HttpHeaders.AUTHORIZATION , "Bearer " + token)).andExpect(status().isNotFound());
         mockMvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION , "Bearer " + token)).andExpect(status().isNotFound());
+        // 앱의 내 글과 내 기록도 없는 주소다 (JM-140)
+        mockMvc.perform(get("/api/me/posts").header(HttpHeaders.AUTHORIZATION , "Bearer " + token)).andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/me/days").header(HttpHeaders.AUTHORIZATION , "Bearer " + token)).andExpect(status().isNotFound());
         mockMvc.perform(multipart("/api/posts").header(HttpHeaders.AUTHORIZATION , "Bearer " + token))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("LOGIN_EXPIRED"));
     }

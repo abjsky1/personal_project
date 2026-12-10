@@ -88,7 +88,7 @@ class _HomePageState extends State<HomePage> {
                 ? FeedbackListPage(api: widget.api)
                 : const SizedBox.shrink(),
             _opened.contains(3)
-                ? MyPage(api: widget.api)
+                ? MyPage(api: widget.api, active: _tab == 3)
                 : const SizedBox.shrink(),
           ],
         ),
