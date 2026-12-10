@@ -1,5 +1,6 @@
 package backend.post.model.dto;
 
+import backend.common.web.FormText;
 import jakarta.validation.constraints.Size;
 
 // 글 상세의 "메모 수정" 칸에서 보낸 값을 받는 클래스 (JM-53, 지인 피드백 7번)
@@ -23,8 +24,9 @@ public class PostMemoForm {
         return memo;
     }
 
+    // 웹 폼의 줄바꿈(CR LF)을 앱과 같은 LF 한 글자로 맞춘 뒤 300자를 센다 (JM-139, FormText.oneCharLineBreaks)
     public void setMemo(String memo){
-        this.memo = memo;
+        this.memo = FormText.oneCharLineBreaks(memo);
     }
 
     public String getPassword(){

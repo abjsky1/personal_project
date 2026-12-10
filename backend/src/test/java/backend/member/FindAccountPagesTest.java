@@ -352,7 +352,9 @@ class FindAccountPagesTest {
         moveReset(ticket , "code_sent_at" , Duration.ofSeconds(61));
         resend(ip , ticket).andExpect(flash().attribute("codeNotice" , "메일을 다시 보냈어요. 앞에 받은 코드는 쓸 수 없어요."));
         Cookie verified = confirmed(ticket , sentPasswordCodes("jmtest46@example.com" , 2));
-        moveReset(verified , "verified_at" , Duration.ofMinutes(10));
+        // 꼭 10분이 아니라 10분 1초를 옮긴다: 다른 단계(61초, 11분)처럼 경계를 비켜 가서 작은 시계 흔들림에 갈리지 않게 (JM-139)
+        // 찾은 문제 2026-12-10-find-password-test-failed-once: 꼭 10분을 옮겼을 때 전체 테스트에서 한 번 실패했다
+        moveReset(verified , "verified_at" , Duration.ofMinutes(10).plusSeconds(1));
 
         MvcResult expired = mockMvc.perform(get("/find/password/new").cookie(verified)).andExpect(redirectedUrl("/find/password"))
                 .andExpect(flash().attribute("findError" , "코드를 확인한 지 10분이 지났어요. 처음부터 다시 해 주세요.")).andReturn();
@@ -532,9 +534,11 @@ class FindAccountPagesTest {
     }
 
     // 이 찾기의 시각 칸 하나를 과거로 옮긴다
+    // 바뀐 줄이 꼭 1줄인지 본다: 옮길 줄을 찾지 못하면(0줄) 뒤의 단계가 아니라 여기서 실패하게 (JM-139)
     private void moveReset(Cookie ticket , String column , Duration back){
-        jdbcTemplate.update("UPDATE password_resets SET " + column + " = " + column + " - INTERVAL ? SECOND WHERE ticket_hash = ?" ,
+        int moved = jdbcTemplate.update("UPDATE password_resets SET " + column + " = " + column + " - INTERVAL ? SECOND WHERE ticket_hash = ?" ,
                 back.toSeconds() , MemberTokens.sha256(ticket.getValue()));
+        assertThat(moved).as("옮긴 줄 수 (" + column + ")").isOne();
         entityManager.clear();
     }
 

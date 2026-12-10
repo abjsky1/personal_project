@@ -17,7 +17,10 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.validation.BindingResult;
+import org.springframework.validation.FieldError;
 
 import backend.common.error.ErrorCode;
 import backend.feedback.model.dto.FeedbackDetail;
@@ -86,6 +89,47 @@ class FeedbackControllerTest {
                 .andExpect(model().attributeHasFieldErrors("form" , "title"));
 
         assertThat(feedbackRepository.count()).isEqualTo(before);
+    }
+
+    @Test
+    void 보이는_글자가_없는_제목과_내용은_저장하지_않고_칸마다_메시지를_한_번_보여준다() throws Exception{
+        long before = feedbackRepository.count();
+
+        // 폭 없는 빈칸과 줄이 안 바뀌는 빈칸만 든 제목, 한글 채움 글자만 든 내용 (JM-139, 전에는 빈 제목과 빈 내용으로 저장됐다)
+        BindingResult invisible = errorsOf(post("/feedback")
+                .param("title" , "\u200b\u00a0")
+                .param("content" , "\u3164")
+                .param("nickname" , "사용자")
+                .param("password" , "1234"));
+        assertThat(invisible.getFieldErrors("title")).extracting(FieldError::getDefaultMessage).containsExactly("제목을 입력해 주세요.");
+        assertThat(invisible.getFieldErrors("content")).extracting(FieldError::getDefaultMessage).containsExactly("내용을 입력해 주세요.");
+
+        // 빈칸만 든 칸도 문구가 한 번만 나온다 (빈칸 검사와 보이는 글자 검사가 겹치지 않는다)
+        BindingResult blank = errorsOf(post("/feedback")
+                .param("title" , "   ")
+                .param("content" , " \r\n ")
+                .param("nickname" , "사용자")
+                .param("password" , "1234"));
+        assertThat(blank.getFieldErrors("title")).extracting(FieldError::getDefaultMessage).containsExactly("제목을 입력해 주세요.");
+        assertThat(blank.getFieldErrors("content")).extracting(FieldError::getDefaultMessage).containsExactly("내용을 입력해 주세요.");
+
+        assertThat(feedbackRepository.count()).isEqualTo(before);
+    }
+
+    @Test
+    void 내용의_줄바꿈은_한_글자로_세어_2000자_안이면_남고_LF로_저장한다() throws Exception{
+        // 브라우저는 칸의 줄바꿈을 CR LF로 보낸다. 글자 1,990과 줄바꿈 10은 보내는 글자로 2,010자, 줄바꿈을 한 글자로 세면 2,000자 (JM-139)
+        mockMvc.perform(post("/feedback")
+                .param("title" , "줄바꿈")
+                .param("content" , ("가".repeat(199) + "\r\n").repeat(10))
+                .param("nickname" , "사용자")
+                .param("password" , "1234"))
+                .andExpect(status().is3xxRedirection());
+
+        Feedback saved = latest();
+        assertThat(saved.getTitle()).isEqualTo("줄바꿈");
+        // CR은 남지 않는다. 마지막 줄바꿈은 앞뒤 빈칸을 떼며 빠진다 (1,999자)
+        assertThat(saved.getContent()).doesNotContain("\r").hasSize(1999).startsWith("가".repeat(199) + "\n가");
     }
 
     @Test
@@ -252,5 +296,14 @@ class FeedbackControllerTest {
 
     private Feedback latest(){
         return feedbackRepository.findAll(Sort.by(Sort.Direction.DESC , "id")).get(0);
+    }
+
+    // 피드백 쓰기를 보내고, 검사에 걸려 작성 화면으로 돌아왔는지 본 뒤 칸마다의 검사 결과(BindingResult)를 꺼낸다
+    private BindingResult errorsOf(MockHttpServletRequestBuilder request) throws Exception{
+        MvcResult result = mockMvc.perform(request)
+                .andExpect(status().isOk())
+                .andExpect(view().name("feedback/new"))
+                .andReturn();
+        return (BindingResult) result.getModelAndView().getModel().get(BindingResult.MODEL_KEY_PREFIX + "form");
     }
 }

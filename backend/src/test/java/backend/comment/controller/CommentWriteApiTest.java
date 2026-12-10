@@ -188,6 +188,28 @@ class CommentWriteApiTest {
     }
 
     @Test
+    void 보이는_글자가_없는_댓글과_답글은_400이고_CR_LF로_보내도_한_글자로_센다() throws Exception{
+        Post post = savePost();
+        Comment parent = saveComment(post , "부모 댓글");
+        long before = commentRepository.count();
+
+        // 폭 없는 빈칸, 한글 채움 글자, 줄이 안 바뀌는 빈칸, 점자 빈칸만 든 내용 (JM-139, 전에는 201로 달렸다)
+        DocumentContext invisible = json(write(post , form("앱러" , PASSWORD , "\u200b\u3164\u00a0")).andExpect(status().isBadRequest()));
+        assertThat(fieldErrors(invisible)).containsExactly(tuple("content" , "댓글 내용을 입력해 주세요."));
+        DocumentContext invisibleReply = json(reply(post , parent , form("앱러" , PASSWORD , "\u2800")).andExpect(status().isBadRequest()));
+        assertThat(fieldErrors(invisibleReply)).containsExactly(tuple("content" , "댓글 내용을 입력해 주세요."));
+        assertThat(commentRepository.count()).isEqualTo(before);
+
+        // 앱은 줄바꿈을 LF로 보내지만, CR LF로 보내도 웹과 같이 한 글자로 센다: 글자 490과 줄바꿈 10은 500자라 달린다
+        DocumentContext created = json(write(post , form("앱러" , PASSWORD , ("a".repeat(49) + "\r\n").repeat(10)))
+                .andExpect(status().isCreated()));
+        entityManager.flush();
+        entityManager.clear();
+        // CR은 남지 않는다. 마지막 줄바꿈은 앞뒤 빈칸을 떼며 빠진다 (499자)
+        assertThat(commentRepository.findById(number(created , "$.id")).orElseThrow().getContent()).doesNotContain("\r").hasSize(499);
+    }
+
+    @Test
     void 회원이_쓰는_닉네임은_400과_웹과_같은_문구이고_저장하지_않는다() throws Exception{
         Post post = savePost();
         Comment parent = saveComment(post , "부모 댓글");

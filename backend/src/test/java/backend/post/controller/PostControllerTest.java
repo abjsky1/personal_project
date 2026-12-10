@@ -527,6 +527,27 @@ class PostControllerTest {
     }
 
     @Test
+    void 메모의_줄바꿈은_한_글자로_세어_300자_안이면_글을_올릴_때와_고칠_때_모두_LF로_저장한다() throws Exception{
+        // 브라우저 칸(maxlength 300)에 다 들어가는 글자 290과 줄바꿈 10. 폼은 줄바꿈을 CR LF로 보내서 보내는 글자는 310자다 (JM-139, 전에는 "300자까지")
+        String memo = ("가".repeat(29) + "\r\n").repeat(10);
+
+        mockMvc.perform(multipart("/posts").file(photo)
+                .param("nickname" , "테스터")
+                .param("password" , "1234")
+                .param("memo" , memo))
+                .andExpect(status().is3xxRedirection());
+        Post uploaded = postRepository.findAll(Sort.by(Sort.Direction.DESC , "id")).get(0);
+        // CR은 남지 않는다. 마지막 줄바꿈은 앞뒤 빈칸을 떼며 빠진다 (299자)
+        assertThat(uploaded.getMemo()).doesNotContain("\r").hasSize(299);
+
+        Post post = savePost("1234" , "점심");
+        mockMvc.perform(post("/posts/" + post.getId() + "/memo").param("memo" , memo).param("password" , "1234"))
+                .andExpect(redirectedUrl("/posts/" + post.getId()))
+                .andExpect(flash().attributeCount(0));
+        assertThat(postRepository.findById(post.getId()).orElseThrow().getMemo()).doesNotContain("\r").hasSize(299);
+    }
+
+    @Test
     void 없는_글이나_지운_글은_메모를_고칠_수_없다() throws Exception{
         Post deleted = savePost("1234" , "점심");
         mockMvc.perform(post("/posts/" + deleted.getId() + "/delete").param("password" , "1234"))
