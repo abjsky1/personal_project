@@ -59,6 +59,8 @@
 					<label class="checkbox"><form:radiobutton path="visibility" value="PRIVATE" /> 나만 보기</label>
 				</fieldset>
 				<p class="hint">나만 보기는 피드와 검색에 나오지 않고 마이페이지의 내 글에서만 보여요. 좋아요와 댓글은 받지 않아요. 올린 뒤에도 글 화면에서 바꿀 수 있어요.</p>
+				<%-- 손으로 만든 요청이 PUBLIC, PRIVATE가 아닌 값을 보냈을 때의 문구 (JM-138). 전에는 문구 자리가 없어 아무 말 없이 이 화면이 다시 나왔다 --%>
+				<form:errors path="visibility" cssClass="error" element="p" />
 			</c:when>
 			<c:otherwise>
 				<%-- form:input path="nickname": name="nickname"인 입력칸. 검사에 걸려 화면이 다시 나올 때 입력했던 값이 그대로 채워진다. --%>
@@ -101,6 +103,8 @@
 			<%-- target="_blank": 새 탭에서 연다 → 쓰던 글이 사라지지 않는다 --%>
 			<a href="/privacy" target="_blank">개인정보처리방침</a>
 		</p>
+		<%-- 손으로 만든 요청이 true, false가 아닌 값을 보냈을 때의 문구 (JM-138). 전에는 문구 자리가 없어 아무 말 없이 이 화면이 다시 나왔다 --%>
+		<form:errors path="locationConsent" cssClass="error" element="p" />
 
 		<button type="submit">올리기</button>
 	</form:form>

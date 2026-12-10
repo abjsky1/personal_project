@@ -56,6 +56,17 @@ public interface PostRepository extends JpaRepository<Post,Long> {
     @Query("update Post p set p.memberId = null , p.eatenOn = null where p.memberId = :memberId")
     int detachMember(@Param("memberId") Long memberId);
 
+    // 글을 지운다 (작성자 삭제와 운영자 삭제, PostService). 아직 살아 있는 글일 때만 상태와 지운 시각을 바꾸고, 바꾼 줄 수를 돌려준다 (JM-138)
+    // 같은 글의 삭제 둘이 겹치면 늦은 쪽은 0줄이다: 먼저 지운 쪽의 상태(누가 지웠는지)와 지운 시각을 덮어쓰지 않는다
+    // (MySQL의 UPDATE는 조건을 가장 최근에 저장된 값으로 본다. 먼저 지운 쪽이 끝나기 전이면 그 줄의 잠금이 풀릴 때까지 기다렸다가 본다)
+    // flushAutomatically: 이 UPDATE 전에, 같은 트랜잭션에서 아직 DB로 보내지 않은 저장(INSERT 등)을 먼저 보낸다 (markTagged와 같다).
+    // 없으면 clearAutomatically가 JPA의 기억을 비우면서 그것을 버린다 (같은 트랜잭션에서 올리고 지운 테스트의 위치 줄이 저장되지 않았다).
+    // 삭제 요청 하나로는 앞에서 저장하는 것이 없어 보낼 것이 없다 (쿼리가 늘지 않는다)
+    @Modifying(flushAutomatically = true , clearAutomatically = true)
+    @Query("update Post p set p.status = :status , p.deletedAt = :deletedAt where p.id = :id and p.status = :active")
+    int markDeleted(@Param("id") Long id , @Param("status") PostStatus status , @Param("deletedAt") Instant deletedAt ,
+            @Param("active") PostStatus active);
+
     // 글쓴 회원이 공개와 나만 보기를 바꾼다 (JM-115, PostService.changeVisibility). 아직 그 회원의 살아 있는 글일 때만 바꾸고, 바꾼 줄 수를 돌려준다
     @Modifying(clearAutomatically = true)
     @Query("update Post p set p.visibility = :visibility where p.id = :id and p.memberId = :memberId and p.status = :active")

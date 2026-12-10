@@ -2,6 +2,7 @@ package backend.common.error;
 
 import java.io.IOException;
 import java.util.Map;
+import java.util.Set;
 
 import org.apache.tomcat.util.http.InvalidParameterException;
 import org.apache.tomcat.util.http.fileupload.FileUploadException;
@@ -21,11 +22,15 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.ModelAndView;
+import org.springframework.web.servlet.View;
+import org.springframework.web.servlet.view.InternalResourceView;
 import org.springframework.web.util.DisconnectedClientHelper;
 import org.springframework.web.util.UrlPathHelper;
 
 import backend.common.logging.TraceIdFilter;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -47,6 +52,12 @@ public class PageExceptionHandler {
 
     // 앱 API 주소의 앞부분. 이 주소들로 온 요청의 오류는 화면 대신 오류 JSON으로 답한다 (JM-130)
     private static final String API_PREFIX = "/api/";
+
+    // JSP가 그리는 요청 방식 (JSP 2.3부터의 규칙). 이 밖의 방식으로 온 요청의 에러 화면은 AnyMethodErrorView로 그린다 (JM-138)
+    private static final Set<String> JSP_METHODS = Set.of("GET" , "POST" , "HEAD");
+
+    // 어느 방식으로 온 요청에도 에러 화면을 그리는 화면 객체 (JM-138, 맨 아래의 클래스). 값을 갖지 않아 하나를 만들어 같이 쓴다
+    private static final View ANY_METHOD_ERROR_VIEW = new AnyMethodErrorView();
 
     // 오류 JSON을 쓰는 변환기 (Spring Boot가 만들어 둔 것. Controller가 JSON으로 답할 때 쓰는 것과 같다)
     private final JsonMapper jsonMapper;
@@ -167,6 +178,12 @@ public class PageExceptionHandler {
                 "status" , status.value() ,
                 "message" , errorCode.getMessage() ,
                 "traceId" , traceId == null ? "" : traceId);
+        // JSP가 그리지 않는 방식(PUT, DELETE, PATCH 등)으로 온 요청은 같은 에러 화면을 AnyMethodErrorView로 그린다 (JM-138, 아래 설명)
+        if(!JSP_METHODS.contains(request.getMethod())){
+            ModelAndView page = new ModelAndView(ANY_METHOD_ERROR_VIEW , model);
+            page.setStatus(status);
+            return page;
+        }
         return new ModelAndView("common/error" , model , status);
     }
 
@@ -190,6 +207,33 @@ public class PageExceptionHandler {
         }catch(IOException | JacksonException e){
             // 쓰다가 연결이 끊긴 것 등. 받을 곳이 없으므로 한 줄만 남긴다
             log.warn("Could not write error JSON: {}" , e.getClass().getSimpleName());
+        }
+    }
+
+    // 어느 방식으로 온 요청에도 에러 화면을 그리는 화면 객체 (JM-138, 찾은 문제 2026-12-08-web-put-delete-whitelabel)
+    // JSP는 GET, POST, HEAD가 아닌 요청을 그리지 않는다 (JSP 2.3부터의 규칙). PUT, DELETE, PATCH로 온 요청을 에러 화면(JSP)으로 넘기면
+    // JSP가 화면 대신 405를 보냈고, 그 405는 Spring Boot의 기본 오류 처리(/error)로 가서 영어로 된 기본 화면(Whitelabel)이나 기본 JSON이 나왔다.
+    // 없는 주소의 404도 JSP의 405로 바뀌었다.
+    // 다만 JSP는 "오류를 보여 주려고 넘어온 요청(ERROR)"은 방식과 상관없이 그린다 (서버가 오류 화면을 보여 줄 때 쓰는 길).
+    // 그래서 그리는 동안만 요청을 그런 요청으로 보이게 감싸서 넘긴다. 에러 화면은 상태, 문구, traceId만 쓰므로 요청 방식과 상관없이 같다
+    // View: Controller가 돌려준 화면 이름 대신 쓸 수 있는, 화면을 직접 그리는 객체 (render 하나만 있다)
+    private static final class AnyMethodErrorView implements View {
+
+        // 에러 화면 JSP. Controller가 돌려주는 화면 이름 "common/error"와 같은 파일이다 (application.properties의 spring.mvc.view.prefix, suffix)
+        // InternalResourceView: 서버 안의 JSP로 넘겨(forward) 그리게 하는 Spring의 화면 객체
+        private final View jsp = new InternalResourceView("/WEB-INF/views/common/error.jsp");
+
+        @Override
+        public void render(Map<String,?> model , HttpServletRequest request , HttpServletResponse response) throws Exception{
+            // HttpServletRequestWrapper: 요청 객체를 감싸 일부 메서드만 바꾸는 서블릿의 도구 (나머지는 원래 요청에 그대로 묻는다)
+            // 이름 없는 클래스(익명 클래스)로 getDispatcherType()만 바꿔, JSP에게 "오류를 보여 주려고 넘어온 요청"으로 보이게 한다
+            HttpServletRequest asErrorDispatch = new HttpServletRequestWrapper(request) {
+                @Override
+                public DispatcherType getDispatcherType(){
+                    return DispatcherType.ERROR;
+                }
+            };
+            jsp.render(model , asErrorDispatch , response);
         }
     }
 }

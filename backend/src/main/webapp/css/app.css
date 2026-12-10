@@ -869,10 +869,13 @@ button.danger {
 	min-width: 0;
 }
 
+/* overflow-wrap: anywhere: 띄어쓰기 없는 긴 제목(같은 글자를 이어 쓴 것, 긴 주소)도 줄을 바꾼다.
+   없으면 휴대폰에서 목록이 옆으로 밀렸다 (JM-138, 찾은 문제 2026-12-09-feedback-title-overflow. 검색어 줄과 같은 방법) */
 .feedback-list .list-main > a {
 	color: inherit;
 	font-weight: 600;
 	text-decoration: none;
+	overflow-wrap: anywhere;
 }
 
 .feedback-list .meta {
@@ -922,9 +925,11 @@ button.danger {
 	max-width: 760px;
 }
 
+/* 상세의 제목도 목록과 같이 긴 낱말을 줄 안에서 끊는다 (JM-138) */
 .feedback-title {
 	margin: 8px 0 0;
 	font-size: 1.3rem;
+	overflow-wrap: anywhere;
 }
 
 .feedback-content {
