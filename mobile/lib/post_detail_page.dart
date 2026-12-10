@@ -157,10 +157,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
       });
       widget.onLoaded?.call(post);
       // 2. 처음 받았으면 앱 조회 기록을 보낸다. 기다리지 않는다 (실패해도 화면과 상관없다)
-      //    방금 올린 글이면 보내지 않는다 (recordView)
+      //    방금 올린 글이면 보내지 않는다 (recordView). 나만 보기 글도 보내지 않는다 (JM-140 PR 전 검토:
+      //    조회수를 보이지 않는 글이라 서버가 404로 답한다)
       if (!_viewSent) {
         _viewSent = true;
-        if (widget.recordView) {
+        if (widget.recordView && !post.privatePost) {
           widget.api.sendAppView(widget.postId);
         }
       }
@@ -175,6 +176,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
       // 3. 없는 글이나 지운 글(404)이면 보던 글이 있어도 안내 화면으로 바꾸고 피드에서 그 카드를 뺀다 (JM-135)
       //    다른 기기나 웹에서 지운 글을 당겨서 새로 고쳤을 때. 전에는 지운 글을 그대로 두고 "새로 고치지 못했어요."만 알렸다
       if (error is ApiException && error.notFound) {
+        // 로그인한 채 받은 404는 로그인이 끝나 내 나만 보기 글을 손님으로 읽은 것일 수 있다 (읽기는 끝난 로그인 값을 손님으로 본다).
+        // 로그인을 서버에 다시 물어, 끝났으면 휴대폰의 로그인을 지운다: 마이페이지가 "로그인이 끝났어요"와 로그인 칸으로 바뀐다
+        // (JM-140 PR 전 검토. 묻지 않으면 다음 회원 요청까지 로그인한 모양으로 남는다)
+        if (widget.api.session.token != null) {
+          unawaited(widget.api.checkLogin());
+        }
         _gone();
         return true;
       }
@@ -350,10 +357,15 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   // 위에서 당기면 글과 댓글 첫 쪽을 함께 다시 받는다 (JM-128)
   // 하나라도 받지 못하면 보던 것을 그대로 두고 한 번만 알린다
+  // 나만 보기 글(JM-140)은 댓글 칸이 없고 서버가 댓글을 404로 답해서, 댓글을 받지 못한 것은 알리지 않는다.
+  // 나만 보기인지는 새로 받은 글로 가른다 (PR 전 검토): 그사이 공개로 바뀐 글은 댓글을 새로 받아 보이고,
+  // 나만 보기로 바뀐 글은 "새로 고치지 못했어요"를 띄우지 않는다
   Future<void> _refresh() async {
     final results = await Future.wait([_load(), _loadComments()]);
+    final postLoaded = results[0];
+    final commentsLoaded = results[1] || (_post?.privatePost ?? false);
     // 글이 없어졌으면(_post가 null) 안내 화면이 알린다 (JM-135)
-    if (!mounted || _post == null || !results.contains(false)) {
+    if (!mounted || _post == null || (postLoaded && commentsLoaded)) {
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
@@ -1022,11 +1034,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
         children: [
           // 1. 사진 (가린 사진은 안내 글)
           _photo(post),
-          // 2. 닉네임 줄: 닉네임(굵게), 올린 시각, 조회수
+          // 2. 닉네임 줄: 닉네임(굵게), 올린 시각, 끼니, 조회수 (나만 보기 글은 조회수 대신 "나만 보기", JM-140, 웹 상세와 같다)
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Wrap(
               spacing: 8,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
                   post.nickname,
@@ -1040,10 +1054,17 @@ class _PostDetailPageState extends State<PostDetailPage> {
                   formatDetailTime(post.createdAt),
                   style: const TextStyle(fontSize: 14.4, color: AppColors.gray),
                 ),
-                Text(
-                  '조회 ${post.viewCount}',
-                  style: const TextStyle(fontSize: 14.4, color: AppColors.gray),
-                ),
+                if (post.mealLabel != null) GrayTag(post.mealLabel!),
+                if (post.privatePost)
+                  const GrayTag('나만 보기')
+                else
+                  Text(
+                    '조회 ${post.viewCount}',
+                    style: const TextStyle(
+                      fontSize: 14.4,
+                      color: AppColors.gray,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -1095,27 +1116,30 @@ class _PostDetailPageState extends State<PostDetailPage> {
                     ),
             ),
           // 5. 좋아요 단추 (웹처럼 분석 칸 아래). 이미 눌렀거나 보내는 중이면 누를 수 없다
-          LikeButton(
-            count: _likeCount,
-            liked: _liked == true,
-            onPressed: _liked == false && !_liking ? _like : null,
-          ),
+          //    나만 보기 글에는 좋아요와 댓글이 없다 (JM-140, 웹 상세와 같다. 서버도 404로 답한다)
+          if (!post.privatePost)
+            LikeButton(
+              count: _likeCount,
+              liked: _liked == true,
+              onPressed: _liked == false && !_liking ? _like : null,
+            ),
           // 6. 댓글과 쓰기 칸 (JM-128, JM-129, 웹처럼 좋아요 단추 아래)
           // key: 위의 메모가 새로 생기거나 없어져 자리가 바뀌어도 쓰던 칸을 잃지 않고 같은 칸으로 찾게 한다
-          CommentSection(
-            key: const ValueKey('comments'),
-            comments: _comments,
-            totalCount: _commentTotal,
-            failed: _commentsFailed,
-            hasMore: _commentCursor != null,
-            loadingMore: _loadingMoreComments,
-            moreFailed: _moreCommentsFailed,
-            onRetry: _retryComments,
-            onMore: _loadMoreComments,
-            onWrite: _writeComment,
-            onReply: _writeReply,
-            onDelete: _deleteComment,
-          ),
+          if (!post.privatePost)
+            CommentSection(
+              key: const ValueKey('comments'),
+              comments: _comments,
+              totalCount: _commentTotal,
+              failed: _commentsFailed,
+              hasMore: _commentCursor != null,
+              loadingMore: _loadingMoreComments,
+              moreFailed: _moreCommentsFailed,
+              onRetry: _retryComments,
+              onMore: _loadMoreComments,
+              onWrite: _writeComment,
+              onReply: _writeReply,
+              onDelete: _deleteComment,
+            ),
         ],
       ),
     );
@@ -1137,7 +1161,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
         ),
       );
     } else {
-      return DetailPhoto(url: widget.api.imageUrl(path));
+      return DetailPhoto(
+        url: widget.api.imageUrl(path),
+        headers: widget.api.photoHeaders(post.privatePost),
+      );
     }
   }
 }

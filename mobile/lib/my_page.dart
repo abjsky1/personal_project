@@ -6,42 +6,125 @@ import 'api_client.dart';
 import 'comment_forms.dart';
 import 'common_widgets.dart';
 import 'login_session.dart';
+import 'my_days_tab.dart';
+import 'my_posts_tab.dart';
 import 'styles.dart';
 
-// 마이페이지 탭 (JM-136). 로그인하지 않았으면 로그인 칸, 로그인했으면 닉네임과 [로그아웃]
+// 마이페이지 탭 (JM-136). 로그인하지 않았으면 로그인 칸, 로그인했으면 탭 셋: 내 글 | 내 기록 | 계정 (JM-140)
 // 로그인 칸은 웹의 로그인 화면(member/login.jsp)과 같은 칸, 같은 문구, 같은 차례다.
 // 앱의 로그인은 늘 30일 이어져서 웹의 "로그인 유지 (30일)" 칸 대신 안내 한 줄을 둔다
 // 회원가입, 아이디 찾기, 비밀번호 찾기는 앱 안의 브라우저로 웹 화면을 연다 (앱 안의 가입과 찾기는 뒤의 조각)
 // 로그인 상태(api.session)가 바뀌면 다시 그린다: 로그인, 로그아웃, 다른 화면에서 로그인이 끝난 것을 알았을 때
 // (ListenableBuilder: listenable이 바뀌었다고 알릴 때마다 builder를 다시 부른다)
 class MyPage extends StatelessWidget {
-  const MyPage({super.key, required this.api});
+  const MyPage({super.key, required this.api, this.active = true});
 
   final ApiClient api;
+  // 아래 탭 막대에서 마이페이지 탭이 보이는지 (JM-140). 다른 탭에 갔다가 돌아오면 보이는 탭(내 글이나 내 기록)을 조용히 다시 받는다
+  final bool active;
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('마이페이지')),
-      body: ListenableBuilder(
-        listenable: api.session,
-        builder: (context, child) {
-          final user = api.session.user;
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-            children: [
-              // 웹의 회원 화면 폭(.narrow, 400)을 넘지 않게 가운데에 둔다 (태블릿, 가로 화면)
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 400),
-                  child: user == null
-                      ? LoginForm(api: api)
-                      : _MemberView(api: api, user: user),
+    return ListenableBuilder(
+      listenable: api.session,
+      builder: (context, child) {
+        final user = api.session.user;
+        if (user == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('마이페이지')),
+            body: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+              children: [
+                // 웹의 회원 화면 폭(.narrow, 400)을 넘지 않게 가운데에 둔다 (태블릿, 가로 화면)
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 400),
+                    child: LoginForm(api: api),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           );
-        },
+        }
+        return _MemberTabs(api: api, user: user, active: active);
+      },
+    );
+  }
+}
+
+// 로그인한 회원의 마이페이지 (JM-140): 위 막대 아래에 탭 셋. 웹 마이페이지의 탭(내 글 | 내 기록 | 몸 | 계정)과 같은 차례다
+// 몸은 아직 웹에서 본다 (계정 탭의 안내, 내 기록의 몸 정보 링크). 탭은 눌러서도, 옆으로 밀어서도 바꾼다
+// 고른 탭은 초록 굵은 글자에 초록 밑줄, 나머지는 회색 (웹의 .me-tabs). 위 막대 아래의 옅은 선은 탭 아래로 내려온다
+class _MemberTabs extends StatelessWidget {
+  const _MemberTabs({
+    required this.api,
+    required this.user,
+    required this.active,
+  });
+
+  final ApiClient api;
+  final LoginUser user;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    // DefaultTabController: 아래의 탭 막대(TabBar)와 탭 화면(TabBarView)이 함께 쓰는 "지금 고른 탭"을 들고 있다
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('마이페이지'),
+          bottom: const TabBar(
+            labelColor: AppColors.green,
+            unselectedLabelColor: AppColors.gray,
+            indicatorColor: AppColors.green,
+            indicatorWeight: 2,
+            dividerColor: Colors.transparent,
+            labelStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            unselectedLabelStyle: TextStyle(fontSize: 16),
+            tabs: [
+              Tab(text: '내 글'),
+              Tab(text: '내 기록'),
+              Tab(text: '계정'),
+            ],
+          ),
+        ),
+        // 탭마다 active는 "마이페이지 탭이 보이고 그 탭을 골랐는지"다 (JM-140 PR 전 검토)
+        // 내 글과 내 기록은 다시 보일 때마다 조용히 다시 받는다: 한쪽에서 연 글을 지우거나 확정하면 다른 쪽에도 맞는다
+        // Builder: DefaultTabController 아래의 context라야 DefaultTabController.of로 그 TabController를 찾는다
+        body: Builder(
+          builder: (context) {
+            final tabs = DefaultTabController.of(context);
+            // 탭마다 고른 탭이 바뀌는 것을 직접 듣고 다시 그린다 (탭 화면은 keep-alive라 받은 것을 잃지 않는다)
+            // TabBarView 밖에서 다시 그리면 안 된다: TabBarView는 탭이 넘어가는 동안 안쪽 화면을 바꾸지 않아서,
+            // 처음 여는 내 기록이 "안 보임"으로 만들어졌다가 넘어간 뒤에 "보임"을 받아 같은 날을 두 번 받았다
+            return TabBarView(
+              children: [
+                ListenableBuilder(
+                  listenable: tabs,
+                  builder: (context, child) =>
+                      MyPostsTab(api: api, active: active && tabs.index == 0),
+                ),
+                ListenableBuilder(
+                  listenable: tabs,
+                  builder: (context, child) =>
+                      MyDaysTab(api: api, active: active && tabs.index == 1),
+                ),
+                ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                  children: [
+                    Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 400),
+                        child: _MemberView(api: api, user: user),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -202,7 +285,7 @@ class _LoginFormState extends State<LoginForm> {
   }
 }
 
-// 로그인한 회원: "닉네임 님", 이 앱에서 할 수 있는 것의 안내, [로그아웃] (웹의 계정 화면의 이름 줄과 로그아웃 단추)
+// 계정 탭: "닉네임 님", 이 앱에서 할 수 있는 것의 안내, [로그아웃] (웹의 계정 화면의 이름 줄과 로그아웃 단추)
 class _MemberView extends StatefulWidget {
   const _MemberView({required this.api, required this.user});
 
@@ -248,7 +331,7 @@ class _MemberViewState extends State<_MemberView> {
         ),
         // 2. 이 앱에서 회원으로 할 수 있는 것
         const Hint('이 앱에서는 닉네임과 비밀번호 없이 글을 올리고, 내 글은 비밀번호 없이 고치거나 지울 수 있어요.'),
-        const Hint('내 글, 내 기록, 몸, 계정은 아직 웹의 마이페이지에서 볼 수 있어요.'),
+        const Hint('몸 정보와 계정 설정은 아직 웹의 마이페이지에서 할 수 있어요.'),
         // 3. [로그아웃] (웹의 .plain-button: 흰 바탕, 옅은 테두리, 가득 채움)
         Padding(
           padding: const EdgeInsets.only(top: 24),

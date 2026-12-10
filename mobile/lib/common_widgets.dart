@@ -13,9 +13,11 @@ String keepWords(String text) {
 
 // 정사각형 칸을 채우도록 잘라 보여 준다 (웹의 object-fit: cover). 받는 동안과 받지 못했을 때는 회색 바탕만 남는다
 class CardPhoto extends StatelessWidget {
-  const CardPhoto({super.key, required this.url});
+  const CardPhoto({super.key, required this.url, this.headers});
 
   final String url;
+  // 사진을 받을 때 실을 머리글. 나만 보기 글의 사진만 로그인 값을 싣는다 (ApiClient.photoHeaders, JM-140)
+  final Map<String, String>? headers;
 
   @override
   Widget build(BuildContext context) {
@@ -23,6 +25,7 @@ class CardPhoto extends StatelessWidget {
       color: AppColors.photoBack,
       child: Image.network(
         url,
+        headers: headers,
         fit: BoxFit.cover,
         // 받지 못한 사진(끊긴 연결 등)은 회색 바탕만 남긴다
         errorBuilder: (context, error, stackTrace) => const SizedBox.expand(),
@@ -33,9 +36,11 @@ class CardPhoto extends StatelessWidget {
 
 // 화면 폭에 맞추고, 높이는 화면의 80%까지. 더 긴 사진은 양옆을 비우고 다 보이게 줄인다 (웹의 상세 사진과 같다)
 class DetailPhoto extends StatelessWidget {
-  const DetailPhoto({super.key, required this.url});
+  const DetailPhoto({super.key, required this.url, this.headers});
 
   final String url;
+  // CardPhoto의 headers와 같다
+  final Map<String, String>? headers;
 
   @override
   Widget build(BuildContext context) {
@@ -48,6 +53,7 @@ class DetailPhoto extends StatelessWidget {
           constraints: BoxConstraints(maxHeight: maxHeight),
           child: Image.network(
             url,
+            headers: headers,
             width: double.infinity,
             fit: BoxFit.contain,
             // 사진이 오기 전에는 4:3 회색 칸을 둔다. 사진이 오면서 아래 글이 갑자기 밀리는 것을 줄인다
@@ -75,6 +81,7 @@ class HeldPhoto extends StatelessWidget {
     required this.padding,
     required this.background,
     this.topPadding,
+    this.bottomPadding,
   });
 
   final double fontSize;
@@ -82,6 +89,8 @@ class HeldPhoto extends StatelessWidget {
   final Color background;
   // 위쪽만 더 띄울 때. 피드 카드는 사진 위의 올린 때 띠가 안내 글을 가리지 않게 띠 아래에서 시작한다 (JM-124). 주지 않으면 padding과 같다
   final double? topPadding;
+  // 아래쪽만 더 띄울 때. 피드 카드의 왼쪽 아래에 끼니나 나만 보기 띠가 있으면 그 위에서 끝난다 (JM-140). 주지 않으면 padding과 같다
+  final double? bottomPadding;
 
   @override
   Widget build(BuildContext context) {
@@ -91,7 +100,7 @@ class HeldPhoto extends StatelessWidget {
         padding,
         topPadding ?? padding,
         padding,
-        padding,
+        bottomPadding ?? padding,
       ),
       alignment: Alignment.center,
       child: Text(
@@ -139,6 +148,28 @@ class Tag extends StatelessWidget {
           fontWeight: FontWeight.w600,
           color: color,
         ),
+      ),
+    );
+  }
+}
+
+// 회색 알약 꼬리표 (웹의 .meal-tag, .private-tag, JM-140): 글 상세의 끼니와 나만 보기, 내 기록의 나만 보기
+class GrayTag extends StatelessWidget {
+  const GrayTag(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+      decoration: BoxDecoration(
+        color: AppColors.tagBack,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        text,
+        style: const TextStyle(fontSize: 12.8, color: AppColors.tagText),
       ),
     );
   }

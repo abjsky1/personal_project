@@ -21,6 +21,11 @@ String formatNumber(double value) {
   }
 }
 
+// 정수에 세 자리마다 쉼표를 찍는다. 예: 2300 → 2,300 (JM-140, 서버가 반올림해 보낸 내 기록의 숫자)
+String formatCount(int value) {
+  return formatNumber(value.toDouble());
+}
+
 // 딱 가운데(.5)이면 짝수가 되는 쪽으로 반올림한다. 예: 122.5 → 122, 123.5 → 124
 // 자바의 숫자 모양(DecimalFormat)이 기본으로 이렇게 반올림해서 웹 화면의 숫자가 이 값이다. 다트의 round()는 123으로 올린다
 int roundHalfEven(double value) {

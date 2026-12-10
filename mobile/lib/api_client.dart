@@ -14,7 +14,7 @@ const String loginEndedText = '로그인이 끝났어요. 마이페이지에서 
 
 // 찍먹 서버의 앱 API를 부른다 (JM-90, 기획서 19.2절, 13절 JSON API 표)
 // 앱 이름표(User-Agent)는 여기서 붙이지 않는다. 앱이 만드는 모든 연결에 main이 한 번에 붙인다 (AppHttpOverrides)
-// 로그인했으면(JM-136) 회원으로 하는 요청(글 상세, 회원으로 올리기, 내 글 고치기, 내 정보, 로그아웃)에만 로그인 값을 싣는다
+// 로그인했으면(JM-136) 회원으로 하는 요청(글 상세, 회원으로 올리기, 내 글 고치기, 내 정보, 로그아웃, 내 글과 내 기록)에만 로그인 값을 싣는다
 class ApiClient {
   // client: 테스트에서 가짜 서버(MockClient)를 넣을 수 있게 받는다. 앱에서는 넘기지 않아 진짜 연결을 쓴다
   // session: 앱의 로그인 상태 (JM-136). 앱은 휴대폰의 보관함에 남기는 것을 넣는다. 넣지 않으면(테스트) 휴대폰에 남기지 않는다
@@ -40,6 +40,17 @@ class ApiClient {
   // 서버가 준 경로(/images/파일이름) 앞에 부른 서버 주소를 붙인다 (기획서 19.2절)
   String imageUrl(String path) {
     return '$baseUrl$path';
+  }
+
+  // 사진을 받을 때 실을 머리글 (JM-140)
+  // 서버는 나만 보기 글의 사진을 글쓴 회원에게만 보낸다. 웹은 로그인 쿠키로, 앱은 이 머리글의 로그인 값으로 알아본다
+  // 공개 글의 사진이거나 로그인하지 않았으면 null: 머리글 없이 받는다 (공개 사진은 누구나 받는다)
+  Map<String, String>? photoHeaders(bool privatePost) {
+    final token = session.token;
+    if (!privatePost || token == null) {
+      return null;
+    }
+    return _loginHeaders(token);
   }
 
   // 웹 화면의 주소 (JM-136). 마이페이지의 회원가입, 아이디 찾기, 비밀번호 찾기는 웹 화면을 연다
@@ -142,6 +153,34 @@ class ApiClient {
     return TagCatalog.fromJson(json);
   }
 
+  // GET /api/me/posts?page=N (JM-140). 내 글: 웹 마이페이지의 내 글과 같은 글(나만 보기 글도)을 24개씩 최신순으로 받는다
+  // 카드는 피드와 같은 모양에 끼니와 나만 보기가 붙어 FeedPage로 읽는다. 마지막 쪽 뒤의 번호면 빈 목록이다
+  // 로그인 값을 싣는다. 그사이 로그아웃했으면 보내지 않고 401 LOGIN_EXPIRED를 던진다 (_memberToken)
+  // 로그인이 끝났다는 답(401)이면 휴대폰의 로그인을 지우고 던진다: 마이페이지가 로그인 칸으로 바뀐다 (_memberError)
+  Future<FeedPage> fetchMyPosts(int page) async {
+    final token = _memberToken();
+    final uri = Uri.parse('$baseUrl/api/me/posts')
+        .replace(queryParameters: {'page': '$page'});
+    final response = await _client
+        .get(uri, headers: _readHeaders(token))
+        .timeout(_timeout);
+    return FeedPage.fromJson(_readMemberJson(response, token));
+  }
+
+  // GET /api/me/days?date=2026-12-09 (JM-140). 내 기록의 하루. date가 없으면 먹은 날로 치는 오늘이다
+  // 틀린 날짜, 앞날, 아주 먼 옛날은 서버가 오늘로 답한다 (웹의 내 기록과 같다). 로그인 값은 fetchMyPosts처럼 싣는다
+  Future<MyDay> fetchMyDay([String? date]) async {
+    final token = _memberToken();
+    var uri = Uri.parse('$baseUrl/api/me/days');
+    if (date != null) {
+      uri = uri.replace(queryParameters: {'date': date});
+    }
+    final response = await _client
+        .get(uri, headers: _readHeaders(token))
+        .timeout(_timeout);
+    return MyDay.fromJson(_readMemberJson(response, token));
+  }
+
   // GET /api/posts/{id}. 없는 글이나 지운 글이면 ApiException(404)을 던진다
   // 로그인했으면 로그인 값을 싣는다 (JM-136): 서버가 내 글인지(mine) 알려 준다
   // 끝난 로그인 값이어도 서버는 401로 막지 않고 로그인하지 않은 것으로 본다 (읽기는 누구나 할 수 있다)
@@ -168,9 +207,16 @@ class ApiClient {
 
   // GET /api/posts/{id}/analysis (JM-130). 분석 상태 글자만 받는다 (PENDING, DONE, NOT_FOOD, FAILED, LIMIT_EXCEEDED)
   // 웹 글 상세가 분석이 끝났는지 2초마다 묻는 것과 같은 API다. 200이 아니면 ApiException을 던진다 (분석 기록이 없는 글이면 404)
+  // 로그인했으면 로그인 값을 싣는다 (JM-140 PR 전 검토): 서버는 나만 보기 글의 분석 상태를 글쓴 회원에게만 알려 준다.
+  // 싣지 않으면 내 나만 보기 글이 분석 중일 때 404를 받아 묻기를 멈추고, 결과가 나와도 "분석 중"에 멈춘다
   Future<String> fetchAnalysisStatus(int id) async {
-    final json = await _getJson(Uri.parse('$baseUrl/api/posts/$id/analysis'));
-    return json['status'] as String;
+    final response = await _client
+        .get(
+          Uri.parse('$baseUrl/api/posts/$id/analysis'),
+          headers: _readHeaders(session.token),
+        )
+        .timeout(_timeout);
+    return _readJson(response)['status'] as String;
   }
 
   // POST /api/posts (JM-130). 웹 글쓰기 폼과 같은 칸을 업로드 모양(multipart)으로 보낸다: 사진(image)과 글자 칸들

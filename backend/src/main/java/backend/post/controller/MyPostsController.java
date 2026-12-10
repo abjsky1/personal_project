@@ -28,9 +28,6 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class MyPostsController {
 
-    // 내 기록에서 볼 수 있는 가장 먼 날. 찍먹이 생기기(2026-11) 한참 전이라 실제 글의 먹은 날은 모두 이 뒤다
-    private static final LocalDate OLDEST_DAY = LocalDate.of(2000 , 1 , 1);
-
     private final PostService postService;
     private final BodyService bodyService;
 
@@ -53,12 +50,8 @@ public class MyPostsController {
         if(me == null){
             return "redirect:/login";
         }
-        LocalDate day = MealDay.parseDay(date);
-        // 날짜가 없거나 틀리거나, 앞날이거나 아주 먼 옛날이면 먹은 날로 치는 오늘 (새벽 5시 전이면 어제: 방금 올린 야식이 있는 날)
-        // 아주 먼 옛날(OLDEST_DAY 전)은 받지 않는다: LocalDate.MIN 같은 값은 전날을 셀 때 예외가 나서 500이 된다
-        if(day == null || day.isAfter(MealDay.today()) || day.isBefore(OLDEST_DAY)){
-            day = MealDay.currentDay();
-        }
+        // 날짜가 없거나 틀리거나, 앞날이거나 아주 먼 옛날이면 먹은 날로 치는 오늘 (앱의 내 기록과 같은 규칙, MealDay.dayToShow)
+        LocalDate day = MealDay.dayToShow(date);
         MyDayWithTarget read = bodyService.dayWithTarget(me.id() , day);
         MyDay myDay = read.day();
         MyTarget myTarget = read.target();
