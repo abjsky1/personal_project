@@ -68,13 +68,15 @@ class CommentApiTest {
 
         // 댓글 하나에 보내는 값. 비밀번호 해시, 글 번호는 보내지 않는다
         Map<String,Object> first = page.read("$.comments[0]");
-        assertThat(first).containsOnlyKeys("id" , "nickname" , "content" , "createdAt" , "deletedMessage" , "replies");
+        assertThat(first).containsOnlyKeys("id" , "nickname" , "content" , "createdAt" , "deletedMessage" , "replies" , "passwordComment");
         assertThat(first).containsEntry("nickname" , "댓글러").containsEntry("content" , "부모 댓글").containsEntry("deletedMessage" , null);
+        // 비회원의 댓글이라 비밀번호로 지운다 (회원이 웹에서 단 댓글은 false: 앱은 삭제 칸을 보이지 않는다, JM-137)
+        assertThat(first).containsEntry("passwordComment" , true);
         assertUtcSeconds((String) first.get("createdAt") , parent.getCreatedAt());
 
         // 답글도 같은 모양이다. 답글에는 답글이 없다
         Map<String,Object> reply = page.read("$.comments[0].replies[0]");
-        assertThat(reply).containsOnlyKeys("id" , "nickname" , "content" , "createdAt" , "deletedMessage" , "replies");
+        assertThat(reply).containsOnlyKeys("id" , "nickname" , "content" , "createdAt" , "deletedMessage" , "replies" , "passwordComment");
         assertThat(reply).containsEntry("nickname" , "답글러").containsEntry("content" , "첫 답글");
         assertThat(list(page , "$.comments[0].replies[0].replies")).isEmpty();
     }

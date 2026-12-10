@@ -80,10 +80,14 @@ public enum ErrorCode {
     // ---- 댓글 ----
     // 404: 없는 댓글이거나 삭제된 댓글 (또는 주소의 글 번호와 맞지 않는 댓글)
     COMMENT_NOT_FOUND(HttpStatus.NOT_FOUND , "댓글을 찾을 수 없습니다."),
+    // 403: 회원이 단 댓글을 그 회원이 아닌 사람이 지우려 함 (로그인하지 않았거나 다른 회원, JM-137. 회원의 글과 같다)
+    NOT_COMMENT_OWNER(HttpStatus.FORBIDDEN , "이 댓글을 단 회원으로 로그인해야 지울 수 있습니다."),
 
     // ---- 피드백 ----
     // 404: 없는 피드백이거나 삭제된 피드백
     FEEDBACK_NOT_FOUND(HttpStatus.NOT_FOUND , "피드백을 찾을 수 없습니다."),
+    // 403: 회원이 남긴 피드백을 그 회원이 아닌 사람이 지우려 함 (JM-137)
+    NOT_FEEDBACK_OWNER(HttpStatus.FORBIDDEN , "이 피드백을 남긴 회원으로 로그인해야 지울 수 있습니다."),
     // 404: 없는 답변이거나 이미 지운 답변 (운영자 API의 답변 삭제, JM-77)
     FEEDBACK_REPLY_NOT_FOUND(HttpStatus.NOT_FOUND , "답변을 찾을 수 없습니다."),
 

@@ -163,8 +163,11 @@ class FeedbackApiTest {
         DocumentContext detail = detail(feedback.getId());
 
         Map<String,Object> root = detail.read("$");
-        assertThat(root).containsOnlyKeys("id" , "title" , "content" , "progress" , "progressLabel" , "nickname" , "createdAt" , "replies");
+        assertThat(root).containsOnlyKeys("id" , "title" , "content" , "progress" , "progressLabel" , "nickname" , "createdAt" , "replies" ,
+                "passwordFeedback");
         assertThat(number(detail , "$.id")).isEqualTo(feedback.getId());
+        // 비회원의 피드백이라 비밀번호로 지운다 (회원이 웹에서 남긴 것은 false, JM-137)
+        assertThat(root).containsEntry("passwordFeedback" , true);
         assertThat(root).containsEntry("title" , "상세 피드백").containsEntry("content" , "내용\n둘째 줄")
                 .containsEntry("progress" , "IN_PROGRESS").containsEntry("progressLabel" , "진행 중").containsEntry("nickname" , "사용자");
         assertThat(Instant.parse((String) root.get("createdAt"))).isEqualTo(feedback.getCreatedAt().truncatedTo(ChronoUnit.SECONDS));

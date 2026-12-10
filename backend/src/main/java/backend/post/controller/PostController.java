@@ -271,7 +271,8 @@ public class PostController {
             // 나만 보기 글: 댓글을 받지 않고 보여 주지도 않는다
             return "posts/detail";
         }
-        model.addAttribute("comments" , commentService.getComments(id , commentCursor));
+        // 보는 회원이 단 댓글에는 비밀번호 없는 삭제 칸을 보인다 (JM-137)
+        model.addAttribute("comments" , commentService.getComments(id , commentCursor , viewerId));
         // 댓글 입력칸과 연결할 빈 form. 검사에 걸려 돌아온 경우에는 CommentController가 flash로 보낸 입력값이 이미 들어 있어서 덮어쓰지 않는다.
         if(!model.containsAttribute("commentForm")){
             model.addAttribute("commentForm" , new CommentCreateForm());
@@ -445,15 +446,10 @@ public class PostController {
         return member == null ? null : member.id();
     }
 
-    // form을 보낸 회원 (글쓰기, 메모 수정, 확정, 삭제, 공개 바꾸기). 로그인하지 않았으면 null
-    // 로그인했는데 우리 화면에서 보낸 form이 아니면(CSRF 값이 다름) FORM_EXPIRED: 다른 사이트가 로그인한 사람 대신 보낸 요청을 받지 않는다.
-    // 로그인 쿠키는 SameSite=Lax라 다른 사이트의 form에는 실리지 않지만, 회원 화면처럼 한 겹 더 둔다
+    // form을 보낸 회원 (글쓰기, 메모 수정, 확정, 삭제, 공개 바꾸기). 로그인하지 않았으면 null.
+    // 우리 화면의 form이 아니면 FORM_EXPIRED (MemberFormToken.memberOf, 댓글과 피드백도 같다)
     private LoginMember formMember(HttpServletRequest request){
-        LoginMember member = LoginMemberInterceptor.loginMemberOf(request);
-        if(member != null && !MemberFormToken.isValid(request)){
-            throw new BusinessException(ErrorCode.FORM_EXPIRED);
-        }
-        return member;
+        return MemberFormToken.memberOf(request);
     }
 
     private Long formMemberId(HttpServletRequest request){

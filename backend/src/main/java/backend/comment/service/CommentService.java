@@ -20,6 +20,8 @@ import backend.comment.model.entity.Comment;
 import backend.comment.model.repository.CommentRepository;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
+import backend.member.model.dto.LoginMember;
+import backend.member.model.repository.MemberRepository;
 import backend.post.model.entity.PostStatus;
 import backend.post.model.entity.PostVisibility;
 import backend.post.model.repository.PostRepository;
@@ -37,40 +39,44 @@ public class CommentService {
 
     private final CommentRepository commentRepository;
     private final PostRepository postRepository;
+    private final MemberRepository memberRepository;
     private final PasswordEncoder passwordEncoder;
 
     // 댓글 저장. 없거나 삭제된 글에는 달 수 없다 (POST_NOT_FOUND → 404 화면).
+    // member: 로그인한 회원이면 그 회원의 댓글로 (JM-137, 닉네임과 비밀번호 칸을 보지 않는다), 비회원이면 null
     @Transactional
-    public Long create(Long postId , CommentCreateForm form){
-        return saveComment(postId , form).getId();
+    public Long create(Long postId , CommentCreateForm form , LoginMember member){
+        return saveComment(postId , form , member).getId();
     }
 
     // 앱의 댓글 달기 (POST /api/posts/{id}/comments, JM-129). 웹과 같은 저장이고, 단 댓글을 목록의 댓글과 같은 모양으로 돌려준다
     @Transactional
     public AppComment createForApp(Long postId , CommentCreateForm form){
-        // 방금 단 댓글이라 답글이 없다
-        return AppComment.from(saveComment(postId , form) , List.of());
+        // 방금 단 댓글이라 답글이 없다. 앱의 댓글은 아직 비회원으로만 단다 (앱은 이 주소에 로그인 값을 싣지 않는다, JM-136)
+        return AppComment.from(saveComment(postId , form , null) , List.of());
     }
 
     // 답글 저장. 답글은 한 단계만 달 수 있어서, 이 글의 살아 있는 일반 댓글에만 달린다.
     // 답글에 답글을 달거나 지운 댓글에 달려고 하면 댓글을 찾지 못한 것으로 본다 (COMMENT_NOT_FOUND → 404 화면).
+    // member는 댓글 저장과 같다 (JM-137)
     @Transactional
-    public Long createReply(Long postId , Long parentId , CommentCreateForm form){
-        return saveReply(postId , parentId , form).getId();
+    public Long createReply(Long postId , Long parentId , CommentCreateForm form , LoginMember member){
+        return saveReply(postId , parentId , form , member).getId();
     }
 
     // 앱의 답글 달기 (POST /api/posts/{id}/comments/{commentId}/replies, JM-129). 웹과 같은 저장과 같은 규칙이다
     @Transactional
     public AppComment createReplyForApp(Long postId , Long parentId , CommentCreateForm form){
-        return AppComment.from(saveReply(postId , parentId , form) , List.of());
+        return AppComment.from(saveReply(postId , parentId , form , null) , List.of());
     }
 
     // 한 글의 댓글 목록. cursor가 없으면 처음부터, 있으면 그 번호 다음 댓글부터 (오래된 순)
+    // viewerId: 보는 회원의 번호 (로그인하지 않았으면 null). 그 회원이 단 댓글에 비밀번호 없는 삭제 칸을 보인다 (JM-137)
     @Transactional(readOnly = true)
-    public CommentPage getComments(Long postId , Long cursor){
+    public CommentPage getComments(Long postId , Long cursor , Long viewerId){
         LoadedPage loaded = loadPage(postId , cursor);
         List<CommentView> views = loaded.comments().stream()
-                .map(comment -> CommentView.from(comment , replyViews(loaded.repliesOf(comment))))
+                .map(comment -> CommentView.from(comment , replyViews(loaded.repliesOf(comment) , viewerId) , viewerId))
                 .toList();
         return new CommentPage(views , loaded.nextCursor() , loaded.totalCount());
     }
@@ -99,12 +105,21 @@ public class CommentService {
 
     // 작성자 삭제: 비밀번호가 맞으면 상태만 DELETED_BY_AUTHOR로 바꾼다.
     // 댓글 번호와 글 번호가 함께 맞아야 찾는다 (주소의 글 번호와 다른 글의 댓글은 지우지 못하게)
+    // 회원의 댓글(JM-137)은 단 회원으로 로그인했을 때만 비밀번호 없이 지운다 (viewerId: 로그인한 사람, 아니면 null).
+    // 다른 사람이면 비밀번호를 맞춰 보지 않고 NOT_COMMENT_OWNER (회원의 글과 같다)
     @Transactional
-    public void deleteByAuthor(Long postId , Long commentId , String password){
+    public void deleteByAuthor(Long postId , Long commentId , String password , Long viewerId){
         Comment comment = commentRepository.findByIdAndPostIdAndStatus(commentId , postId , PostStatus.ACTIVE)
                 .orElseThrow(() -> new BusinessException(ErrorCode.COMMENT_NOT_FOUND));
 
-        if(!passwordEncoder.matches(password , comment.getPasswordHash())){
+        if(!comment.passwordComment()){
+            if(!comment.isOwnedBy(viewerId)){
+                log.warn("Not comment owner: commentId={}, viewerId={}" , commentId , viewerId);
+                throw new BusinessException(ErrorCode.NOT_COMMENT_OWNER);
+            }
+        }
+        // password == null: 로그인한 회원의 화면은 비밀번호 칸 없이 보낸다 (비회원의 댓글이면 틀린 비밀번호와 같다)
+        else if(password == null || !passwordEncoder.matches(password , comment.getPasswordHash())){
             // 입력한 비밀번호는 로그에 남기지 않는다 (PostService와 같음)
             log.warn("Password mismatch: commentId={}" , commentId);
             throw new BusinessException(ErrorCode.INVALID_PASSWORD);
@@ -131,32 +146,47 @@ public class CommentService {
     }
 
     // 웹과 앱이 함께 쓰는 댓글 저장: 글을 확인하고 저장한 뒤 한 줄 남긴다
-    private Comment saveComment(Long postId , CommentCreateForm form){
+    private Comment saveComment(Long postId , CommentCreateForm form , LoginMember member){
         requirePublicPost(postId);
 
-        Comment saved = save(postId , null , form);
-        log.info("Comment created: postId={}, commentId={}" , postId , saved.getId());
+        Comment saved = save(postId , null , form , member);
+        log.info("Comment created: postId={}, commentId={}, memberId={}" , postId , saved.getId() , saved.getMemberId());
         return saved;
     }
 
     // 웹과 앱이 함께 쓰는 답글 저장: 글과 달릴 댓글을 확인하고 저장한 뒤 한 줄 남긴다
-    private Comment saveReply(Long postId , Long parentId , CommentCreateForm form){
+    private Comment saveReply(Long postId , Long parentId , CommentCreateForm form , LoginMember member){
         requirePublicPost(postId);
         commentRepository.findByIdAndPostIdAndStatusAndParentIdIsNull(parentId , postId , PostStatus.ACTIVE)
                 .orElseThrow(() -> new BusinessException(ErrorCode.COMMENT_NOT_FOUND));
 
-        Comment saved = save(postId , parentId , form);
-        log.info("Comment reply created: postId={}, parentId={}, commentId={}" , postId , parentId , saved.getId());
+        Comment saved = save(postId , parentId , form , member);
+        log.info("Comment reply created: postId={}, parentId={}, commentId={}, memberId={}" , postId , parentId , saved.getId() ,
+                saved.getMemberId());
         return saved;
     }
 
-    private Comment save(Long postId , Long parentId , CommentCreateForm form){
+    private Comment save(Long postId , Long parentId , CommentCreateForm form , LoginMember member){
+        if(member != null){
+            return commentRepository.save(Comment.byMember(postId , parentId , member.id() , memberNickname(member) , form.getContent().strip()));
+        }
         return commentRepository.save(new Comment(
                 postId ,
                 parentId ,
                 form.getNickname().strip() ,
                 passwordEncoder.encode(form.getPassword()) ,
                 form.getContent().strip()));
+    }
+
+    // 회원의 지금 닉네임 (JM-137, 회원의 글과 같은 방법: PostService.memberPost).
+    // 로그인은 요청을 받을 때 읽은 것이라 그사이 다른 기기에서 탈퇴하거나 닉네임을 바꿀 수 있다.
+    // 그래서 저장하는 트랜잭션 안에서 회원 줄을 잠그고 다시 읽는다: 탈퇴했으면 저장하지 않고, 닉네임은 그 줄의 것을 쓴다
+    // (닉네임 바꾸기가 그 회원의 댓글을 고치는 동안 옛 닉네임의 댓글이 끼어들지 않게)
+    private String memberNickname(LoginMember member){
+        return memberRepository.findNicknameForShare(member.id()).orElseThrow(() -> {
+            log.warn("Member gone while commenting: memberId={}" , member.id());
+            return new BusinessException(ErrorCode.FORM_EXPIRED);
+        });
     }
 
     // 한 쪽에 보여 줄 댓글, 그 답글들("댓글 번호 → 답글들"), 다음 위치, 전체 수.
@@ -186,9 +216,9 @@ public class CommentService {
     }
 
     // 웹 화면에 보여 줄 답글들 (답글에는 답글이 없다)
-    private List<CommentView> replyViews(List<Comment> replies){
+    private List<CommentView> replyViews(List<Comment> replies , Long viewerId){
         return replies.stream()
-                .map(reply -> CommentView.from(reply , List.of()))
+                .map(reply -> CommentView.from(reply , List.of() , viewerId))
                 .toList();
     }
 

@@ -89,9 +89,10 @@ class CommentWriteApiTest {
 
         // 목록의 댓글과 같은 모양이다. 앞뒤 빈칸은 웹처럼 떼고 저장한다 (가운데 줄바꿈은 그대로)
         Map<String,Object> comment = created.read("$");
-        assertThat(comment).containsOnlyKeys("id" , "nickname" , "content" , "createdAt" , "deletedMessage" , "replies");
+        // passwordComment: 비회원의 댓글이라 비밀번호로 지운다 (회원이 웹에서 단 댓글은 false, JM-137)
+        assertThat(comment).containsOnlyKeys("id" , "nickname" , "content" , "createdAt" , "deletedMessage" , "replies" , "passwordComment");
         assertThat(comment).containsEntry("nickname" , "앱러").containsEntry("content" , "앱에서 단 댓글\n둘째 줄")
-                .containsEntry("deletedMessage" , null);
+                .containsEntry("deletedMessage" , null).containsEntry("passwordComment" , true);
         assertThat(list(created , "$.replies")).isEmpty();
 
         // 아래는 DB에서 다시 읽는다 (그대로 두면 테스트의 트랜잭션 안이라 저장할 때의 객체가 돌아와, 시각을 견줘도 뜻이 없다)
@@ -124,7 +125,7 @@ class CommentWriteApiTest {
                 .andExpect(status().isCreated()));
 
         Map<String,Object> reply = created.read("$");
-        assertThat(reply).containsOnlyKeys("id" , "nickname" , "content" , "createdAt" , "deletedMessage" , "replies");
+        assertThat(reply).containsOnlyKeys("id" , "nickname" , "content" , "createdAt" , "deletedMessage" , "replies" , "passwordComment");
         assertThat(reply).containsEntry("nickname" , "답글러").containsEntry("content" , "앱에서 단 답글")
                 .containsEntry("deletedMessage" , null);
         assertThat(list(created , "$.replies")).isEmpty();
@@ -428,9 +429,10 @@ class CommentWriteApiTest {
         assertThat(fieldErrors(api)).containsExactly(tuple("nickname" , MemberNicknames.MESSAGE));
         assertThat(commentRepository.count()).isEqualTo(before);
 
-        // 같은 로그인으로 웹 폼은 받는다 (주인은 자기 닉네임을 쓸 수 있다)
-        mockMvc.perform(post("/posts/" + post.getId() + "/comments").cookie(login)
-                .param("nickname" , "앱회원둘").param("password" , PASSWORD).param("content" , "웹에서 단 댓글"))
+        // 같은 로그인으로 웹 폼은 받는다. 회원의 댓글이 된다 (JM-137: 닉네임과 비밀번호 칸은 보지 않고, 우리 화면의 form 값이 있어야 한다)
+        String formToken = "d".repeat(64);
+        mockMvc.perform(post("/posts/" + post.getId() + "/comments").cookie(login , new Cookie(MemberCookies.FORM , formToken))
+                .param("_csrf" , formToken).param("nickname" , "앱회원둘").param("password" , PASSWORD).param("content" , "웹에서 단 댓글"))
                 .andExpect(status().is3xxRedirection());
         assertThat(commentRepository.count()).isEqualTo(before + 1);
     }

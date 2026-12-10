@@ -383,15 +383,24 @@
 
 		<%-- 댓글 쓰기. 검사에 걸리면 CommentController가 입력값과 메시지를 flash로 보내고, 여기서 칸을 채우고 메시지를 보여 준다. --%>
 		<%-- 칸 id에 comment-를 붙이는 이유: 한 화면에 비밀번호 칸이 여럿(메모 수정, 글 삭제, 댓글)이라 서로 헷갈리지 않게 --%>
+		<%-- 로그인한 회원(JM-137)은 닉네임과 비밀번호 칸 없이 회원의 닉네임으로 단다. 누구로 다는지는 따로 적지 않는다 (단 뒤에 댓글에 닉네임이 보인다).
+		     _csrf: 우리 화면에서 보낸 form인지 --%>
 		<form:form modelAttribute="commentForm" action="/posts/${post.id}/comments" method="post" cssClass="comment-form">
-			<label for="comment-nickname">닉네임</label>
-			<form:input path="nickname" id="comment-nickname" maxlength="20" />
-			<form:errors path="nickname" cssClass="error" element="p" />
+			<c:choose>
+				<c:when test="${not empty loginMember}">
+					<input type="hidden" name="_csrf" value="${csrf}">
+				</c:when>
+				<c:otherwise>
+					<label for="comment-nickname">닉네임</label>
+					<form:input path="nickname" id="comment-nickname" maxlength="20" />
+					<form:errors path="nickname" cssClass="error" element="p" />
 
-			<label for="comment-password">비밀번호</label>
-			<form:password path="password" id="comment-password" maxlength="20" />
-			<p class="hint">댓글을 지울 때 필요해요. 잊으면 직접 지울 수 없어요.</p>
-			<form:errors path="password" cssClass="error" element="p" />
+					<label for="comment-password">비밀번호</label>
+					<form:password path="password" id="comment-password" maxlength="20" />
+					<p class="hint">댓글을 지울 때 필요해요. 잊으면 직접 지울 수 없어요.</p>
+					<form:errors path="password" cssClass="error" element="p" />
+				</c:otherwise>
+			</c:choose>
 
 			<label for="comment-content">댓글</label>
 			<form:textarea path="content" id="comment-content" maxlength="500" rows="3" />
@@ -444,6 +453,21 @@
 			const button = form.querySelector('button[type="submit"]');
 			button.disabled = true;
 			button.textContent = '남기는 중…';
+		});
+	});
+
+	// 회원이 자기 댓글을 지우는 칸(JM-137)은 비밀번호 칸이 없어 한 번 누르면 바로 지워진다. 글 삭제처럼 한 번 더 묻는다
+	const commentDeleteForms = document.querySelectorAll('.comment-delete-form');
+
+	commentDeleteForms.forEach(function (form) {
+		form.addEventListener('submit', function (event) {
+			if (!form.querySelector('input[name="password"]') && !confirm('이 댓글을 지울까요?')) {
+				event.preventDefault();
+				return;
+			}
+			const button = form.querySelector('button[type="submit"]');
+			button.disabled = true;
+			button.textContent = '삭제하는 중…';
 		});
 	});
 
@@ -625,6 +649,11 @@
 			const button = form.querySelector('button[type="submit"]');
 			button.disabled = false;
 			button.textContent = '답글 남기기';
+		});
+		commentDeleteForms.forEach(function (form) {
+			const button = form.querySelector('button[type="submit"]');
+			button.disabled = false;
+			button.textContent = '삭제';
 		});
 	});
 </script>
