@@ -1,5 +1,6 @@
 package backend.comment.model.dto;
 
+import backend.common.web.FormText;
 import backend.member.web.MemberNicknames;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -27,7 +28,11 @@ public class CommentCreateForm {
     @Size(min = 4 , max = 20 , message = "비밀번호는 4~20자로 입력해 주세요." , groups = Guest.class)
     private String password;
 
-    @NotBlank(message = "댓글 내용을 입력해 주세요.")
+    // 보이는 글자가 하나도 없는 댓글(빈칸, 폭 없는 빈칸, 한글 채움 글자만 등)도 "댓글 내용을 입력해 주세요." (JM-139, FormText.VISIBLE)
+    // @NotBlank 대신 @NotNull과 @Pattern: 빈칸만 든 댓글에 같은 문구가 두 번 나오지 않게 (피드백의 제목, 내용과 같다)
+    // 줄바꿈은 받을 때 LF 한 글자로 맞춘 뒤 500자를 센다 (아래 setContent)
+    @NotNull(message = "댓글 내용을 입력해 주세요.")
+    @Pattern(regexp = FormText.VISIBLE , message = "댓글 내용을 입력해 주세요.")
     @Size(max = 500 , message = "댓글은 500자까지 쓸 수 있어요.")
     private String content;
 
@@ -51,7 +56,9 @@ public class CommentCreateForm {
         return content;
     }
 
+    // 웹 폼의 줄바꿈(CR LF)을 앱과 같은 LF 한 글자로 맞춘다. 검사(@Size)는 값을 다 받은 뒤에 돌아서 맞춘 글자 수로 센다 (JM-139)
+    // 찾은 문제 2026-12-08-web-comment-line-breaks: 크롬 칸에 다 들어간 글자 490과 줄바꿈 10이 서버에서는 510자로 세어져 걸렸다
     public void setContent(String content){
-        this.content = content;
+        this.content = FormText.oneCharLineBreaks(content);
     }
 }

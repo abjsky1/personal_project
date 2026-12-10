@@ -1,5 +1,6 @@
 package backend.feedback.model.dto;
 
+import backend.common.web.FormText;
 import backend.member.web.MemberNicknames;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -15,11 +16,16 @@ public class FeedbackCreateForm {
     public interface Guest {
     }
 
-    @NotBlank(message = "제목을 입력해 주세요.")
+    // 보이는 글자가 하나도 없는 제목(빈칸, 폭 없는 빈칸, 한글 채움 글자만 등)도 "제목을 입력해 주세요." (JM-139, FormText.VISIBLE)
+    // @NotBlank 대신 @NotNull과 @Pattern을 단다: 빈칸도 보이지 않는 글자라 @Pattern이 걸러서, 같은 문구가 두 번 나오지 않는다
+    @NotNull(message = "제목을 입력해 주세요.")
+    @Pattern(regexp = FormText.VISIBLE , message = "제목을 입력해 주세요.")
     @Size(max = 100 , message = "제목은 100자까지 쓸 수 있어요.")
     private String title;
 
-    @NotBlank(message = "내용을 입력해 주세요.")
+    // 내용도 제목과 같은 규칙. 줄바꿈은 받을 때 LF 한 글자로 맞춘 뒤 2,000자를 센다 (아래 setContent)
+    @NotNull(message = "내용을 입력해 주세요.")
+    @Pattern(regexp = FormText.VISIBLE , message = "내용을 입력해 주세요.")
     @Size(max = 2000 , message = "내용은 2,000자까지 쓸 수 있어요.")
     private String content;
 
@@ -45,8 +51,9 @@ public class FeedbackCreateForm {
         return content;
     }
 
+    // 웹 폼의 줄바꿈(CR LF)을 앱과 같은 LF 한 글자로 맞춘다. 검사(@Size)는 값을 다 받은 뒤에 돌아서 맞춘 글자 수로 센다 (JM-139)
     public void setContent(String content){
-        this.content = content;
+        this.content = FormText.oneCharLineBreaks(content);
     }
 
     public String getNickname(){

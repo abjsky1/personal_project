@@ -280,6 +280,25 @@ class FeedbackApiTest {
     }
 
     @Test
+    void 보이는_글자가_없는_제목과_내용은_400과_웹과_같은_문구이고_CR_LF도_한_글자로_센다() throws Exception{
+        long before = feedbackRepository.count();
+
+        // 폭 없는 빈칸과 바이트 순서 표시만 든 제목, 한글 채움 글자와 점자 빈칸만 든 내용 (JM-139, 전에는 201로 저장됐다)
+        DocumentContext invisible = json(create(form("\u200b\ufeff" , "\u3164\u2800" , "앱러" , PASSWORD)).andExpect(status().isBadRequest()));
+        assertThat(fieldErrors(invisible)).containsExactlyInAnyOrder(
+                tuple("title" , "제목을 입력해 주세요.") ,
+                tuple("content" , "내용을 입력해 주세요."));
+        assertThat(feedbackRepository.count()).isEqualTo(before);
+
+        // 앱은 줄바꿈을 LF로 보내지만, CR LF로 보내도 웹과 같이 한 글자로 세고 LF로 저장한다 (글자 1,990과 줄바꿈 10 = 2,000자)
+        long id = number(json(create(form("줄바꿈" , ("가".repeat(199) + "\r\n").repeat(10) , "앱러" , PASSWORD))
+                .andExpect(status().isCreated())) , "$.id");
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(feedbackRepository.findById(id).orElseThrow().getContent()).doesNotContain("\r").hasSize(1999);
+    }
+
+    @Test
     void 회원이_쓰는_닉네임은_400과_웹과_같은_문구이고_저장하지_않는다() throws Exception{
         memberRepository.saveAndFlush(new Member("jmapp134" , "jmapp134@example.com" , passwordEncoder.encode("jjikmuk-pass") , "앱회원"));
         long before = feedbackRepository.count();

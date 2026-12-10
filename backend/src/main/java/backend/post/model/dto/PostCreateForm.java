@@ -3,6 +3,7 @@ package backend.post.model.dto;
 import org.springframework.web.multipart.MultipartFile;
 
 import backend.analysis.model.entity.ConfirmMode;
+import backend.common.web.FormText;
 import backend.member.web.MemberNicknames;
 import backend.post.model.entity.PostVisibility;
 import jakarta.validation.constraints.NotBlank;
@@ -88,8 +89,9 @@ public class PostCreateForm {
         return memo;
     }
 
+    // 웹 폼의 줄바꿈(CR LF)을 앱과 같은 LF 한 글자로 맞춘 뒤 300자를 센다 (JM-139, FormText.oneCharLineBreaks)
     public void setMemo(String memo){
-        this.memo = memo;
+        this.memo = FormText.oneCharLineBreaks(memo);
     }
 
     public MultipartFile getImage(){

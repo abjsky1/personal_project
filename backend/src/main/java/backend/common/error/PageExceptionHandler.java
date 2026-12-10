@@ -23,6 +23,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.View;
+import org.springframework.web.servlet.resource.ResourceUrlProvider;
+import org.springframework.web.servlet.resource.ResourceUrlProviderExposingInterceptor;
 import org.springframework.web.servlet.view.InternalResourceView;
 import org.springframework.web.util.DisconnectedClientHelper;
 import org.springframework.web.util.UrlPathHelper;
@@ -61,6 +63,9 @@ public class PageExceptionHandler {
 
     // 오류 JSON을 쓰는 변환기 (Spring Boot가 만들어 둔 것. Controller가 JSON으로 답할 때 쓰는 것과 같다)
     private final JsonMapper jsonMapper;
+
+    // 정적 파일 주소에 파일 내용의 지문을 붙이는 계산기 (Spring MVC가 만들어 둔 것). 에러 화면에도 지문이 붙게 요청에 넣는다 (JM-139, 아래 exposeResourceUrls)
+    private final ResourceUrlProvider resourceUrlProvider;
 
     // 1. 우리 코드가 던진 BusinessException (게시글 없음 등) → ErrorCode에 적힌 상태와 메시지로 에러 화면
     // 예상한 실패라서 스택 트레이스 없이 한 줄만 남긴다.
@@ -172,6 +177,8 @@ public class PageExceptionHandler {
             writeJson(response , status , errorCode , headers);
             return null;
         }
+        // 에러 화면의 CSS와 그림 주소에도 지문이 붙게 한다 (JM-139, 아래 exposeResourceUrls)
+        exposeResourceUrls(request);
         // traceId: 사용자가 이 번호를 알려 주면 서버 로그에서 같은 번호로 원인을 찾는다.
         String traceId = MDC.get(TraceIdFilter.TRACE_ID_KEY);
         Map<String,Object> model = Map.of(
@@ -185,6 +192,30 @@ public class PageExceptionHandler {
             return page;
         }
         return new ModelAndView("common/error" , model , status);
+    }
+
+    // 요청에 지문 계산기(ResourceUrlProvider)가 없으면 넣는다 (JM-139, 찾은 문제 2026-12-10-error-page-plain-css-url)
+    // 운영은 CSS와 그림의 주소에 파일 내용의 지문을 붙인다 (/css/app-96a9….css). JSP의 c:url이 지문을 붙이려면 요청에 이 계산기가 있어야 하는데,
+    // 보통은 Spring이 요청을 맡을 곳(Controller나 정적 파일)을 고른 뒤에 도는 인터셉터(ResourceUrlProviderExposingInterceptor)가 넣는다.
+    // 받지 않는 방식의 405(POST /notice 등)와 업로드 본문의 오류(400, 413)는 그보다 먼저 나서 비어 있었고, 그래서 화면이 지문 없는 /css/app.css를 불렀다.
+    // 그 주소에도 1년 동안 기억하라는 머리글이 붙어서, CSS를 바꿔 배포한 뒤 같은 오류 화면을 다시 보면 옛 CSS로 그려질 수 있었다.
+    //
+    // 넣는 순간 Spring의 필터(ResourceUrlEncodingFilter)가 요청 주소에서 "맡을 곳을 찾는 주소"(lookupPath)의 자리를 찾아 둔다.
+    // 못 찾으면 예외를 던지고, 그 뒤 화면의 c:url마다 다시 예외가 나서 에러 화면이 그려지지 않는다 (에러 화면에서 또 오류).
+    // 그래서 필터와 같은 계산으로 먼저 찾아보고, 찾을 때만 넣는다. 못 찾으면 전처럼 지문 없는 주소로 그린다
+    // 이 앱의 실제 요청에서는 늘 찾는다 (DispatcherServlet이 "/"를 맡아서 lookupPath가 요청 주소의 끝부분이다). 혹시 모를 때를 막는 안전장치다
+    // UrlPathHelper.defaultInstance: 주소를 다듬는 Spring의 도구 (기본 설정). 필터의 계산기는 따로 만든 것을 쓰지만,
+    // 이 앱은 경로 설정을 바꾸지 않아서 설정이 같고 계산도 같다
+    private void exposeResourceUrls(HttpServletRequest request){
+        if(request.getAttribute(ResourceUrlProviderExposingInterceptor.RESOURCE_URL_PROVIDER_ATTR) != null){
+            return;
+        }
+        String requestUri = UrlPathHelper.defaultInstance.getRequestUri(request);
+        String lookupPath = UrlPathHelper.defaultInstance.getLookupPathForRequest(request);
+        if(requestUri.lastIndexOf(lookupPath) == -1){
+            return;
+        }
+        request.setAttribute(ResourceUrlProviderExposingInterceptor.RESOURCE_URL_PROVIDER_ATTR , resourceUrlProvider);
     }
 
     // 앱 API 주소의 오류를 JSON으로 쓴다 (JM-130)

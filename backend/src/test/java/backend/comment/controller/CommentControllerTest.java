@@ -21,6 +21,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.BindingResult;
+import org.springframework.validation.FieldError;
 
 import backend.comment.model.dto.CommentPage;
 import backend.comment.model.dto.CommentView;
@@ -102,6 +103,40 @@ class CommentControllerTest {
                 .andExpect(flash().attributeExists(BindingResult.MODEL_KEY_PREFIX + "commentForm"));
 
         assertThat(commentRepository.countByPostIdAndStatus(post.getId() , PostStatus.ACTIVE)).isZero();
+    }
+
+    @Test
+    void 보이는_글자가_없는_댓글은_저장하지_않고_메시지를_한_번_넘긴다() throws Exception{
+        Post post = savePost();
+
+        // 폭 없는 빈칸과 한글 채움 글자만 든 댓글 (JM-139, 전에는 빈 댓글로 저장됐다)
+        MvcResult result = mockMvc.perform(post("/posts/" + post.getId() + "/comments")
+                .param("nickname" , "댓글러")
+                .param("password" , "1234")
+                .param("content" , "\u200b\u3164"))
+                .andExpect(redirectedUrl("/posts/" + post.getId() + "#comments"))
+                .andReturn();
+
+        BindingResult errors = (BindingResult) result.getFlashMap().get(BindingResult.MODEL_KEY_PREFIX + "commentForm");
+        assertThat(errors.getFieldErrors("content")).extracting(FieldError::getDefaultMessage).containsExactly("댓글 내용을 입력해 주세요.");
+        assertThat(commentRepository.countByPostIdAndStatus(post.getId() , PostStatus.ACTIVE)).isZero();
+    }
+
+    @Test
+    void 줄바꿈은_한_글자로_세어_500자_안이면_남고_LF로_저장한다() throws Exception{
+        Post post = savePost();
+
+        // 브라우저 칸(maxlength 500)에 다 들어가는 글자 490과 줄바꿈 10. 폼은 줄바꿈을 CR LF로 보내서 보내는 글자는 510자다 (JM-139, 전에는 "500자까지")
+        mockMvc.perform(post("/posts/" + post.getId() + "/comments")
+                .param("nickname" , "댓글러")
+                .param("password" , "1234")
+                .param("content" , ("a".repeat(49) + "\r\n").repeat(10)))
+                .andExpect(redirectedUrl("/posts/" + post.getId() + "#comments"))
+                .andExpect(flash().attributeCount(0));
+
+        assertThat(commentRepository.countByPostIdAndStatus(post.getId() , PostStatus.ACTIVE)).isOne();
+        // CR은 남지 않는다. 마지막 줄바꿈은 앞뒤 빈칸을 떼며 빠진다 (499자)
+        assertThat(latestComment().getContent()).doesNotContain("\r").hasSize(499);
     }
 
     @Test
