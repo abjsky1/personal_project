@@ -16,10 +16,19 @@
 				<c:if test="${not empty param.commentCursor}">
 					<input type="hidden" name="commentCursor" value="<c:out value='${param.commentCursor}' />">
 				</c:if>
-				<input type="text" name="nickname" maxlength="20" placeholder="닉네임" aria-label="닉네임" required value="<c:if test='${replyErrorId == shown.id}'><c:out value='${replyForm.nickname}' /></c:if>">
-				<input type="password" name="password" minlength="4" maxlength="20" placeholder="비밀번호" aria-label="비밀번호" required>
-				<textarea name="content" maxlength="500" rows="2" placeholder="답글" aria-label="답글" required><c:if test="${replyErrorId == shown.id}"><c:out value="${replyForm.content}" /></c:if></textarea>
-				<p class="hint">답글을 지울 때 비밀번호가 필요해요. 잊으면 직접 지울 수 없어요.</p>
+				<%-- 로그인한 회원(JM-137)은 닉네임과 비밀번호 칸 없이 회원의 닉네임으로 단다 (댓글 칸과 같이 누구로 다는지는 적지 않는다) --%>
+				<c:choose>
+					<c:when test="${not empty loginMember}">
+						<input type="hidden" name="_csrf" value="${csrf}">
+						<textarea name="content" maxlength="500" rows="2" placeholder="답글" aria-label="답글" required><c:if test="${replyErrorId == shown.id}"><c:out value="${replyForm.content}" /></c:if></textarea>
+					</c:when>
+					<c:otherwise>
+						<input type="text" name="nickname" maxlength="20" placeholder="닉네임" aria-label="닉네임" required value="<c:if test='${replyErrorId == shown.id}'><c:out value='${replyForm.nickname}' /></c:if>">
+						<input type="password" name="password" minlength="4" maxlength="20" placeholder="비밀번호" aria-label="비밀번호" required>
+						<textarea name="content" maxlength="500" rows="2" placeholder="답글" aria-label="답글" required><c:if test="${replyErrorId == shown.id}"><c:out value="${replyForm.content}" /></c:if></textarea>
+						<p class="hint">답글을 지울 때 비밀번호가 필요해요. 잊으면 직접 지울 수 없어요.</p>
+					</c:otherwise>
+				</c:choose>
 				<c:if test="${replyErrorId == shown.id}">
 					<c:forEach var="message" items="${replyErrors}">
 						<p class="error"><c:out value="${message}" /></p>
@@ -32,14 +41,18 @@
 
 	<%-- details/summary: "삭제"를 누르면 비밀번호 칸이 그 자리에서 펼쳐진다 (JavaScript 없이 되는 HTML 기본 기능) --%>
 	<%-- 비밀번호가 틀려 돌아온 경우에는 그 댓글의 칸을 펼친 채로 보여 준다 (open) --%>
-	<details class="comment-delete"<c:if test="${commentDeleteErrorId == shown.id}"> open</c:if>>
-		<summary>삭제</summary>
-		<form action="/posts/${post.id}/comments/${shown.id}/delete" method="post">
-			<input type="password" name="password" maxlength="20" placeholder="비밀번호" aria-label="비밀번호" required>
-			<button type="submit" class="danger">삭제</button>
-			<c:if test="${commentDeleteErrorId == shown.id}">
-				<p class="error"><c:out value="${commentDeleteError}" /></p>
-			</c:if>
-		</form>
-	</details>
+	<%-- 회원이 단 댓글(JM-137)은 단 회원에게만 비밀번호 칸 없는 삭제를 보이고, 남에게는 삭제 칸이 없다 (회원의 글과 같다) --%>
+	<c:if test="${shown.passwordComment or shown.mine}">
+		<details class="comment-delete"<c:if test="${commentDeleteErrorId == shown.id}"> open</c:if>>
+			<summary>삭제</summary>
+			<form class="comment-delete-form" action="/posts/${post.id}/comments/${shown.id}/delete" method="post">
+				<c:if test="${not empty csrf}"><input type="hidden" name="_csrf" value="${csrf}"></c:if>
+				<c:if test="${shown.passwordComment}"><input type="password" name="password" maxlength="20" placeholder="비밀번호" aria-label="비밀번호" required></c:if>
+				<button type="submit" class="danger">삭제</button>
+				<c:if test="${commentDeleteErrorId == shown.id}">
+					<p class="error"><c:out value="${commentDeleteError}" /></p>
+				</c:if>
+			</form>
+		</details>
+	</c:if>
 </div>

@@ -8,7 +8,12 @@ import jakarta.validation.constraints.Size;
 
 // 피드백 작성 화면의 form에서 보낸 값을 받는 클래스 (PostCreateForm과 같은 방식)
 // 글자 수 규칙은 기획서 5절: 제목 100자, 내용 2,000자, 닉네임 20자, 비밀번호 4~20자
+// 로그인한 회원(JM-137)은 닉네임과 비밀번호를 보내지 않는다. 두 칸의 규칙은 Guest 묶음에 두고 비회원일 때만 검사한다 (댓글과 같다)
 public class FeedbackCreateForm {
+
+    // 비회원만 검사하는 규칙의 묶음 이름 (닉네임과 비밀번호)
+    public interface Guest {
+    }
 
     @NotBlank(message = "제목을 입력해 주세요.")
     @Size(max = 100 , message = "제목은 100자까지 쓸 수 있어요.")
@@ -18,14 +23,14 @@ public class FeedbackCreateForm {
     @Size(max = 2000 , message = "내용은 2,000자까지 쓸 수 있어요.")
     private String content;
 
-    @NotBlank(message = "닉네임을 입력해 주세요.")
-    @Size(max = 20 , message = "닉네임은 20자까지 쓸 수 있어요.")
-    @Pattern(regexp = MemberNicknames.ALLOWED , message = MemberNicknames.ALLOWED_MESSAGE)
+    @NotBlank(message = "닉네임을 입력해 주세요." , groups = Guest.class)
+    @Size(max = 20 , message = "닉네임은 20자까지 쓸 수 있어요." , groups = Guest.class)
+    @Pattern(regexp = MemberNicknames.ALLOWED , message = MemberNicknames.ALLOWED_MESSAGE , groups = Guest.class)
     private String nickname;
 
     // @Size는 칸이 아예 없는 요청(null)을 통과시켜서, 비밀번호 없이 저장하다 DB 오류(500, ERROR)가 났다 → @NotNull로 막는다 (JM-107)
-    @NotNull(message = "비밀번호는 4~20자로 입력해 주세요.")
-    @Size(min = 4 , max = 20 , message = "비밀번호는 4~20자로 입력해 주세요.")
+    @NotNull(message = "비밀번호는 4~20자로 입력해 주세요." , groups = Guest.class)
+    @Size(min = 4 , max = 20 , message = "비밀번호는 4~20자로 입력해 주세요." , groups = Guest.class)
     private String password;
 
     public String getTitle(){

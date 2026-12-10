@@ -329,8 +329,8 @@ class AccountPagesTest {
                 .andExpect(model().attributeHasFieldErrorCode("form" , "nickname" , "memberNickname"));
         assertThat(countComments(post)).isEqualTo(comments);
 
-        // 로그인한 회원은 자기 닉네임을 쓴다 (회원의 글은 JM-115에서 닉네임 칸이 없어진다)
-        mockMvc.perform(post("/posts/" + post.getId() + "/comments").cookie(login(member)).param("nickname" , "Jmacct-ten")
+        // 로그인한 회원은 자기 닉네임으로 쓴다 (회원의 글은 JM-115, 댓글과 피드백은 JM-137에서 닉네임 칸이 없어진다)
+        mockMvc.perform(csrf(post("/posts/" + post.getId() + "/comments")).cookie(login(member)).param("nickname" , "Jmacct-ten")
                 .param("password" , "1234").param("content" , "회원 본인 시험")).andExpect(flash().attributeCount(0));
         assertThat(countComments(post)).isEqualTo(comments + 1);
         // 회원이 아닌 닉네임은 지금처럼 자유롭다

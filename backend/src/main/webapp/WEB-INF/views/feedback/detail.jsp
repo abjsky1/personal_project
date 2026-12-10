@@ -36,37 +36,46 @@
 			</section>
 		</c:forEach>
 
-		<%-- 작성자 삭제 (게시글 상세와 같은 방식) --%>
-		<form class="delete-form" action="/feedback/${feedback.id}/delete" method="post">
-			<label for="password">비밀번호</label>
-			<input type="password" id="password" name="password" maxlength="20" required>
-			<c:if test="${not empty deleteError}">
-				<p class="error"><c:out value="${deleteError}" /></p>
-			</c:if>
-			<button type="submit" class="danger">삭제</button>
-		</form>
+		<%-- 작성자 삭제 (게시글 상세와 같은 방식)
+		     회원이 남긴 피드백(JM-137)은 남긴 회원에게만 비밀번호 칸 없는 삭제를 보이고, 남에게는 삭제 칸이 없다 (회원의 글, 댓글과 같다) --%>
+		<c:if test="${feedback.passwordFeedback or feedback.mine}">
+			<form class="delete-form" action="/feedback/${feedback.id}/delete" method="post">
+				<c:if test="${not empty csrf}"><input type="hidden" name="_csrf" value="${csrf}"></c:if>
+				<c:if test="${feedback.passwordFeedback}">
+					<label for="password">비밀번호</label>
+					<input type="password" id="password" name="password" maxlength="20" required>
+				</c:if>
+				<c:if test="${not empty deleteError}">
+					<p class="error"><c:out value="${deleteError}" /></p>
+				</c:if>
+				<button type="submit" class="danger">삭제</button>
+			</form>
+		</c:if>
 	</article>
 
 	<%@ include file="/WEB-INF/views/common/footer.jspf" %>
 </main>
 
 <script>
+	// 남의 회원 피드백에는 삭제 칸이 없다 (JM-137) → 칸이 있을 때만 건다
 	const deleteForm = document.querySelector('.delete-form');
-	const deleteButton = deleteForm.querySelector('button[type="submit"]');
+	const deleteButton = deleteForm ? deleteForm.querySelector('button[type="submit"]') : null;
 
-	deleteForm.addEventListener('submit', function (event) {
-		if (!confirm('정말 삭제할까요?')) {
-			event.preventDefault();
-			return;
-		}
-		deleteButton.disabled = true;
-		deleteButton.textContent = '삭제하는 중…';
-	});
+	if (deleteForm) {
+		deleteForm.addEventListener('submit', function (event) {
+			if (!confirm('정말 삭제할까요?')) {
+				event.preventDefault();
+				return;
+			}
+			deleteButton.disabled = true;
+			deleteButton.textContent = '삭제하는 중…';
+		});
 
-	window.addEventListener('pageshow', function () {
-		deleteButton.disabled = false;
-		deleteButton.textContent = '삭제';
-	});
+		window.addEventListener('pageshow', function () {
+			deleteButton.disabled = false;
+			deleteButton.textContent = '삭제';
+		});
+	}
 </script>
 </body>
 </html>

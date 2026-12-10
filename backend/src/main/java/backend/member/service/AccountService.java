@@ -15,6 +15,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import backend.body.model.repository.BodyCompositionRepository;
 import backend.body.model.repository.MemberBodyRepository;
+import backend.comment.model.repository.CommentRepository;
+import backend.feedback.model.repository.FeedbackRepository;
 import backend.location.model.repository.PostLocationRepository;
 import backend.member.model.entity.Member;
 import backend.member.model.entity.MemberLogin;
@@ -50,6 +52,8 @@ public class AccountService {
     private final UserEventRepository userEventRepository;
     // 회원의 글 (JM-115): 닉네임을 바꾸거나 탈퇴할 때 함께 고친다
     private final PostRepository postRepository;
+    private final CommentRepository commentRepository;
+    private final FeedbackRepository feedbackRepository;
     private final PostLocationRepository postLocationRepository;
     private final MemberBodyRepository memberBodyRepository;
     private final BodyCompositionRepository bodyCompositionRepository;
@@ -97,6 +101,9 @@ public class AccountService {
                 int rows = memberRepository.changeNickname(memberId , name , now , now.minus(NICKNAME_EVERY));
                 if(rows == 1){
                     postRepository.renameMember(memberId , name);
+                    // 회원이 단 댓글과 남긴 피드백도 같다 (JM-137)
+                    commentRepository.renameMember(memberId , name);
+                    feedbackRepository.renameMember(memberId , name);
                 }
                 return rows;
             });
@@ -215,6 +222,10 @@ public class AccountService {
         int deleted = postRepository.deletePrivateByMember(memberId , PostStatus.ACTIVE , PostStatus.DELETED_BY_AUTHOR , Instant.now());
         int detached = postRepository.detachMember(memberId);
         log.info("Member posts on withdraw: memberId={}, privateDeleted={}, detached={}" , memberId , deleted , detached);
+        // 댓글과 피드백 (JM-137): 회원 번호만 비우고 남긴다 (탈퇴 화면이 알리는 "남는 것"). 그 뒤로는 운영자만 지운다
+        int comments = commentRepository.detachMember(memberId);
+        int feedbacks = feedbackRepository.detachMember(memberId);
+        log.info("Member comments and feedbacks on withdraw: memberId={}, comments={}, feedbacks={}" , memberId , comments , feedbacks);
         return true;
     }
 
