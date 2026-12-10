@@ -128,7 +128,7 @@ class CommentDeleteRaceTest {
     @Test
     void 틀린_횟수를_다_쓴_댓글은_읽기_전에_TOO_MANY_PASSWORD_TRIES다(){
         Comment comment = saveGuestComment(savePost());
-        for(int i = 0 ; i < 5 ; i++){
+        for(int i = 0; i < 5; i++){
             assertThatThrownBy(() -> commentService.deleteByAuthor(comment.getPostId() , comment.getId() , "wrong-pass" , null))
                     .isInstanceOfSatisfying(BusinessException.class ,
                             e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_PASSWORD));

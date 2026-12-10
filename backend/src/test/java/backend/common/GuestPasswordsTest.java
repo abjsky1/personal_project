@@ -32,7 +32,7 @@ class GuestPasswordsTest {
 
     @Test
     void 같은_댓글에_다섯_번_틀리면_여섯_번째부터는_맞춰_보지_않고_TOO_MANY_PASSWORD_TRIES다(){
-        for(int i = 0 ; i < 5 ; i++){
+        for(int i = 0; i < 5; i++){
             assertThat(check(Target.COMMENT , 1L , "0000")).isEqualTo(ErrorCode.INVALID_PASSWORD);
         }
         assertThat(check(Target.COMMENT , 1L , "0000")).isEqualTo(ErrorCode.TOO_MANY_PASSWORD_TRIES);
@@ -44,10 +44,10 @@ class GuestPasswordsTest {
     // 틀린 것만 센다: 메모를 여러 번 고쳐도 막히지 않는다
     @Test
     void 맞은_비밀번호는_세지_않는다(){
-        for(int i = 0 ; i < 4 ; i++){
+        for(int i = 0; i < 4; i++){
             assertThat(check(Target.POST , 1L , "0000")).isEqualTo(ErrorCode.INVALID_PASSWORD);
         }
-        for(int i = 0 ; i < 10 ; i++){
+        for(int i = 0; i < 10; i++){
             assertThat(check(Target.POST , 1L , "1234")).isNull();
         }
         assertThat(check(Target.POST , 1L , "0000")).isEqualTo(ErrorCode.INVALID_PASSWORD);
@@ -57,7 +57,7 @@ class GuestPasswordsTest {
     // 다른 번호와 다른 종류(글, 댓글, 피드백)는 따로 센다: 한 댓글이 막혀도 다른 것은 그대로 지울 수 있다
     @Test
     void 번호와_종류마다_따로_센다(){
-        for(int i = 0 ; i < 5 ; i++){
+        for(int i = 0; i < 5; i++){
             check(Target.FEEDBACK , 7L , "0000");
         }
         assertThat(check(Target.FEEDBACK , 7L , "0000")).isEqualTo(ErrorCode.TOO_MANY_PASSWORD_TRIES);
@@ -70,13 +70,13 @@ class GuestPasswordsTest {
     // 비밀번호 칸 없이 온 요청(회원의 화면)과 비밀번호가 없는 것(탈퇴한 회원의 글)은 해시를 쓰지 않아서 세지 않는다
     @Test
     void 비밀번호를_넣지_않았거나_비밀번호가_없는_것은_맞춰_보지_않고_세지도_않는다(){
-        for(int i = 0 ; i < 10 ; i++){
+        for(int i = 0; i < 10; i++){
             assertThat(check(Target.COMMENT , 1L , null)).isEqualTo(ErrorCode.INVALID_PASSWORD);
             assertThat(errorOf(() -> guestPasswords.check(Target.POST , 2L , "1234" , null))).isEqualTo(ErrorCode.INVALID_PASSWORD);
         }
         assertThat(encoder.matchCount.get()).isZero();
 
-        for(int i = 0 ; i < 5 ; i++){
+        for(int i = 0; i < 5; i++){
             assertThat(check(Target.COMMENT , 1L , "0000")).isEqualTo(ErrorCode.INVALID_PASSWORD);
         }
         assertThat(check(Target.COMMENT , 1L , "0000")).isEqualTo(ErrorCode.TOO_MANY_PASSWORD_TRIES);
@@ -86,7 +86,7 @@ class GuestPasswordsTest {
     @Test
     void 틀린_횟수를_다_쓴_번호만_읽기_전에_막는다(){
         assertThat(errorOf(() -> guestPasswords.requireTriesLeft(Target.COMMENT , 1L))).isNull();
-        for(int i = 0 ; i < 4 ; i++){
+        for(int i = 0; i < 4; i++){
             check(Target.COMMENT , 1L , "0000");
         }
         // 한 번 남았다
@@ -106,7 +106,7 @@ class GuestPasswordsTest {
     // 1시간에 5번은 조금씩 계속 돌아온다: 12분에 1번
     @Test
     void 막힌_뒤_열두_분이_지나면_한_번_한_시간이_지나면_다섯_번을_다시_넣어_볼_수_있다(){
-        for(int i = 0 ; i < 5 ; i++){
+        for(int i = 0; i < 5; i++){
             check(Target.COMMENT , 1L , "0000");
         }
         time.pass(Duration.ofMinutes(11));
@@ -116,7 +116,7 @@ class GuestPasswordsTest {
         assertThat(check(Target.COMMENT , 1L , "0000")).isEqualTo(ErrorCode.TOO_MANY_PASSWORD_TRIES);
 
         time.pass(Duration.ofHours(1));
-        for(int i = 0 ; i < 5 ; i++){
+        for(int i = 0; i < 5; i++){
             assertThat(check(Target.COMMENT , 1L , "0000")).isEqualTo(ErrorCode.INVALID_PASSWORD);
         }
         assertThat(check(Target.COMMENT , 1L , "0000")).isEqualTo(ErrorCode.TOO_MANY_PASSWORD_TRIES);
@@ -125,8 +125,8 @@ class GuestPasswordsTest {
     // 하루 20번은 처음 센 때부터 하루가 지나야 한꺼번에 돌아온다
     @Test
     void 하루에_스무_번을_틀리면_다음_날까지_막힌다(){
-        for(int hour = 0 ; hour < 4 ; hour++){
-            for(int i = 0 ; i < 5 ; i++){
+        for(int hour = 0; hour < 4; hour++){
+            for(int i = 0; i < 5; i++){
                 assertThat(check(Target.FEEDBACK , 1L , "0000")).isEqualTo(ErrorCode.INVALID_PASSWORD);
             }
             time.pass(Duration.ofHours(1));
@@ -143,7 +143,7 @@ class GuestPasswordsTest {
     @Test
     void 해시_차례가_오지_않으면_PASSWORD_CHECK_BUSY이고_센_것을_돌려준다() throws Exception{
         GuestPasswords onlyOne = new GuestPasswords(encoder , 5 , 20 , 1 , 50 , time);
-        for(int i = 0 ; i < 4 ; i++){
+        for(int i = 0; i < 4; i++){
             assertThat(check(onlyOne , Target.COMMENT , 2L , "0000")).isEqualTo(ErrorCode.INVALID_PASSWORD);
         }
 

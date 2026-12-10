@@ -55,8 +55,7 @@ public class FeedbackService {
     // 저장만 짧은 트랜잭션으로 묶는다. 해시를 만드는 동안 DB 연결을 쥐지 않게 (글 올리기가 사진 처리를 트랜잭션 밖에 둔 것과 같은 이유)
     public Long create(FeedbackCreateForm form , LoginMember member){
         String passwordHash = (member == null) ? guestPasswords.encode(form.getPassword()) : null;
-        Feedback saved = transactionTemplate.execute(status ->
-                feedbackRepository.save(member == null ? guestFeedback(form , passwordHash) : memberFeedback(form , member)));
+        Feedback saved = transactionTemplate.execute(status -> feedbackRepository.save(member == null ? guestFeedback(form , passwordHash) : memberFeedback(form , member)));
         log.info("Feedback created: feedbackId={}, memberId={}" , saved.getId() , saved.getMemberId());
         return saved.getId();
     }

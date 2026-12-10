@@ -370,7 +370,7 @@ class FeedbackApiTest {
         Feedback feedback = save("남을 피드백");
         entityManager.flush();
 
-        for(int i = 0 ; i < 5 ; i++){
+        for(int i = 0; i < 5; i++){
             delete(feedback.getId() , password("4321")).andExpect(status().isForbidden());
         }
         for(String password : List.of("4321" , PASSWORD)){

@@ -146,7 +146,7 @@ class FeedbackDeleteRaceTest {
     @Test
     void 틀린_횟수를_다_쓴_피드백은_읽기_전에_TOO_MANY_PASSWORD_TRIES다(){
         Feedback feedback = saveGuestFeedback();
-        for(int i = 0 ; i < 5 ; i++){
+        for(int i = 0; i < 5; i++){
             assertThatThrownBy(() -> feedbackService.deleteByAuthor(feedback.getId() , "wrong-pass" , null))
                     .isInstanceOfSatisfying(BusinessException.class ,
                             e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_PASSWORD));

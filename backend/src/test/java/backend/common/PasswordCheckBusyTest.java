@@ -87,9 +87,9 @@ class PasswordCheckBusyTest {
                 .andExpect(redirectedUrl("/posts/" + post.getId() + "#comments"))
                 .andReturn();
         // 상세 화면이 이 값으로 칸을 채우고, 비밀번호 칸 아래에 문구를 보인다
-        CommentCreateForm commentForm = (CommentCreateForm)comment.getFlashMap().get("commentForm");
+        CommentCreateForm commentForm = (CommentCreateForm) comment.getFlashMap().get("commentForm");
         assertThat(commentForm.getContent()).isEqualTo("몰린 때 쓴 댓글");
-        BindingResult errors = (BindingResult)comment.getFlashMap().get(BindingResult.MODEL_KEY_PREFIX + "commentForm");
+        BindingResult errors = (BindingResult) comment.getFlashMap().get(BindingResult.MODEL_KEY_PREFIX + "commentForm");
         assertThat(errors.getFieldError("password").getDefaultMessage()).isEqualTo(BUSY);
 
         MvcResult reply = mockMvc.perform(post("/posts/" + post.getId() + "/comments/" + parent.getId() + "/replies")
@@ -101,7 +101,7 @@ class PasswordCheckBusyTest {
                 .andExpect(flash().attribute("replyErrorId" , parent.getId()))
                 .andExpect(flash().attribute("replyErrors" , List.of(BUSY)))
                 .andReturn();
-        CommentCreateForm replyForm = (CommentCreateForm)reply.getFlashMap().get("replyForm");
+        CommentCreateForm replyForm = (CommentCreateForm) reply.getFlashMap().get("replyForm");
         assertThat(replyForm.getContent()).isEqualTo("몰린 때 쓴 답글");
 
         // 처음부터 있던 댓글 하나뿐이다
@@ -124,7 +124,7 @@ class PasswordCheckBusyTest {
                 .andExpect(view().name("feedback/new"))
                 .andExpect(model().attributeHasFieldErrorCode("form" , "password" , "busy"))
                 .andReturn();
-        FeedbackCreateForm form = (FeedbackCreateForm)result.getModelAndView().getModel().get("form");
+        FeedbackCreateForm form = (FeedbackCreateForm) result.getModelAndView().getModel().get("form");
         assertThat(form.getTitle()).isEqualTo("몰린 때 쓴 제목");
         assertThat(form.getContent()).isEqualTo("몰린 때 쓴 내용");
 

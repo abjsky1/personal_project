@@ -206,7 +206,7 @@ class CommentControllerTest {
         Post post = savePost();
         Comment comment = saveComment(post , "안 지워질 댓글");
         String deleteUrl = "/posts/" + post.getId() + "/comments/" + comment.getId() + "/delete";
-        for(int i = 0 ; i < 5 ; i++){
+        for(int i = 0; i < 5; i++){
             mockMvc.perform(post(deleteUrl).param("password" , "0000"))
                     .andExpect(flash().attribute("commentDeleteError" , ErrorCode.INVALID_PASSWORD.getMessage()));
         }

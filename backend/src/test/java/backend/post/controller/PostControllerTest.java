@@ -703,7 +703,7 @@ class PostControllerTest {
     void 같은_글에_다섯_번_틀린_뒤로는_메모_확정_삭제_모두_칸_아래에_여러_번_틀렸다는_메시지를_보여준다() throws Exception{
         Post post = savePost("1234" , "점심");
         saveUserAnalysis(post);
-        for(int i = 0 ; i < 5 ; i++){
+        for(int i = 0; i < 5; i++){
             mockMvc.perform(post("/posts/" + post.getId() + "/delete").param("password" , "0000"))
                     .andExpect(flash().attribute("deleteError" , ErrorCode.INVALID_PASSWORD.getMessage()));
         }

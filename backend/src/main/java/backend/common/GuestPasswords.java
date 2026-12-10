@@ -45,7 +45,7 @@ public class GuestPasswords {
     // 비밀번호로 지키는 것의 종류. 같은 번호라도 글과 댓글은 따로 센다.
     // logName: 로그에 남기는 이름 (전과 같은 "Password mismatch: commentId=..." 줄이 되게)
     public enum Target {
-        POST("postId") , COMMENT("commentId") , FEEDBACK("feedbackId");
+        POST("postId"), COMMENT("commentId"), FEEDBACK("feedbackId");
 
         private final String logName;
 

@@ -271,7 +271,7 @@ class FeedbackControllerTest {
     @Test
     void 같은_피드백에_다섯_번_틀린_뒤로는_삭제하지_않고_상세로_돌아가_여러_번_틀렸다는_메시지를_보여준다() throws Exception{
         Feedback feedback = save("안 지워질 글");
-        for(int i = 0 ; i < 5 ; i++){
+        for(int i = 0; i < 5; i++){
             mockMvc.perform(post("/feedback/" + feedback.getId() + "/delete").param("password" , "0000"))
                     .andExpect(flash().attribute("deleteError" , ErrorCode.INVALID_PASSWORD.getMessage()));
         }

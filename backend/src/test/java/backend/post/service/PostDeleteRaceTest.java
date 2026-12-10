@@ -137,7 +137,7 @@ class PostDeleteRaceTest {
     @Test
     void 틀린_횟수를_다_쓴_글은_읽기_전에_TOO_MANY_PASSWORD_TRIES다(){
         Post post = saveGuestPost();
-        for(int i = 0 ; i < 5 ; i++){
+        for(int i = 0; i < 5; i++){
             assertThatThrownBy(() -> postService.deleteByAuthor(post.getId() , "wrong-pass" , null))
                     .isInstanceOfSatisfying(BusinessException.class ,
                             e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_PASSWORD));

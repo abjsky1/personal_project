@@ -559,8 +559,7 @@ public class PostService {
         // 글을 읽고 비밀번호를 맞춰 보는 사이(BCrypt, 0.1초쯤)에 같은 글의 다른 삭제가 먼저 끝났으면 바뀐 줄이 0이다.
         // 그때는 이미 지운 글이라 POST_NOT_FOUND (웹은 404 화면, 앱은 "없는 글이거나 지운 글이에요.")
         // 전에는 늦은 쪽도 204로 끝나며 지운 시각을 덮어썼고, 운영자 삭제와 겹치면 누가 지웠는지(상태)도 덮어썼다
-        Integer changed = transactionTemplate.execute(status ->
-                postRepository.markDeleted(id , PostStatus.DELETED_BY_AUTHOR , Instant.now() , PostStatus.ACTIVE));
+        Integer changed = transactionTemplate.execute(status -> postRepository.markDeleted(id , PostStatus.DELETED_BY_AUTHOR , Instant.now() , PostStatus.ACTIVE));
         if(changed == null || changed == 0){
             log.info("Post already deleted by another request: postId={}" , id);
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);

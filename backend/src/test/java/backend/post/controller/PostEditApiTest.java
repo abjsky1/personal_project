@@ -411,7 +411,7 @@ class PostEditApiTest {
     @Test
     void 같은_글에_다섯_번_틀린_뒤로는_세_API_모두_429_TOO_MANY_PASSWORD_TRIES이고_아무것도_바꾸지_않는다() throws Exception{
         Post post = uploadAndAnalyze(TWO_FOODS);
-        for(int i = 0 ; i < 5 ; i++){
+        for(int i = 0; i < 5; i++){
             delete(post , passwordForm("9999")).andExpect(status().isForbidden());
         }
 
