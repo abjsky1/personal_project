@@ -2,7 +2,7 @@
 
 - **종류**: 찾은 문제 (배포 뒤 확인, 전부터 있던 것)
 - **발견**: 2026-12-08, JM-130(앱의 사진 올리기) 배포 뒤 운영 확인. 앱 API 주소의 405가 JSON으로 바뀐 것을 본 뒤, 웹 주소에 같은 방식을 보내 견줬다
-- **상태**: 해결 (JM-138, PR #132, 배포 전). 아래 "해결"
+- **상태**: 해결 (JM-138, PR #132, 12-10 11:44 배포). 아래 "해결"
 - **영향**: 브라우저의 form과 찍먹의 화면은 PUT, DELETE를 보내지 않아 손으로 만든 요청만 걸린다. 답은 405 그대로이고 저장되거나 바뀌는 것은 없다. 다만 찍먹의 오류 화면(돌아갈 링크, traceId) 대신 영어로 된 기본 화면이 나온다. 서버가 Spring Boot라는 것이 보이지만 저장소가 공개라 새로 알려지는 것은 없고, 오류의 자세한 내용(스택, 클래스 이름)은 나오지 않는다
 
 ## 현상 (숫자)
@@ -52,12 +52,13 @@
 | 같은 주소의 `POST` | 찍먹의 오류 화면 (405, 없는 주소는 404). `/feedback`은 피드백을 받는 주소라 200과 피드백 폼 | 같다 |
 | 앱 API 주소(`/api/posts`)의 `PUT`, `DELETE`, `PATCH` | 405 JSON 106바이트 (`Allow: POST, GET`) | 같다 |
 
+- 배포 뒤 운영 (12-10 11:45, 봇 이름표. 배포는 11:44에 끝남): `PUT`, `DELETE`, `PATCH` → `/notice` (Accept 둘로 6번) 모두 405와 찍먹의 오류 화면 5,952바이트 (배포 전 11:38의 `PUT /notice`는 405와 기본 화면 284바이트). 없는 주소 `/no-such-page`는 6번 모두 404와 찍먹의 오류 화면 6,118바이트. `POST /notice`는 전처럼 405와 찍먹의 오류 화면 5,952바이트, 앱 API의 `PUT /api/posts`는 405 JSON 106바이트. 이 405 화면도 `POST`의 405 화면처럼 지문 없는 `/css/app.css`를 부른다 ([찾은 문제](2026-12-10-error-page-plain-css-url.md), 할 일)
 - 남긴 것
   - `TRACE`: Tomcat이 앱에 넘기기 전에 막아서, 로컬은 전처럼 405와 기본 화면이다 (앱 API 주소도). 운영은 nginx가 `TRACE`를 스스로 405로 막아 Tomcat까지 오지 않는다 (12-10 10:36 밖에서 확인: `/notice`와 없는 주소 모두 405와 nginx의 150바이트 화면. nginx 설정에 적은 규칙이 아니라 nginx가 원래 받지 않는 방식이다)
   - 웹 주소의 405에 `Allow` 머리글이 없다: 같은 주소의 `POST` 화면과 같다 (화면으로 답할 때는 머리글을 싣지 않는다는 앞선 결정, `PageExceptionHandler.headersOf`). 전에 PUT, DELETE에 나가던 `Allow`는 JSP가 받는 방식이라 맞지도 않았다
   - `OPTIONS`가 있는 주소(`/notice`)는 전처럼 200과 빈 본문, `Allow: GET,HEAD,OPTIONS`다 (Spring의 기본 처리)
 - 테스트: `BrokenRequestValueTest`의 `PUT_DELETE_PATCH로_웹_주소를_부르면_찍먹의_에러_화면이고_상태도_맞다` (실제 Tomcat에 소켓으로 보낸다. 세 방식과 두 Accept, 있는 주소와 없는 주소, 없는 주소의 `OPTIONS`). 고치기 전 코드에서는 기본 화면(Whitelabel)으로 실패했다
-- 원본: 기록 저장소 `update_picture/JM-138/`의 `before-numbers.txt`, `draft1-numbers.txt`, `before-fix-tests.txt`, 사진 `before-put-notice-*`, `draft1-put-notice-*`
+- 원본: 기록 저장소 `update_picture/JM-138/`의 `before-numbers.txt`, `draft1-numbers.txt`, `before-fix-tests.txt`, 사진 `before-put-notice-*`, `draft1-put-notice-*`, 배포 뒤 `after-numbers.txt`와 사진 `after-put-notice-*`
 
 ## 재는 법
 
