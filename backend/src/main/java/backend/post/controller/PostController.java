@@ -29,6 +29,7 @@ import backend.analysis.service.FoodAnalysisService;
 import backend.body.service.BodyService;
 import backend.comment.model.dto.CommentCreateForm;
 import backend.comment.service.CommentService;
+import backend.common.GuestPasswords;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.common.web.Visitors;
@@ -75,8 +76,10 @@ public class PostController {
     private static final String UPLOADED_POSTS = "uploadedPosts";
 
     // 확정 칸으로 돌아가 고쳐서 다시 보낼 수 있는 에러들 (JM-74). 여기에 없는 에러(글 없음, 이미 확정한 글 등)는 에러 화면으로 간다.
+    // 비밀번호를 너무 많이 틀렸거나 차례가 오지 않은 것(JM-141)도 틀린 비밀번호처럼 칸 아래에 문구로 보여 준다
     private static final Set<ErrorCode> CONFIRM_FORM_ERRORS = EnumSet.of(
-            ErrorCode.INVALID_PASSWORD , ErrorCode.INVALID_CONFIRMATION , ErrorCode.CONFIRMATION_TOO_LARGE ,
+            ErrorCode.INVALID_PASSWORD , ErrorCode.TOO_MANY_PASSWORD_TRIES , ErrorCode.PASSWORD_CHECK_BUSY ,
+            ErrorCode.INVALID_CONFIRMATION , ErrorCode.CONFIRMATION_TOO_LARGE ,
             ErrorCode.TYPED_ALREADY_USED , ErrorCode.TYPED_NOT_FOOD , ErrorCode.TYPED_AI_FAILED , ErrorCode.TYPED_AI_UNAVAILABLE);
 
     // 확정 칸에 다시 채워 줄 값의 모양: 고른 것(후보의 순서, typed, -1), 양(숫자 또는 빈칸), 직접 적은 이름(한 줄, 30자까지)
@@ -326,8 +329,9 @@ public class PostController {
             try{
                 postService.updateMemo(id , form.getMemo() , form.getPassword() , viewerId);
             }catch(BusinessException e){
-                // 비밀번호가 틀린 경우만 여기서 처리하고, 다른 에러(글 없음, 글쓴 회원이 아님 등)는 그대로 던져서 에러 화면으로 보낸다.
-                if(e.getErrorCode() != ErrorCode.INVALID_PASSWORD){
+                // 비밀번호를 맞춰 보다 난 에러(틀림, 너무 많이 틀림, 차례가 오지 않음, JM-141)만 여기서 처리하고,
+                // 다른 에러(글 없음, 글쓴 회원이 아님 등)는 그대로 던져서 에러 화면으로 보낸다.
+                if(!GuestPasswords.PASSWORD_ERRORS.contains(e.getErrorCode())){
                     throw e;
                 }
                 error = e.getErrorCode().getMessage();
@@ -425,8 +429,9 @@ public class PostController {
         try{
             memberPost = postService.deleteByAuthor(id , password , viewerId);
         }catch(BusinessException e){
-            // 비밀번호가 틀린 경우만 여기서 처리하고, 다른 에러(글 없음 등)는 그대로 던져서 에러 화면으로 보낸다.
-            if(e.getErrorCode() != ErrorCode.INVALID_PASSWORD){
+            // 비밀번호를 맞춰 보다 난 에러(틀림, 너무 많이 틀림, 차례가 오지 않음, JM-141)만 여기서 처리하고,
+            // 다른 에러(글 없음 등)는 그대로 던져서 에러 화면으로 보낸다.
+            if(!GuestPasswords.PASSWORD_ERRORS.contains(e.getErrorCode())){
                 throw e;
             }
             // 상세 화면으로 돌아가서 "글 삭제" 칸을 펼친 채 메시지를 보여 준다. (새로고침해도 메시지는 다시 나오지 않는다)

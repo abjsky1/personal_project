@@ -388,6 +388,8 @@ class PostEditApiTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("INVALID_PASSWORD"))
                 .andExpect(jsonPath("$.message").value("비밀번호가 맞지 않습니다."));
+        // 이 테스트는 같은 글에 다섯 번 틀린다 (메모 1, 지우기 3, 확정 1). 1시간에 5번이 한도라 하나를 더 하면 마지막이 429다 (JM-141).
+        // 더 넣으려면 글을 하나 더 올린다
         // 지우기는 빈 비밀번호도 웹처럼 틀린 비밀번호다
         for(String password : List.of("9999" , "" , "1".repeat(21))){
             delete(post , passwordForm(password))
@@ -403,6 +405,30 @@ class PostEditApiTest {
         assertThat(postRepository.findById(post.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.ACTIVE);
         assertThat(analysisOf(post).isConfirmed()).isFalse();
         assertThat(analysisOf(post).isTypedUsed()).isFalse();
+    }
+
+    // 같은 글에 다섯 번 틀린 뒤로는 세 API 모두 맞춰 보지 않고 429 (JM-141, 셋이 같은 글의 횟수를 함께 쓴다). 맞는 비밀번호도 잠시 막힌다
+    @Test
+    void 같은_글에_다섯_번_틀린_뒤로는_세_API_모두_429_TOO_MANY_PASSWORD_TRIES이고_아무것도_바꾸지_않는다() throws Exception{
+        Post post = uploadAndAnalyze(TWO_FOODS);
+        for(int i = 0; i < 5; i++){
+            delete(post , passwordForm("9999")).andExpect(status().isForbidden());
+        }
+
+        memo(post , memoForm("고친 메모" , PASSWORD))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("TOO_MANY_PASSWORD_TRIES"))
+                .andExpect(jsonPath("$.message").value("비밀번호를 여러 번 틀렸습니다. 잠시 후 다시 해 주세요."));
+        delete(post , passwordForm(PASSWORD))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("TOO_MANY_PASSWORD_TRIES"));
+        confirm(post , confirmForm(PASSWORD , food("0" , "300" , null) , food("0" , "210" , null)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("TOO_MANY_PASSWORD_TRIES"));
+
+        assertThat(memoOf(post)).isNull();
+        assertThat(postRepository.findById(post.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.ACTIVE);
+        assertThat(analysisOf(post).isConfirmed()).isFalse();
         verify(foodAnalyzer , never()).estimateTyped(any() , any());
     }
 

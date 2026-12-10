@@ -1,14 +1,15 @@
 package backend.comment.service;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.springframework.data.domain.Limit;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import backend.comment.model.dto.AppComment;
 import backend.comment.model.dto.AppCommentPage;
@@ -18,6 +19,8 @@ import backend.comment.model.dto.CommentPage;
 import backend.comment.model.dto.CommentView;
 import backend.comment.model.entity.Comment;
 import backend.comment.model.repository.CommentRepository;
+import backend.common.GuestPasswords;
+import backend.common.GuestPasswords.Target;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.member.model.dto.LoginMember;
@@ -40,34 +43,43 @@ public class CommentService {
     private final CommentRepository commentRepository;
     private final PostRepository postRepository;
     private final MemberRepository memberRepository;
-    private final PasswordEncoder passwordEncoder;
+    private final GuestPasswords guestPasswords;
+    private final TransactionTemplate transactionTemplate;
 
     // 댓글 저장. 없거나 삭제된 글에는 달 수 없다 (POST_NOT_FOUND → 404 화면).
     // member: 로그인한 회원이면 그 회원의 댓글로 (JM-137, 닉네임과 비밀번호 칸을 보지 않는다), 비회원이면 null
-    @Transactional
+    // 댓글과 답글을 다는 네 메서드에는 @Transactional을 붙이지 않는다 (JM-141): 글(과 달릴 댓글)을 확인한 뒤,
+    // 비회원의 비밀번호 해시(0.1초쯤)를 트랜잭션 밖에서 만들고, 저장만 짧은 트랜잭션(transactionTemplate)으로 묶는다. 해시를 만드는 동안 DB 연결을 쥐지 않게.
+    // 확인을 해시보다 먼저 한다: 없는 글에 보낸 요청이 해시 차례를 쓰지 않게 (JM-141 검토).
+    // 확인과 저장 사이에 글이 지워질 수 있는 것은 전과 같다 (전에도 확인은 잠그지 않는 읽기였고, 사이에 해시가 있었다)
     public Long create(Long postId , CommentCreateForm form , LoginMember member){
-        return saveComment(postId , form , member).getId();
+        requirePublicPost(postId);
+        String passwordHash = guestHash(form , member);
+        return transactionTemplate.execute(status -> saveComment(postId , form , member , passwordHash).getId());
     }
 
     // 앱의 댓글 달기 (POST /api/posts/{id}/comments, JM-129). 웹과 같은 저장이고, 단 댓글을 목록의 댓글과 같은 모양으로 돌려준다
-    @Transactional
     public AppComment createForApp(Long postId , CommentCreateForm form){
         // 방금 단 댓글이라 답글이 없다. 앱의 댓글은 아직 비회원으로만 단다 (앱은 이 주소에 로그인 값을 싣지 않는다, JM-136)
-        return AppComment.from(saveComment(postId , form , null) , List.of());
+        requirePublicPost(postId);
+        String passwordHash = guestHash(form , null);
+        return transactionTemplate.execute(status -> AppComment.from(saveComment(postId , form , null , passwordHash) , List.of()));
     }
 
     // 답글 저장. 답글은 한 단계만 달 수 있어서, 이 글의 살아 있는 일반 댓글에만 달린다.
     // 답글에 답글을 달거나 지운 댓글에 달려고 하면 댓글을 찾지 못한 것으로 본다 (COMMENT_NOT_FOUND → 404 화면).
     // member는 댓글 저장과 같다 (JM-137)
-    @Transactional
     public Long createReply(Long postId , Long parentId , CommentCreateForm form , LoginMember member){
-        return saveReply(postId , parentId , form , member).getId();
+        requireReplyTarget(postId , parentId);
+        String passwordHash = guestHash(form , member);
+        return transactionTemplate.execute(status -> saveReply(postId , parentId , form , member , passwordHash).getId());
     }
 
     // 앱의 답글 달기 (POST /api/posts/{id}/comments/{commentId}/replies, JM-129). 웹과 같은 저장과 같은 규칙이다
-    @Transactional
     public AppComment createReplyForApp(Long postId , Long parentId , CommentCreateForm form){
-        return AppComment.from(saveReply(postId , parentId , form , null) , List.of());
+        requireReplyTarget(postId , parentId);
+        String passwordHash = guestHash(form , null);
+        return transactionTemplate.execute(status -> AppComment.from(saveReply(postId , parentId , form , null , passwordHash) , List.of()));
     }
 
     // 한 글의 댓글 목록. cursor가 없으면 처음부터, 있으면 그 번호 다음 댓글부터 (오래된 순)
@@ -107,8 +119,13 @@ public class CommentService {
     // 댓글 번호와 글 번호가 함께 맞아야 찾는다 (주소의 글 번호와 다른 글의 댓글은 지우지 못하게)
     // 회원의 댓글(JM-137)은 단 회원으로 로그인했을 때만 비밀번호 없이 지운다 (viewerId: 로그인한 사람, 아니면 null).
     // 다른 사람이면 비밀번호를 맞춰 보지 않고 NOT_COMMENT_OWNER (회원의 글과 같다)
-    @Transactional
+    // 이 메서드에는 @Transactional을 붙이지 않는다 (JM-141): 읽고, 비밀번호를 트랜잭션 밖에서 맞춰 본 뒤(그동안 DB 연결을 쥐지 않게),
+    // 아직 살아 있는 댓글일 때만 바꾸는 UPDATE 한 문장으로 지운다 (글의 삭제와 같은 방법, JM-138).
+    // 맞춰 보는 사이에 같은 댓글의 다른 삭제가 먼저 끝났으면 바뀐 줄이 0이라 COMMENT_NOT_FOUND
+    // (전에는 늦은 쪽도 204로 끝나며 지운 시각을 덮어썼고, 운영자 삭제와 겹치면 누가 지웠는지(상태)도 덮어썼다)
     public void deleteByAuthor(Long postId , Long commentId , String password , Long viewerId){
+        // 틀린 횟수를 다 쓴 댓글이면 읽기 전에 TOO_MANY_PASSWORD_TRIES (GuestPasswords)
+        guestPasswords.requireTriesLeft(Target.COMMENT , commentId);
         Comment comment = commentRepository.findByIdAndPostIdAndStatus(commentId , postId , PostStatus.ACTIVE)
                 .orElseThrow(() -> new BusinessException(ErrorCode.COMMENT_NOT_FOUND));
 
@@ -119,22 +136,29 @@ public class CommentService {
             }
         }
         // password == null: 로그인한 회원의 화면은 비밀번호 칸 없이 보낸다 (비회원의 댓글이면 틀린 비밀번호와 같다)
-        else if(password == null || !passwordEncoder.matches(password , comment.getPasswordHash())){
-            // 입력한 비밀번호는 로그에 남기지 않는다 (PostService와 같음)
-            log.warn("Password mismatch: commentId={}" , commentId);
-            throw new BusinessException(ErrorCode.INVALID_PASSWORD);
+        // 틀리면 INVALID_PASSWORD, 이 댓글에 너무 많이 틀렸으면 TOO_MANY_PASSWORD_TRIES (GuestPasswords)
+        else{
+            guestPasswords.check(Target.COMMENT , commentId , password , comment.getPasswordHash());
         }
 
-        comment.deleteByAuthor();
+        Integer changed = transactionTemplate.execute(status -> markDeleted(commentId , PostStatus.DELETED_BY_AUTHOR));
+        if(changed == null || changed == 0){
+            log.info("Comment already deleted by another request: commentId={}" , commentId);
+            throw new BusinessException(ErrorCode.COMMENT_NOT_FOUND);
+        }
         log.info("Comment deleted by author: commentId={}, postId={}" , commentId , postId);
     }
 
     // 운영자 삭제 (관리자 API): 비밀번호 없이 상태만 바꾼다
+    // 읽은 뒤 작성자 삭제와 같은 UPDATE 한 문장으로 지운다 (JM-141). 읽고 나서 작성자가 먼저 지웠으면 작성자가 지운 댓글로 남고 COMMENT_NOT_FOUND
+    // (전에는 읽은 줄을 통째로 다시 써서 누가 지웠는지를 덮어쓸 수 있었다). 읽는 것은 로그에 글 번호를 남기려고다
     @Transactional
     public void deleteByAdmin(Long commentId){
         Comment comment = commentRepository.findByIdAndStatus(commentId , PostStatus.ACTIVE)
                 .orElseThrow(() -> new BusinessException(ErrorCode.COMMENT_NOT_FOUND));
-        comment.deleteByAdmin();
+        if(markDeleted(commentId , PostStatus.DELETED_BY_ADMIN) == 0){
+            throw new BusinessException(ErrorCode.COMMENT_NOT_FOUND);
+        }
         log.info("Admin deleted comment: commentId={}, postId={}" , commentId , comment.getPostId());
     }
 
@@ -145,28 +169,40 @@ public class CommentService {
         return commentRepository.purgeByPostId(postId);
     }
 
-    // 웹과 앱이 함께 쓰는 댓글 저장: 글을 확인하고 저장한 뒤 한 줄 남긴다
-    private Comment saveComment(Long postId , CommentCreateForm form , LoginMember member){
-        requirePublicPost(postId);
+    // 비회원이면 넣은 비밀번호의 해시를 만든다 (트랜잭션 밖에서, GuestPasswords). 회원이면 비밀번호가 없어서 null
+    private String guestHash(CommentCreateForm form , LoginMember member){
+        return (member == null) ? guestPasswords.encode(form.getPassword()) : null;
+    }
 
-        Comment saved = save(postId , null , form , member);
+    // 아직 살아 있는 댓글일 때만 상태와 지운 시각을 바꾼다. 바뀐 줄 수를 돌려준다 (0이면 없거나 이미 지운 댓글). 트랜잭션 안에서 부른다
+    private int markDeleted(Long commentId , PostStatus status){
+        return commentRepository.markDeleted(commentId , status , Instant.now() , PostStatus.ACTIVE);
+    }
+
+    // 웹과 앱이 함께 쓰는 댓글 저장: 저장한 뒤 한 줄 남긴다 (글은 부르는 쪽이 해시 전에 확인했다)
+    private Comment saveComment(Long postId , CommentCreateForm form , LoginMember member , String passwordHash){
+        Comment saved = save(postId , null , form , member , passwordHash);
         log.info("Comment created: postId={}, commentId={}, memberId={}" , postId , saved.getId() , saved.getMemberId());
         return saved;
     }
 
-    // 웹과 앱이 함께 쓰는 답글 저장: 글과 달릴 댓글을 확인하고 저장한 뒤 한 줄 남긴다
-    private Comment saveReply(Long postId , Long parentId , CommentCreateForm form , LoginMember member){
+    // 답글이 달릴 곳의 확인: 글이 살아 있는 공개 글이고, 달릴 댓글이 이 글의 살아 있는 일반 댓글이어야 한다 (답글에 답글은 안 된다)
+    private void requireReplyTarget(Long postId , Long parentId){
         requirePublicPost(postId);
         commentRepository.findByIdAndPostIdAndStatusAndParentIdIsNull(parentId , postId , PostStatus.ACTIVE)
                 .orElseThrow(() -> new BusinessException(ErrorCode.COMMENT_NOT_FOUND));
+    }
 
-        Comment saved = save(postId , parentId , form , member);
+    // 웹과 앱이 함께 쓰는 답글 저장: 저장한 뒤 한 줄 남긴다 (글과 달릴 댓글은 부르는 쪽이 해시 전에 확인했다)
+    private Comment saveReply(Long postId , Long parentId , CommentCreateForm form , LoginMember member , String passwordHash){
+        Comment saved = save(postId , parentId , form , member , passwordHash);
         log.info("Comment reply created: postId={}, parentId={}, commentId={}, memberId={}" , postId , parentId , saved.getId() ,
                 saved.getMemberId());
         return saved;
     }
 
-    private Comment save(Long postId , Long parentId , CommentCreateForm form , LoginMember member){
+    // passwordHash: 비회원이면 트랜잭션 밖에서 미리 만든 해시 (guestHash)
+    private Comment save(Long postId , Long parentId , CommentCreateForm form , LoginMember member , String passwordHash){
         if(member != null){
             return commentRepository.save(Comment.byMember(postId , parentId , member.id() , memberNickname(member) , form.getContent().strip()));
         }
@@ -174,7 +210,7 @@ public class CommentService {
                 postId ,
                 parentId ,
                 form.getNickname().strip() ,
-                passwordEncoder.encode(form.getPassword()) ,
+                passwordHash ,
                 form.getContent().strip()));
     }
 

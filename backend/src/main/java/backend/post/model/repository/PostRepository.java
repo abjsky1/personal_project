@@ -67,6 +67,14 @@ public interface PostRepository extends JpaRepository<Post,Long> {
     int markDeleted(@Param("id") Long id , @Param("status") PostStatus status , @Param("deletedAt") Instant deletedAt ,
             @Param("active") PostStatus active);
 
+    // 메모를 고친다 (JM-53, PostService.updateMemo). 아직 살아 있는 글일 때만 바꾸고, 바꾼 줄 수를 돌려준다 (JM-141)
+    // 글쓴이 확인(비밀번호를 맞춰 보는 0.1초쯤)은 트랜잭션 밖에서 먼저 끝낸다. 그사이 글이 지워졌으면 0줄이다 → 부르는 쪽이 POST_NOT_FOUND
+    // 메모 칸만 쓴다 (전의 변경 감지도 @DynamicUpdate라 메모만 썼다).
+    // 같은 메모로 저장해도 1이다: MySQL 드라이버는 찾은 줄을 센다. 연결 주소에 useAffectedRows=true를 넣으면 0이 되니 넣지 않는다 (SmallThumbnailQueryTest)
+    @Modifying(flushAutomatically = true , clearAutomatically = true)
+    @Query("update Post p set p.memo = :memo where p.id = :id and p.status = :active")
+    int changeMemo(@Param("id") Long id , @Param("memo") String memo , @Param("active") PostStatus active);
+
     // 글쓴 회원이 공개와 나만 보기를 바꾼다 (JM-115, PostService.changeVisibility). 아직 그 회원의 살아 있는 글일 때만 바꾸고, 바꾼 줄 수를 돌려준다
     @Modifying(clearAutomatically = true)
     @Query("update Post p set p.visibility = :visibility where p.id = :id and p.memberId = :memberId and p.status = :active")

@@ -200,6 +200,27 @@ class CommentControllerTest {
         assertThat(commentRepository.findById(comment.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.ACTIVE);
     }
 
+    // 같은 댓글에 다섯 번 틀린 뒤로는 맞춰 보지 않는다 (JM-141). 에러 화면이 아니라 틀린 비밀번호처럼 그 댓글 아래에 문구로 보여 준다
+    @Test
+    void 같은_댓글에_다섯_번_틀린_뒤로는_삭제하지_않고_그_댓글_자리로_돌아가_여러_번_틀렸다는_메시지를_넘긴다() throws Exception{
+        Post post = savePost();
+        Comment comment = saveComment(post , "안 지워질 댓글");
+        String deleteUrl = "/posts/" + post.getId() + "/comments/" + comment.getId() + "/delete";
+        for(int i = 0; i < 5; i++){
+            mockMvc.perform(post(deleteUrl).param("password" , "0000"))
+                    .andExpect(flash().attribute("commentDeleteError" , ErrorCode.INVALID_PASSWORD.getMessage()));
+        }
+
+        // 맞는 비밀번호도 맞춰 보지 않는다
+        mockMvc.perform(post(deleteUrl).param("password" , "1234"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/posts/" + post.getId() + "#comment-" + comment.getId()))
+                .andExpect(flash().attribute("commentDeleteError" , ErrorCode.TOO_MANY_PASSWORD_TRIES.getMessage()))
+                .andExpect(flash().attribute("commentDeleteErrorId" , comment.getId()));
+
+        assertThat(commentRepository.findById(comment.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.ACTIVE);
+    }
+
     @Test
     void 다른_글의_댓글은_주소를_바꿔도_지울_수_없다() throws Exception{
         Post post = savePost();

@@ -27,7 +27,8 @@ import lombok.RequiredArgsConstructor;
 // 로그인하지 않았거나 다른 회원이면 403 NOT_POST_OWNER, 실은 로그인 값이 끝났으면 401 LOGIN_EXPIRED다.
 // 앱은 고칠 수 있는 글(AppPostDetail의 passwordPost나 mine)에만 칸을 보인다. 회원의 자기 글에는 비밀번호 칸이 없다
 // 웹은 글을 방금 올린 브라우저면 비밀번호 없이 확정하지만(세션), 앱 API는 늘 비밀번호를 본다. 앱이 방금 올린 글이면 올릴 때 넣은 비밀번호를 싣는다
-// @RestController라서 오류도 JSON이다 (ApiExceptionHandler): 없거나 지운 글은 404 POST_NOT_FOUND, 비밀번호가 틀리면 403 INVALID_PASSWORD 등
+// @RestController라서 오류도 JSON이다 (ApiExceptionHandler): 없거나 지운 글은 404 POST_NOT_FOUND, 비밀번호가 틀리면 403 INVALID_PASSWORD 등.
+// 같은 글에 너무 많이 틀렸으면 세 API 모두 429 TOO_MANY_PASSWORD_TRIES (맞는 비밀번호도), 맞춰 볼 차례가 오지 않으면 503 PASSWORD_CHECK_BUSY (JM-141)
 // 성공의 답은 형식을 JSON으로 정해 둔다 (contentType): Accept에 JSON이 없는 요청이 고친 뒤에 406이 되지 않게 (찾은 문제 2026-12-08)
 // 쓰기의 횟수 제한은 웹처럼 두지 않는다 (기획서 18절). JSON 본문은 64KB까지만 읽는다 (ApiBodyLimitInterceptor)
 // 주소는 웹과 같은 모양으로 POST에 /memo, /delete, /confirm을 붙인다 (앱의 댓글 지우기와 같다)
