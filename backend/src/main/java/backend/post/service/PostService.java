@@ -521,8 +521,14 @@ public class PostService {
         Post post = findVisiblePost(id , viewerId);
         checkAuthor(post , password , viewerId);
 
-        // 상태만 바꾸면 메서드가 끝날 때(트랜잭션 종료) JPA가 UPDATE를 실행한다.
-        post.deleteByAuthor();
+        // 아직 살아 있는 글일 때만 바꾸는 UPDATE 한 문장으로 지운다 (JM-138, 공개 바꾸기와 같은 방법)
+        // 글을 읽고 비밀번호를 맞춰 보는 사이(BCrypt, 0.1초쯤)에 같은 글의 다른 삭제가 먼저 끝났으면 바뀐 줄이 0이다.
+        // 그때는 이미 지운 글이라 POST_NOT_FOUND (웹은 404 화면, 앱은 "없는 글이거나 지운 글이에요.")
+        // 전에는 늦은 쪽도 204로 끝나며 지운 시각을 덮어썼고, 운영자 삭제와 겹치면 누가 지웠는지(상태)도 덮어썼다
+        if(postRepository.markDeleted(id , PostStatus.DELETED_BY_AUTHOR , Instant.now() , PostStatus.ACTIVE) == 0){
+            log.info("Post already deleted by another request: postId={}" , id);
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
         log.info("Post deleted by author: postId={}" , id);
         return post.isByMember();
     }
@@ -576,10 +582,12 @@ public class PostService {
     // 운영자 삭제 (관리자 화면과 운영자 API). 비밀번호 확인 없이 상태를 DELETED_BY_ADMIN으로 바꾼다.
     // 지운 글은 관리자 보관함(JM-132)으로 가서 되돌리거나 완전히 지울 수 있다. 위치는 완전 삭제할 때까지 남겨 둔다.
     // 운영자 행동은 로그에 남긴다 (기획서 5.1절)
+    // 작성자 삭제와 같이, 아직 살아 있는 글일 때만 바꾸는 UPDATE 한 문장 (JM-138). 없는 글이거나 이미 지운 글이면 POST_NOT_FOUND
     @Transactional
     public void deleteByAdmin(Long id){
-        Post post = findActivePost(id);
-        post.deleteByAdmin();
+        if(postRepository.markDeleted(id , PostStatus.DELETED_BY_ADMIN , Instant.now() , PostStatus.ACTIVE) == 0){
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
         log.info("Admin deleted post: postId={}" , id);
     }
 

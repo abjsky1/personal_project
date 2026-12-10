@@ -8,6 +8,7 @@ import java.io.OutputStream;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,14 +18,23 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+
+import backend.member.model.entity.Member;
+import backend.member.model.repository.MemberRepository;
+import backend.member.service.LoginService;
+import backend.member.service.MemberTokens;
+import backend.userevent.model.vo.Requester;
 
 // 실제 Tomcat을 띄워 잘못된 요청 값을 보내고, 500이 아니라 400번대로 답하는지와 ERROR 로그가 없는지 검사한다 (JM-107)
 // 운영에서는 ERROR 로그 한 줄이 운영자에게 에러 알림 메일로 간다. 누가 주소 하나를 잘못 보냈다고 메일이 가면 안 된다.
@@ -45,6 +55,22 @@ class BrokenRequestValueTest {
     @Value("${local.server.port}")
     private int port;
 
+    // 회원의 글쓰기 화면을 그려 보는 테스트가 회원을 만들고 로그인한다 (JM-138)
+    @Autowired
+    private MemberRepository memberRepository;
+
+    @Autowired
+    private LoginService loginService;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    // 이 테스트가 만든 회원 (없으면 null)
+    private Long memberId;
+
     // 테스트하는 동안 앱의 로그를 모아 두는 곳 (logback의 ListAppender: 로그 한 줄을 목록에 하나씩 쌓는다)
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
     private final Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
@@ -59,6 +85,16 @@ class BrokenRequestValueTest {
     void stopCollecting(){
         root.detachAppender(logs);
         logs.stop();
+    }
+
+    // 실제 서버가 받은 요청은 테스트와 다른 트랜잭션이라 되돌릴 수 없다. 만든 회원과 로그인 기록은 여기서 지운다 (MealScreensTest와 같다)
+    @AfterEach
+    void deleteMember(){
+        if(memberId != null){
+            jdbcTemplate.update("delete from member_logins where member_id = ?" , memberId);
+            jdbcTemplate.update("delete from user_events where member_id = ?" , memberId);
+            jdbcTemplate.update("delete from members where id = ?" , memberId);
+        }
     }
 
     @Test
@@ -173,6 +209,84 @@ class BrokenRequestValueTest {
         assertThat(send("DELETE /feedback HTTP/1.1" , "text/html" , "application/x-www-form-urlencoded" , body).status())
                 .isEqualTo(405);
         assertThat(errors()).isEmpty();
+    }
+
+    @Test
+    void PUT_DELETE_PATCH로_웹_주소를_부르면_찍먹의_에러_화면이고_상태도_맞다() throws IOException{
+        // 전에는 JSP가 GET, POST, HEAD가 아닌 요청을 그리지 않고 405를 보내, Spring Boot의 기본 오류 화면(Whitelabel, Accept가 text/html일 때)이나
+        // 기본 JSON(Accept가 */*일 때)이 나왔다. 없는 주소의 404도 405로 바뀌었다 (JM-138)
+        for(String method : List.of("PUT" , "DELETE" , "PATCH")){
+            for(String accept : List.of("text/html" , "*/*")){
+                Response wrongMethod = send(method + " /notice HTTP/1.1" , accept , null , null);
+                Response noPage = send(method + " /no-such-page HTTP/1.1" , accept , null , null);
+
+                assertThat(wrongMethod.status()).isEqualTo(405);
+                assertThat(wrongMethod.headers()).containsIgnoringCase("Content-Type: text/html");
+                assertThat(wrongMethod.body()).contains("문제가 생겼어요 - 찍먹")
+                        .contains(ErrorCode.METHOD_NOT_ALLOWED.getMessage())
+                        // 요청 번호도 그대로 나온다 (로그의 traceId)
+                        .contains("문의할 때 이 번호를 알려 주세요")
+                        .doesNotContain("Whitelabel");
+                assertThat(noPage.status()).isEqualTo(404);
+                assertThat(noPage.body()).contains(ErrorCode.NOT_FOUND.getMessage());
+            }
+        }
+        // OPTIONS도 JSP가 그리지 않는 방식이다. 전에는 없는 주소에 404와 빈 본문이었다
+        Response options = send("OPTIONS /no-such-page HTTP/1.1" , "text/html" , null , null);
+        assertThat(options.status()).isEqualTo(404);
+        assertThat(options.body()).contains(ErrorCode.NOT_FOUND.getMessage());
+        assertThat(errors()).isEmpty();
+    }
+
+    @Test
+    void 웹_글쓰기에_손으로_만든_값을_보내면_그_칸_아래에_한국어_문구가_나온다() throws IOException{
+        // 화면의 단추와 칸으로는 보낼 수 없는 값 (JM-138). 전에는 확정 방식 칸 아래에 Spring의 영어 문장(서버 안의 클래스 이름과 보낸 값)이 나오고,
+        // 동의 칸은 문구 자리가 없어 아무 말 없이 글쓰기 화면이 다시 나왔다. 검사에 걸려 사진을 읽기 전이라 아무것도 저장하지 않는다
+        Response mode = send("POST /posts HTTP/1.1" , "text/html" , MULTIPART , multipartBody(guestFields("confirmMode" , "user") , new byte[10]));
+        Response consent = send("POST /posts HTTP/1.1" , "text/html" , MULTIPART ,
+                multipartBody(guestFields("locationConsent" , "maybe") , new byte[10]));
+
+        // form:errors가 그리는 문구: <p id="칸이름.errors" class="error">문구</p>
+        assertThat(mode.status()).isEqualTo(200);
+        assertThat(mode.body()).contains("id=\"confirmMode.errors\" class=\"error\">" + FieldErrorResponse.BINDING_FAILURE_MESSAGE)
+                .doesNotContain("Failed to convert")
+                .doesNotContain("backend.analysis");
+        assertThat(consent.status()).isEqualTo(200);
+        assertThat(consent.body()).contains("id=\"locationConsent.errors\" class=\"error\">" + FieldErrorResponse.BINDING_FAILURE_MESSAGE)
+                .doesNotContain("Failed to convert");
+        assertThat(errors()).isEmpty();
+    }
+
+    @Test
+    void 회원의_글쓰기에_모르는_공개_범위를_보내면_공개_범위_칸_아래에_한국어_문구가_나온다() throws IOException{
+        // 공개 범위 칸은 회원의 글쓰기 화면에만 있다 (JM-115). 전에는 그 칸에 문구 자리가 없어 아무 말 없이 글쓰기 화면이 다시 나왔다 (JM-138)
+        Member member = memberRepository.saveAndFlush(new Member("jm138vis" , "jm138vis@example.com" ,
+                passwordEncoder.encode("jjikmuk-1234") , "공개범위"));
+        memberId = member.getId();
+        // 198.51.100.0/24는 문서용으로 남겨 둔 IP 대역
+        String login = loginService.start(memberId , false , new Requester("198.51.100.64" , "JmTest/1.0"));
+        // 회원의 form은 우리 화면에서 보낸 것만 받는다 (MemberFormToken): 쿠키 jm_form과 같은 값을 _csrf 칸에 싣는다 (화면이 하는 대로)
+        String formToken = MemberTokens.newToken();
+        Map<String,String> fields = new LinkedHashMap<>();
+        fields.put("_csrf" , formToken);
+        fields.put("visibility" , "SECRET");
+
+        Response page = send("POST /posts HTTP/1.1" , "text/html" , MULTIPART , multipartBody(fields , new byte[10]) ,
+                "Cookie: jm_login=" + login + "; jm_form=" + formToken);
+
+        assertThat(page.status()).isEqualTo(200);
+        assertThat(page.body()).contains("id=\"visibility.errors\" class=\"error\">" + FieldErrorResponse.BINDING_FAILURE_MESSAGE)
+                .doesNotContain("Failed to convert");
+        assertThat(errors()).isEmpty();
+    }
+
+    // 비회원 글쓰기의 칸들 (닉네임, 비밀번호)에 손으로 만든 칸 하나를 더한다
+    private static Map<String,String> guestFields(String name , String value){
+        Map<String,String> fields = new LinkedHashMap<>();
+        fields.put("nickname" , "jm138");
+        fields.put("password" , "1234");
+        fields.put(name , value);
+        return fields;
     }
 
     @Test
@@ -366,12 +480,50 @@ class BrokenRequestValueTest {
             }
             out.flush();
 
-            String text = new String(socket.getInputStream().readAllBytes() , StandardCharsets.UTF_8);
+            byte[] raw = socket.getInputStream().readAllBytes();
+            // 머리와 본문 사이의 빈 줄
+            int headEnd = indexOf(raw , "\r\n\r\n".getBytes(StandardCharsets.US_ASCII) , 0);
+            String headText = new String(raw , 0 , headEnd , StandardCharsets.UTF_8);
+            byte[] bodyBytes = Arrays.copyOfRange(raw , headEnd + 4 , raw.length);
+            if(headText.toLowerCase().contains("transfer-encoding: chunked")){
+                bodyBytes = unchunk(bodyBytes);
+            }
             // 첫 줄: "HTTP/1.1 400 " → 10번째 글자부터 3자리가 상태
-            int status = Integer.parseInt(text.substring(9 , 12));
-            int bodyStart = text.indexOf("\r\n\r\n");
-            return new Response(status , text.substring(0 , bodyStart) , text.substring(bodyStart + 4));
+            int status = Integer.parseInt(headText.substring(9 , 12));
+            return new Response(status , headText , new String(bodyBytes , StandardCharsets.UTF_8));
         }
+    }
+
+    // 나눠 보낸 본문(Transfer-Encoding: chunked)을 이어 붙인다. 조각마다 "16진수 길이 줄, 내용, 빈 줄"이고 길이가 0인 조각이 끝이다 (JM-138)
+    // 글쓰기 화면처럼 8KB가 넘는 화면은 조각이 둘 이상이다. 이어 붙이지 않으면 나뉜 자리에 길이 줄이 끼어,
+    // 찾는 문구가 그 자리에 걸치면 없다고 나오고 한글 한 글자가 나뉘어 깨질 수도 있다 (그래서 글자로 바꾸기 전에 바이트로 잇는다)
+    private static byte[] unchunk(byte[] body){
+        byte[] lineEnd = "\r\n".getBytes(StandardCharsets.US_ASCII);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int at = 0;
+        while(at < body.length){
+            int sizeEnd = indexOf(body , lineEnd , at);
+            // 길이 뒤에 ";이름=값"이 붙을 수 있다 (조각 확장). 앞의 16진수만 읽는다
+            String sizeText = new String(body , at , sizeEnd - at , StandardCharsets.US_ASCII).split(";")[0].trim();
+            int size = Integer.parseInt(sizeText , 16);
+            if(size == 0){
+                break;
+            }
+            out.write(body , sizeEnd + 2 , size);
+            // 내용 뒤의 줄바꿈(\r\n)까지 건너뛴다
+            at = sizeEnd + 2 + size + 2;
+        }
+        return out.toByteArray();
+    }
+
+    // bytes 안에서 from 자리부터 찾는 바이트 줄(target)이 처음 나오는 자리. 없으면 테스트가 잘못된 응답을 받은 것이라 실패시킨다
+    private static int indexOf(byte[] bytes , byte[] target , int from){
+        for(int i = from; i <= bytes.length - target.length; i++){
+            if(Arrays.equals(bytes , i , i + target.length , target , 0 , target.length)){
+                return i;
+            }
+        }
+        throw new IllegalStateException("응답에서 찾지 못함: " + new String(target , StandardCharsets.US_ASCII).replace("\r\n" , "\\r\\n"));
     }
 
     private record Response(int status , String headers , String body) {
