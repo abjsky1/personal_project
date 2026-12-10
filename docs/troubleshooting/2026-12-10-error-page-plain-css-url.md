@@ -16,6 +16,8 @@
 | `POST /notice` | 405, 5,952바이트 | `/css/app.css` (지문 없음). 아이콘도 `/brand/favicon-16.png` 등 지문 없음 |
 | `GET /css/app.css` | 200, 65,999바이트, `Cache-Control: max-age=31536000` (365일) | |
 
+- JM-138 배포 뒤 (12-10 11:45, 원본은 `after-numbers.txt`): 이제 찍먹의 오류 화면이 된 `PUT`, `DELETE`, `PATCH /notice`의 405 화면(5,952바이트)도 `/css/app.css`를 부른다. 없는 주소의 404 화면(6,118바이트)은 새 지문 주소(`/css/app-96a92005….css`)다
+
 ## 원인
 
 - 운영은 CSS와 그림의 주소에 파일 내용의 지문을 붙인다 (`application-prod.properties`의 `spring.web.resources.chain.strategy.content`, JSP의 `c:url`). 내용이 바뀌면 주소가 바뀌어서 1년 동안 기억하게 해도 된다 (`spring.web.resources.cache.cachecontrol.max-age=365d`)
