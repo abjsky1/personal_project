@@ -108,6 +108,7 @@
 | 2026-11-04 | [자동 배포가 AWS 권한 단계에서 실패 (OIDC sub 형식)](2026-11-04-github-oidc-sub-claim.md) |
 | 2026-11-04 | [nginx 설정을 바꿔 배포했는데 컨테이너는 옛 설정 그대로](2026-11-04-nginx-bind-mount-stale.md) |
 | 2026-12-10 | [배포 뒤 확인이 운영에 로그인 실패 기록 세 줄을 남김 (빈 본문의 앱 로그인)](2026-12-10-prod-check-wrote-login-rows.md) |
+| 2026-12-10 | [CI에서 서버 테스트 하나가 가끔 실패함 (Mockito 스파이에 동작을 심는 사이 뒤의 분석 일꾼이 끼어듦)](2026-12-10-race-test-mockito-stubbing.md) |
 
 스프린트 기록에만 있는 것 ([`SPRINTS.md`](../SPRINTS.md)의 스프린트별 "만난 문제" 표에 원인과 해결이 있다):
 

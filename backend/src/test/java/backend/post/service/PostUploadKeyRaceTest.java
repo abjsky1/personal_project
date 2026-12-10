@@ -4,8 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -16,6 +14,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
@@ -23,6 +22,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -31,7 +33,8 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import backend.image.ImageStorage;
+import backend.image.LocalImageStorage;
+import backend.image.SaveHookImageStorage;
 import backend.image.TestImages;
 import backend.post.model.dto.PostCreateForm;
 import backend.post.model.entity.Post;
@@ -56,15 +59,29 @@ class PostUploadKeyRaceTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
-    // 사진 저장소를 엿본다: 두 요청이 모두 사진을 만들 때까지 저장을 기다리게 하거나(첫 테스트),
-    // 사진을 저장하는 사이에 다른 요청이 먼저 글을 저장한 것처럼 만든다(둘째 테스트)
-    // 테스트마다 처음처럼(진짜 저장) 되돌려진다
-    @MockitoSpyBean
-    private ImageStorage imageStorage;
+    // 사진 저장소에 "저장하기 직전에 할 일"을 끼워 넣는다: 두 요청이 모두 사진을 만들 때까지 저장을 기다리게 하거나(첫 테스트),
+    // 사진을 저장하는 사이에 다른 요청이 먼저 글을 저장한 것처럼 만든다(둘째 테스트). 테스트가 끝나면 빼서 진짜 저장만 한다
+    // Mockito 스파이에 동작을 심지 않는 까닭은 SaveHookImageStorage에 적었다 (뒤에서 도는 분석 일꾼과 겹쳐 가끔 실패했다)
+    @Autowired
+    private SaveHookImageStorage imageStorage;
 
-    // 트랜잭션 도구를 엿본다: 저장이 잠금 실패(교착)로 되돌려진 것처럼 만든다 (넷째 테스트). 다른 테스트에서는 진짜로 돈다
+    // 트랜잭션 도구를 엿본다: 저장이 잠금 실패(교착)로 되돌려진 것처럼 만든다 (넷째와 다섯째 테스트). 다른 테스트에서는 진짜로 돈다
+    // 사진 저장소와 달리 Mockito로 심어도 겹치지 않는다: 테스트에서 뒤에서 도는 일꾼 가운데 이 도구를 쓰는 것이 없다
+    // (쓰는 곳은 글 올리기, 가입, 아이디와 비밀번호 찾기, 계정 바꾸기뿐이고 모두 요청 스레드에서 돈다)
     @MockitoSpyBean
     private TransactionTemplate transactionTemplate;
+
+    // 이 테스트에서만 사진 저장소를 SaveHookImageStorage로 바꾼다 (진짜 저장은 감싼 LocalImageStorage가 한다)
+    // @TestConfiguration: 이 테스트의 설정에 Bean을 더한다
+    // @Primary: 사진 저장소 Bean이 둘이 되므로, ImageStorage를 받는 곳(PostService, 분석 일꾼)은 이것을 받는다
+    @TestConfiguration
+    static class SaveHookConfig {
+        @Bean
+        @Primary
+        SaveHookImageStorage saveHookImageStorage(LocalImageStorage real){
+            return new SaveHookImageStorage(real);
+        }
+    }
 
     // 지난 실행이 중간에 멈춰 이 테스트의 열쇠로 남긴 글이 있어도 겹치지 않게, 시작할 때도 지운다
     @BeforeEach
@@ -75,6 +92,12 @@ class PostUploadKeyRaceTest {
     @AfterEach
     void 만든_글을_지운다(){
         deleteRacePosts();
+    }
+
+    // 끼워 넣은 일을 빼서 다음 테스트는 진짜 저장만 하게 한다 (스파이였을 때는 Spring이 테스트마다 되돌려 줬다)
+    @AfterEach
+    void 저장_직전에_할_일을_뺀다(){
+        imageStorage.beforeSave(null);
     }
 
     // 분석 기록이 글을 가리키므로 먼저 지운다. 분석 일꾼은 AI 키가 없어(테스트 설정) 바로 끝난다
@@ -91,11 +114,12 @@ class PostUploadKeyRaceTest {
     void 같은_열쇠의_올리기_둘이_함께_와도_글은_하나이고_둘_다_그_번호를_받는다() throws Exception{
         String key = KEY_HEAD + "0".repeat(24);
         CountDownLatch bothMadePhotos = new CountDownLatch(2);
-        doAnswer(invocation -> {
+        AtomicInteger saves = new AtomicInteger();
+        imageStorage.beforeSave(() -> {
+            saves.incrementAndGet();
             bothMadePhotos.countDown();
-            bothMadePhotos.await(10 , TimeUnit.SECONDS);
-            return invocation.callRealMethod();
-        }).when(imageStorage).saveJpeg(any());
+            await(bothMadePhotos);
+        });
 
         List<Long> ids = together(2 , () -> postService.create(form(key , "경주")));
 
@@ -103,7 +127,7 @@ class PostUploadKeyRaceTest {
         assertThat(postsWithKey(key)).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM food_analyses WHERE post_id = ?" , Integer.class , ids.get(0))).isEqualTo(1);
         // 두 요청 모두 사진 셋(큰 사진, 썸네일 둘)을 저장했다: 진 쪽도 글을 찾지 못하고 사진을 만든 뒤 겹쳤다는 뜻이다
-        verify(imageStorage , times(6)).saveJpeg(any());
+        assertThat(saves.get()).isEqualTo(6);
     }
 
     // 위의 경주는 두 요청이 같은 때에 글을 찾아야 저장에서 겹친다. 여기서는 사진을 저장하는 사이에
@@ -112,14 +136,13 @@ class PostUploadKeyRaceTest {
     void 사진을_만드는_사이에_다른_요청이_먼저_저장했으면_그_글의_번호를_준다() throws Exception{
         String key = KEY_HEAD + "1".repeat(24);
         AtomicReference<Long> winner = new AtomicReference<>();
-        doAnswer(invocation -> {
+        imageStorage.beforeSave(() -> {
             if(winner.get() == null){
                 Post other = new Post("먼저온요청" , "hash" , null , "race-main.jpg" , "race-thumb.jpg" , null);
                 other.addUploadKey(key);
                 winner.set(postRepository.save(other).getId());
             }
-            return invocation.callRealMethod();
-        }).when(imageStorage).saveJpeg(any());
+        });
 
         int postsBefore = count("posts");
         int analysesBefore = count("food_analyses");
@@ -199,6 +222,16 @@ class PostUploadKeyRaceTest {
 
     private int postsWithKey(String key){
         return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM posts WHERE upload_key = ?" , Integer.class , key);
+    }
+
+    // 래치가 0이 될 때까지 10초까지 기다린다
+    // 저장 직전에 할 일은 Runnable이라 InterruptedException을 밖으로 던질 수 없어서 여기서 받는다
+    private static void await(CountDownLatch latch){
+        try{
+            latch.await(10 , TimeUnit.SECONDS);
+        }catch(InterruptedException e){
+            Thread.currentThread().interrupt();
+        }
     }
 
     // 표 전체의 행 수 (이 테스트가 늘리거나 남긴 행을 세려고)
