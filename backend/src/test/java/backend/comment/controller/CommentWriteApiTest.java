@@ -325,6 +325,25 @@ class CommentWriteApiTest {
         assertThat(commentRepository.findById(target.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.ACTIVE);
     }
 
+    // 같은 댓글에 다섯 번 틀린 뒤로는 맞춰 보지 않고 429 (JM-141). 맞는 비밀번호도 잠시 막힌다 (12분에 1번씩 돌아온다)
+    @Test
+    void 같은_댓글에_다섯_번_틀린_뒤로는_429_TOO_MANY_PASSWORD_TRIES이고_지우지_않는다() throws Exception{
+        Post post = savePost();
+        Comment target = saveComment(post , "지울 수 없는 댓글");
+
+        for(int i = 0 ; i < 5 ; i++){
+            delete(post , target , password("4321")).andExpect(status().isForbidden());
+        }
+        for(String password : List.of("4321" , PASSWORD)){
+            delete(post , target , password(password))
+                    .andExpect(status().isTooManyRequests())
+                    .andExpect(jsonPath("$.code").value("TOO_MANY_PASSWORD_TRIES"))
+                    .andExpect(jsonPath("$.message").value("비밀번호를 여러 번 틀렸습니다. 잠시 후 다시 해 주세요."));
+        }
+
+        assertThat(commentRepository.findById(target.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.ACTIVE);
+    }
+
     @Test
     void 없거나_이미_지운_댓글이나_주소와_다른_글의_댓글을_지우면_404_COMMENT_NOT_FOUND다() throws Exception{
         Post post = savePost();

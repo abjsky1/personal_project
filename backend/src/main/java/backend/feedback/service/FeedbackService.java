@@ -1,15 +1,18 @@
 package backend.feedback.service;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import backend.common.GuestPasswords;
+import backend.common.GuestPasswords.Target;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.common.web.PageNav;
@@ -43,21 +46,25 @@ public class FeedbackService {
     private final FeedbackRepository feedbackRepository;
     private final FeedbackReplyRepository feedbackReplyRepository;
     private final MemberRepository memberRepository;
-    private final PasswordEncoder passwordEncoder;
+    private final GuestPasswords guestPasswords;
+    private final TransactionTemplate transactionTemplate;
 
     // 저장. 저장된 번호를 돌려준다. 웹의 폼과 앱의 남기기 API(JM-134)가 함께 쓴다
     // member: 로그인한 회원이면 그 회원의 피드백으로 (JM-137, 닉네임과 비밀번호 칸을 보지 않는다), 비회원이면 null (앱은 늘 null)
-    @Transactional
+    // 이 메서드에는 @Transactional을 붙이지 않는다 (JM-141): 비회원의 비밀번호 해시(0.1초쯤)를 트랜잭션 밖에서 먼저 만들고,
+    // 저장만 짧은 트랜잭션으로 묶는다. 해시를 만드는 동안 DB 연결을 쥐지 않게 (글 올리기가 사진 처리를 트랜잭션 밖에 둔 것과 같은 이유)
     public Long create(FeedbackCreateForm form , LoginMember member){
-        Feedback saved = feedbackRepository.save(member == null ? guestFeedback(form) : memberFeedback(form , member));
+        String passwordHash = (member == null) ? guestPasswords.encode(form.getPassword()) : null;
+        Feedback saved = transactionTemplate.execute(status ->
+                feedbackRepository.save(member == null ? guestFeedback(form , passwordHash) : memberFeedback(form , member)));
         log.info("Feedback created: feedbackId={}, memberId={}" , saved.getId() , saved.getMemberId());
         return saved.getId();
     }
 
-    private Feedback guestFeedback(FeedbackCreateForm form){
+    private Feedback guestFeedback(FeedbackCreateForm form , String passwordHash){
         return new Feedback(
                 form.getNickname().strip() ,
-                passwordEncoder.encode(form.getPassword()) ,
+                passwordHash ,
                 form.getTitle().strip() ,
                 form.getContent().strip());
     }
@@ -146,8 +153,13 @@ public class FeedbackService {
     // 작성자 삭제: 비밀번호가 맞으면 상태만 바꾼다 (웹의 삭제 폼과 앱의 지우기 API가 함께 쓴다)
     // 회원의 피드백(JM-137)은 남긴 회원으로 로그인했을 때만 비밀번호 없이 지운다 (viewerId: 로그인한 사람, 아니면 null).
     // 다른 사람이면 비밀번호를 맞춰 보지 않고 NOT_FEEDBACK_OWNER (회원의 글, 댓글과 같다)
-    @Transactional
+    // 이 메서드에는 @Transactional을 붙이지 않는다 (JM-141): 읽고, 비밀번호를 트랜잭션 밖에서 맞춰 본 뒤(그동안 DB 연결을 쥐지 않게),
+    // 아직 살아 있는 피드백일 때만 바꾸는 UPDATE 한 문장으로 지운다 (글의 삭제와 같은 방법, JM-138).
+    // 맞춰 보는 사이에 같은 피드백의 다른 삭제가 먼저 끝났으면 바뀐 줄이 0이라 FEEDBACK_NOT_FOUND
+    // (전에는 늦은 쪽도 204로 끝나며 지운 시각을 덮어썼고, 운영자 삭제와 겹치면 누가 지웠는지(상태)도 덮어썼다)
     public void deleteByAuthor(Long id , String password , Long viewerId){
+        // 틀린 횟수를 다 쓴 피드백이면 읽기 전에 TOO_MANY_PASSWORD_TRIES (GuestPasswords)
+        guestPasswords.requireTriesLeft(Target.FEEDBACK , id);
         Feedback feedback = findActive(id);
         if(!feedback.passwordFeedback()){
             if(!feedback.isOwnedBy(viewerId)){
@@ -156,20 +168,25 @@ public class FeedbackService {
             }
         }
         // password == null: 로그인한 회원의 화면은 비밀번호 칸 없이 보낸다 (비회원의 피드백이면 틀린 비밀번호와 같다)
-        else if(password == null || !passwordEncoder.matches(password , feedback.getPasswordHash())){
-            log.warn("Password mismatch: feedbackId={}" , id);
-            throw new BusinessException(ErrorCode.INVALID_PASSWORD);
+        // 틀리면 INVALID_PASSWORD, 이 피드백에 너무 많이 틀렸으면 TOO_MANY_PASSWORD_TRIES (GuestPasswords)
+        else{
+            guestPasswords.check(Target.FEEDBACK , id , password , feedback.getPasswordHash());
         }
-        feedback.deleteByAuthor();
+        if(markDeleted(id , PostStatus.DELETED_BY_AUTHOR) == 0){
+            log.info("Feedback already deleted by another request: feedbackId={}" , id);
+            throw new BusinessException(ErrorCode.FEEDBACK_NOT_FOUND);
+        }
         log.info("Feedback deleted by author: feedbackId={}" , id);
     }
 
     // ---- 운영자용 (관리자 API) ----
 
-    @Transactional
+    // 운영자 삭제도 같은 UPDATE 한 문장 (JM-141). 없거나 이미 지운 피드백이면 FEEDBACK_NOT_FOUND (전과 같다)
+    // 작성자가 먼저 지운 피드백은 작성자가 지운 것으로 남는다 (전에는 읽은 줄을 통째로 다시 써서 누가 지웠는지를 덮어쓸 수 있었다)
     public void deleteByAdmin(Long id){
-        Feedback feedback = findActive(id);
-        feedback.deleteByAdmin();
+        if(markDeleted(id , PostStatus.DELETED_BY_ADMIN) == 0){
+            throw new BusinessException(ErrorCode.FEEDBACK_NOT_FOUND);
+        }
         log.info("Admin deleted feedback: feedbackId={}" , id);
     }
 
@@ -206,5 +223,11 @@ public class FeedbackService {
     private Feedback findActive(Long id){
         return feedbackRepository.findByIdAndStatus(id , PostStatus.ACTIVE)
                 .orElseThrow(() -> new BusinessException(ErrorCode.FEEDBACK_NOT_FOUND));
+    }
+
+    // 아직 살아 있는 피드백일 때만 상태와 지운 시각을 바꾸는 짧은 트랜잭션. 바뀐 줄 수를 돌려준다 (0이면 없거나 이미 지운 피드백)
+    private int markDeleted(Long id , PostStatus status){
+        Integer changed = transactionTemplate.execute(tx -> feedbackRepository.markDeleted(id , status , Instant.now() , PostStatus.ACTIVE));
+        return changed == null ? 0 : changed;
     }
 }

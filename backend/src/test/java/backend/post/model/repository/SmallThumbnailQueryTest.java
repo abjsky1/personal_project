@@ -65,14 +65,17 @@ class SmallThumbnailQueryTest {
                 .contains(new SmallThumbnailTarget(held.getId() , "held.jpg"));
     }
 
-    // 글을 읽어 둔 사이에 다른 곳에서 작은 썸네일 이름이 채워지고 조회수가 올라도, 메모를 고치는 저장이 되돌리지 않는다 (@DynamicUpdate)
+    // 글을 읽어 둔 사이에 다른 곳에서 작은 썸네일 이름이 채워지고 조회수가 올라도, 메모를 고치는 저장이 되돌리지 않는다
+    // (JM-102 때는 변경 감지와 @DynamicUpdate로 지켰다. JM-141부터 메모는 메모 칸만 쓰는 UPDATE 한 문장으로 고친다)
     @Test
     void 메모를_고쳐도_그사이_채워진_이름과_조회수는_그대로다(){
         Post post = save("memo.jpg");
         jdbcTemplate.update("UPDATE posts SET small_thumbnail_key = 'filled.jpg', view_count = view_count + 3 WHERE id = ?" , post.getId());
 
-        post.changeMemo("고친 메모");
-        postRepository.flush();
+        assertThat(postRepository.changeMemo(post.getId() , "고친 메모" , PostStatus.ACTIVE)).isEqualTo(1);
+        // 같은 메모로 다시 저장해도 1이다: MySQL 드라이버는 바뀐 줄이 아니라 찾은 줄을 센다 (useAffectedRows의 기본값 false).
+        // 이 값을 켜면 같은 메모를 저장할 때 0이 되어 POST_NOT_FOUND가 된다 (JM-141 검토)
+        assertThat(postRepository.changeMemo(post.getId() , "고친 메모" , PostStatus.ACTIVE)).isEqualTo(1);
 
         assertThat(jdbcTemplate.queryForMap("SELECT memo, small_thumbnail_key, view_count FROM posts WHERE id = ?" , post.getId()))
                 .containsEntry("memo" , "고친 메모").containsEntry("small_thumbnail_key" , "filled.jpg").containsEntry("view_count" , 3);

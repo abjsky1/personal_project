@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import backend.common.GuestPasswords;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.feedback.model.dto.FeedbackCreateForm;
@@ -66,7 +67,19 @@ public class FeedbackController {
             issueFormTokenIfMember(request , response);
             return "feedback/new";
         }
-        Long id = feedbackService.create(form , member);
+        Long id;
+        try{
+            id = feedbackService.create(form , member);
+        }catch(BusinessException e){
+            // 비회원의 비밀번호 해시를 만들 차례가 오지 않았으면(요청이 몰림, JM-141) 에러 화면 대신 검사에 걸린 때처럼 폼을 다시 보여
+            // 비밀번호 칸 아래에 문구를 보이고 쓴 내용을 살린다 (비밀번호는 다시 넣는다). 다른 에러는 에러 화면으로
+            if(e.getErrorCode() != ErrorCode.PASSWORD_CHECK_BUSY){
+                throw e;
+            }
+            bindingResult.rejectValue("password" , "busy" , e.getErrorCode().getMessage());
+            issueFormTokenIfMember(request , response);
+            return "feedback/new";
+        }
         // 저장 뒤 상세로 이동 (새로고침해도 다시 저장되지 않게)
         return "redirect:/feedback/" + id;
     }
@@ -81,6 +94,7 @@ public class FeedbackController {
     }
 
     // 삭제 (POST). 비밀번호가 틀리면 상세로 돌아가 메시지, 맞으면 목록으로
+    // 너무 많이 틀렸거나(429) 차례가 오지 않은 것(503)도 틀린 비밀번호처럼 삭제 칸 아래에 문구로 보여 준다 (JM-141)
     // 회원의 피드백(JM-137)은 비밀번호 칸이 없다 (required = false). 남긴 회원인지는 로그인으로 본다. 다른 사람이면 403 화면 (NOT_FEEDBACK_OWNER)
     @PostMapping("/feedback/{id}/delete")
     public String delete(@PathVariable Long id , @RequestParam(required = false) String password , HttpServletRequest request ,
@@ -89,7 +103,7 @@ public class FeedbackController {
         try{
             feedbackService.deleteByAuthor(id , password , member == null ? null : member.id());
         }catch(BusinessException e){
-            if(e.getErrorCode() != ErrorCode.INVALID_PASSWORD){
+            if(!GuestPasswords.PASSWORD_ERRORS.contains(e.getErrorCode())){
                 throw e;
             }
             redirectAttributes.addFlashAttribute("deleteError" , e.getErrorCode().getMessage());

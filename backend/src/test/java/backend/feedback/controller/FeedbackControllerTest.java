@@ -267,6 +267,24 @@ class FeedbackControllerTest {
         assertThat(feedbackRepository.findById(feedback.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.ACTIVE);
     }
 
+    // 같은 피드백에 다섯 번 틀린 뒤로는 맞춰 보지 않는다 (JM-141). 에러 화면이 아니라 틀린 비밀번호처럼 삭제 칸 아래에 문구로 보여 준다
+    @Test
+    void 같은_피드백에_다섯_번_틀린_뒤로는_삭제하지_않고_상세로_돌아가_여러_번_틀렸다는_메시지를_보여준다() throws Exception{
+        Feedback feedback = save("안 지워질 글");
+        for(int i = 0 ; i < 5 ; i++){
+            mockMvc.perform(post("/feedback/" + feedback.getId() + "/delete").param("password" , "0000"))
+                    .andExpect(flash().attribute("deleteError" , ErrorCode.INVALID_PASSWORD.getMessage()));
+        }
+
+        // 맞는 비밀번호도 맞춰 보지 않는다
+        mockMvc.perform(post("/feedback/" + feedback.getId() + "/delete").param("password" , "1234"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/feedback/" + feedback.getId()))
+                .andExpect(flash().attribute("deleteError" , ErrorCode.TOO_MANY_PASSWORD_TRIES.getMessage()));
+
+        assertThat(feedbackRepository.findById(feedback.getId()).orElseThrow().getStatus()).isEqualTo(PostStatus.ACTIVE);
+    }
+
     // 목록 요청을 보내고 Model의 FeedbackPage를 꺼낸다
     private FeedbackPage pageOf(org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request) throws Exception{
         MvcResult result = mockMvc.perform(request).andExpect(status().isOk()).andReturn();

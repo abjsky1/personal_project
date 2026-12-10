@@ -1,5 +1,6 @@
 package backend.comment.model.repository;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -37,6 +38,14 @@ public interface CommentRepository extends JpaRepository<Comment,Long> {
 
     // 운영자 삭제용: 글 번호 없이 댓글 번호와 상태로 찾는다
     Optional<Comment> findByIdAndStatus(Long id , PostStatus status);
+
+    // 댓글을 지운다 (작성자 삭제와 운영자 삭제, CommentService). 아직 살아 있는 댓글일 때만 상태와 지운 시각을 바꾸고, 바꾼 줄 수를 돌려준다 (JM-141)
+    // 같은 댓글의 삭제 둘이 겹치면 늦은 쪽은 0줄이다: 먼저 지운 쪽의 상태(누가 지웠는지)와 지운 시각을 덮어쓰지 않는다 (PostRepository.markDeleted와 같다)
+    // flushAutomatically, clearAutomatically: 앞의 저장을 먼저 보내고, 끝난 뒤 JPA의 기억을 비워 다음 조회가 DB의 새 값을 읽게 한다
+    @Modifying(flushAutomatically = true , clearAutomatically = true)
+    @Query("update Comment c set c.status = :status , c.deletedAt = :deletedAt where c.id = :id and c.status = :active")
+    int markDeleted(@Param("id") Long id , @Param("status") PostStatus status , @Param("deletedAt") Instant deletedAt ,
+            @Param("active") PostStatus active);
 
     // 한 글의 댓글 수 (상세 화면의 "댓글 N개"). 답글도 함께 센다.
     long countByPostIdAndStatus(Long postId , PostStatus status);

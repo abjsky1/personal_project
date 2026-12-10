@@ -25,6 +25,8 @@ import backend.analysis.model.repository.FoodAnalysisRepository;
 import backend.analysis.model.repository.PostTagRepository;
 import backend.analysis.service.FoodAnalysisService;
 import backend.comment.service.CommentService;
+import backend.common.GuestPasswords;
+import backend.common.GuestPasswords.Target;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.common.web.AppAgent;
@@ -97,7 +99,10 @@ public class PostService {
     private final ImageProcessor imageProcessor;
     // 사진 저장소: 내 PC에서는 폴더(LocalImageStorage), 배포 서버에서는 S3(S3ImageStorage)가 들어온다
     private final ImageStorage imageStorage;
+    // 글을 올릴 때 비회원의 비밀번호를 해시로 바꾼다 (업로드 횟수 제한을 지난 뒤라 GuestPasswords를 지나지 않는다)
     private final PasswordEncoder passwordEncoder;
+    // 비회원의 글을 고치거나 지울 때 비밀번호를 맞춰 본다 (틀린 횟수와 동시에 계산하는 수를 센다, JM-141)
+    private final GuestPasswords guestPasswords;
     // 코드로 트랜잭션 범위를 정하는 도구 (Spring Boot가 자동으로 만들어 둔다)
     private final TransactionTemplate transactionTemplate;
     // 회원의 글을 저장할 때 회원 줄을 잠그고 지금 닉네임을 읽는다 (JM-115)
@@ -495,13 +500,21 @@ public class PostService {
     // 메모는 AI 분석에 쓰이지 않으므로 다시 분석하지 않는다.
     // 고친 시각이나 예전 메모는 따로 저장하지 않는다 (저장하는 항목을 늘리지 않는다). 고쳤다는 사실만 로그에 남는다.
     // 글쓴이 확인은 checkAuthor: 회원의 글은 로그인한 그 회원(viewerId), 비회원의 글은 비밀번호 (JM-115)
-    @Transactional
+    // 이 메서드에는 @Transactional을 붙이지 않는다 (JM-141): 읽고, 비회원의 글은 비밀번호를 트랜잭션 밖에서 맞춰 본 뒤(그동안 DB 연결을 쥐지 않게),
+    // 아직 살아 있는 글일 때만 메모를 바꾸는 UPDATE 한 문장으로 쓴다. 맞춰 보는 사이에 글이 지워졌으면 바뀐 줄이 0이라 POST_NOT_FOUND
     public void updateMemo(Long id , String memo , String password , Long viewerId){
+        // 틀린 횟수를 다 쓴 글이면 읽기 전에 TOO_MANY_PASSWORD_TRIES (GuestPasswords. 메모 수정, 확정, 삭제가 같은 글의 횟수를 함께 쓴다)
+        guestPasswords.requireTriesLeft(Target.POST , id);
         Post post = findVisiblePost(id , viewerId);
         checkAuthor(post , password , viewerId);
 
-        // 값만 바꾸면 메서드가 끝날 때(트랜잭션 종료) JPA가 UPDATE를 실행한다 (변경 감지). 비어 있는 메모는 null로 저장한다.
-        post.changeMemo(normalizeMemo(memo));
+        // 비어 있는 메모는 null로 저장한다
+        String normalized = normalizeMemo(memo);
+        Integer changed = transactionTemplate.execute(status -> postRepository.changeMemo(id , normalized , PostStatus.ACTIVE));
+        if(changed == null || changed == 0){
+            log.info("Post deleted before memo edit: postId={}" , id);
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
         log.info("Post memo edited: postId={}" , id);
     }
 
@@ -519,6 +532,10 @@ public class PostService {
     // 사진 파일 이름(imageKey)을 넘기는 이유: 직접 적은 음식은 AI가 사진과 이름을 함께 보고 계산한다.
     public void confirmAnalysis(Long id , String password , List<String> picks , List<String> amounts , List<String> names , boolean uploader ,
             Long viewerId){
+        // 방금 올린 브라우저(uploader)는 비밀번호를 보지 않으므로 틀린 횟수로 막지 않는다
+        if(!uploader){
+            guestPasswords.requireTriesLeft(Target.POST , id);
+        }
         Post post = findVisiblePost(id , viewerId);
         if(post.isByMember() || !uploader){
             checkAuthor(post , password , viewerId);
@@ -530,8 +547,11 @@ public class PostService {
     // 지운 글은 관리자 보관함(JM-132)으로 간다: 피드와 글 화면에는 나오지 않고, 운영자만 보거나 완전히 지울 수 있다.
     // 위치도 완전 삭제할 때까지 남겨 둔다 (JM-132 운영자 결정. 전에는 지울 때 위치를 바로 지웠다, 기획서 5.1절)
     // 지운 글이 회원의 글이었는지 돌려준다 (JM-115: 지운 뒤 돌아갈 화면을 고른다)
-    @Transactional
+    // 이 메서드에는 @Transactional을 붙이지 않는다 (JM-141): 비회원의 글은 비밀번호를 트랜잭션 밖에서 맞춰 보고(그동안 DB 연결을 쥐지 않게),
+    // 지우는 UPDATE 한 문장만 짧은 트랜잭션으로 한다
     public boolean deleteByAuthor(Long id , String password , Long viewerId){
+        // 틀린 횟수를 다 쓴 글이면 읽기 전에 TOO_MANY_PASSWORD_TRIES (GuestPasswords)
+        guestPasswords.requireTriesLeft(Target.POST , id);
         Post post = findVisiblePost(id , viewerId);
         checkAuthor(post , password , viewerId);
 
@@ -539,7 +559,9 @@ public class PostService {
         // 글을 읽고 비밀번호를 맞춰 보는 사이(BCrypt, 0.1초쯤)에 같은 글의 다른 삭제가 먼저 끝났으면 바뀐 줄이 0이다.
         // 그때는 이미 지운 글이라 POST_NOT_FOUND (웹은 404 화면, 앱은 "없는 글이거나 지운 글이에요.")
         // 전에는 늦은 쪽도 204로 끝나며 지운 시각을 덮어썼고, 운영자 삭제와 겹치면 누가 지웠는지(상태)도 덮어썼다
-        if(postRepository.markDeleted(id , PostStatus.DELETED_BY_AUTHOR , Instant.now() , PostStatus.ACTIVE) == 0){
+        Integer changed = transactionTemplate.execute(status ->
+                postRepository.markDeleted(id , PostStatus.DELETED_BY_AUTHOR , Instant.now() , PostStatus.ACTIVE));
+        if(changed == null || changed == 0){
             log.info("Post already deleted by another request: postId={}" , id);
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
         }
@@ -739,15 +761,11 @@ public class PostService {
         checkPassword(post , password);
     }
 
-    // 글을 올릴 때 넣은 비밀번호와 맞는지 확인한다 (삭제와 메모 수정이 함께 쓴다). 틀리면 INVALID_PASSWORD 예외
-    // matches(입력한 비밀번호, 저장된 해시): 입력값을 같은 방식으로 해시해서 저장된 해시와 같은지 비교한다.
+    // 글을 올릴 때 넣은 비밀번호와 맞는지 확인한다 (삭제, 메모 수정, 확정이 함께 쓴다). 틀리면 INVALID_PASSWORD 예외
+    // 맞춰 보기는 GuestPasswords가 한다: 이 글에 너무 많이 틀렸으면 맞춰 보지 않고 TOO_MANY_PASSWORD_TRIES (JM-141). 실패 로그도 거기서 남긴다
     // 비밀번호가 없는 글(회원이 탈퇴하고 남은 공개 글, JM-115)은 어떤 비밀번호와도 맞지 않는다. BCrypt 해시가 아니라서 맞춰 보지 않고 돌려보낸다
     private void checkPassword(Post post , String password){
-        if(password == null || !post.hasPassword() || !passwordEncoder.matches(password , post.getPasswordHash())){
-            // 비밀번호 실패는 로그로 남긴다 (기획서 5절). 입력한 비밀번호 자체는 절대 로그에 남기지 않는다.
-            log.warn("Password mismatch: postId={}" , post.getId());
-            throw new BusinessException(ErrorCode.INVALID_PASSWORD);
-        }
+        guestPasswords.check(Target.POST , post.getId() , password , post.hasPassword() ? post.getPasswordHash() : null);
     }
 
     // 메모가 비어 있거나 공백뿐이면 null로 저장한다 (화면에서 "메모 없음"을 쉽게 구분하려고)

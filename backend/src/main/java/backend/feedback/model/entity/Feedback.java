@@ -2,6 +2,7 @@ package backend.feedback.model.entity;
 
 import java.time.Instant;
 
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -21,7 +22,10 @@ import jakarta.persistence.Table;
 // 인덱스 (status, id): 처음에는 목록 조회("ACTIVE인 피드백을 최신순으로 20개")용이었다.
 // JM-76부터 목록은 삭제된 글의 번호와 자리도 지키려고 상태를 가리지 않고 번호(기본 키) 순으로 읽는다. 인덱스는 그대로 둔다
 // 인덱스 (member_id): 회원이 닉네임을 바꾸거나 탈퇴할 때 그 회원의 피드백을 고친다 (JM-137)
+// @DynamicUpdate: 바뀐 칸만 UPDATE에 넣는다 (JM-141, 글은 JM-102). 없으면 JPA가 읽었을 때의 값으로 모든 칸을 다시 쓴다
+//   → 운영자가 처리 상태를 바꾸는 사이에 작성자가 지웠으면, 읽었을 때의 상태(살아 있음)로 되돌려 지운 피드백이 다시 보였다
 @Entity
+@DynamicUpdate
 @Table(name = "feedbacks" , indexes = {
         @Index(name = "idx_feedbacks_status_id" , columnList = "status, id"),
         @Index(name = "idx_feedbacks_member_id" , columnList = "member_id")
@@ -103,18 +107,22 @@ public class Feedback {
     }
 
     // 작성자 삭제: 상태만 바꾼다 (기획서 5.1절)
+    // 서비스(FeedbackService)는 JM-141부터 이 메서드 대신 "살아 있는 피드백일 때만" 바꾸는 UPDATE 한 문장(FeedbackRepository.markDeleted)으로 지운다.
+    // 이 메서드와 아래 deleteByAdmin은 테스트가 지운 피드백을 만들 때 쓴다 (글과 같다)
     public void deleteByAuthor(){
         this.status = PostStatus.DELETED_BY_AUTHOR;
         this.deletedAt = Instant.now();
     }
 
-    // ---- 아래는 운영자용. 운영자 API(AdminApiController)가 부른다 ----
+    // ---- 아래는 운영자용 ----
 
+    // 운영자 삭제. 서비스는 JM-141부터 FeedbackRepository.markDeleted로 지우고, 이 메서드는 테스트가 쓴다 (위 deleteByAuthor와 같다)
     public void deleteByAdmin(){
         this.status = PostStatus.DELETED_BY_ADMIN;
         this.deletedAt = Instant.now();
     }
 
+    // 처리 상태 바꾸기 (운영자 API, FeedbackService.updateByAdmin). @DynamicUpdate라 이 칸만 쓴다
     public void changeProgress(FeedbackProgress progress){
         this.progress = progress;
     }

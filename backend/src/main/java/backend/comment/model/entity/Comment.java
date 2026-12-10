@@ -109,12 +109,14 @@ public class Comment {
     }
 
     // 작성자 삭제: DB에서 지우지 않고 상태만 바꾼다. (변경 감지로 UPDATE가 나간다, Post.deleteByAuthor와 같음)
+    // 서비스(CommentService)는 JM-141부터 이 메서드 대신 "살아 있는 댓글일 때만" 바꾸는 UPDATE 한 문장(CommentRepository.markDeleted)으로 지운다.
+    // 이 메서드와 아래 deleteByAdmin은 테스트가 지운 댓글을 만들 때 쓴다 (글과 같다)
     public void deleteByAuthor(){
         this.status = PostStatus.DELETED_BY_AUTHOR;
         this.deletedAt = Instant.now();
     }
 
-    // 운영자 삭제 (관리자 API)
+    // 운영자 삭제. 서비스는 JM-141부터 CommentRepository.markDeleted로 지우고, 이 메서드는 테스트가 쓴다 (위 deleteByAuthor와 같다)
     public void deleteByAdmin(){
         this.status = PostStatus.DELETED_BY_ADMIN;
         this.deletedAt = Instant.now();

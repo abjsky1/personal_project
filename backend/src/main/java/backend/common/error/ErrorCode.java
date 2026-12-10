@@ -31,6 +31,11 @@ public enum ErrorCode {
     POST_NOT_FOUND(HttpStatus.NOT_FOUND , "게시글을 찾을 수 없습니다."),
     // 403: 삭제하거나 메모를 고치거나 분석을 확정할 때 입력한 비밀번호가 다름
     INVALID_PASSWORD(HttpStatus.FORBIDDEN , "비밀번호가 맞지 않습니다."),
+    // 429: 같은 글(댓글, 피드백)에 틀린 비밀번호를 너무 많이 넣음 (JM-141, GuestPasswords). IP가 아니라 번호마다 센다
+    // (한도 숫자는 설정으로 바뀔 수 있어서 메시지에 숫자를 넣지 않는다)
+    TOO_MANY_PASSWORD_TRIES(HttpStatus.TOO_MANY_REQUESTS , "비밀번호를 여러 번 틀렸습니다. 잠시 후 다시 해 주세요."),
+    // 503: 비회원 비밀번호의 해시 계산이 한꺼번에 몰려 차례가 오지 않음 (JM-141, GuestPasswords)
+    PASSWORD_CHECK_BUSY(HttpStatus.SERVICE_UNAVAILABLE , "지금 요청이 많아 처리하지 못했습니다. 잠시 후 다시 해 주세요."),
     // 403: 회원의 글을 그 회원이 아닌 사람이 고치거나 지우려 함 (로그인하지 않았거나 다른 회원, JM-115)
     NOT_POST_OWNER(HttpStatus.FORBIDDEN , "이 글을 쓴 회원으로 로그인해야 할 수 있습니다."),
     // 409: 사진을 가린 글이 아닌데 올리려 함 (음식으로 본 글, 이미 올린 글. 관리자 화면과 운영자 API의 사진 올리기, JM-80)

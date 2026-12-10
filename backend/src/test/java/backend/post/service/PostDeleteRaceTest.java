@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 
 import java.sql.Timestamp;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -20,6 +22,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
@@ -31,6 +34,7 @@ import backend.post.model.repository.PostRepository;
 // 작성자 삭제는 "글을 읽고, 비밀번호를 맞춰 보고(BCrypt, 0.1초쯤), 쓴다". 맞춰 보는 사이에 다른 요청이 같은 글을 먼저 지운 때를 만든다:
 // 비밀번호 도구를 엿봐서, 맞춰 보기 전에 다른 스레드(다른 요청, 따로 연 트랜잭션)가 같은 글을 지우고 끝날 때까지 기다린다
 // 트랜잭션 하나로 묶으면 겹친 요청을 흉내 낼 수 없어서 @Transactional을 쓰지 않고, 만든 글은 끝에 직접 지운다 (PostUploadKeyRaceTest와 같다)
+// JM-141: 메모 수정도 같은 방법으로 쓰고, 비밀번호는 트랜잭션 밖에서 맞춰 본다 (아래 두 테스트)
 @SpringBootTest
 class PostDeleteRaceTest {
 
@@ -113,6 +117,60 @@ class PostDeleteRaceTest {
         assertThat(statusOf(post.getId())).isEqualTo(PostStatus.DELETED_BY_AUTHOR.name());
     }
 
+    // 메모를 고치려고 비밀번호를 맞춰 보는 사이에 글이 지워졌으면 POST_NOT_FOUND이고 지운 글의 메모를 바꾸지 않는다 (JM-141)
+    // 전에는 고치기가 성공으로 끝나며 지운 글의 메모를 바꿨다 (메모 칸만 쓰는 UPDATE가 글의 상태를 보지 않았다)
+    @Test
+    void 메모를_고치려고_비밀번호를_맞춰_보는_사이에_글이_지워졌으면_POST_NOT_FOUND이고_메모는_그대로다(){
+        Post post = saveGuestPost();
+        beforeFirstPasswordCheck(() -> postService.deleteByAdmin(post.getId()));
+
+        assertThatThrownBy(() -> postService.updateMemo(post.getId() , "늦은 메모" , PASSWORD , null))
+                .isInstanceOfSatisfying(BusinessException.class ,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.POST_NOT_FOUND));
+
+        assertThat(statusOf(post.getId())).isEqualTo(PostStatus.DELETED_BY_ADMIN.name());
+        assertThat(memoOf(post.getId())).isNull();
+    }
+
+    // 틀린 횟수를 다 쓴 글은 DB를 읽기 전에 막는다 (JM-141, 메모 수정과 삭제가 같은 글의 횟수를 함께 쓴다).
+    // 그 뒤에 운영자가 지웠어도 POST_NOT_FOUND가 아니라 TOO_MANY_PASSWORD_TRIES
+    @Test
+    void 틀린_횟수를_다_쓴_글은_읽기_전에_TOO_MANY_PASSWORD_TRIES다(){
+        Post post = saveGuestPost();
+        for(int i = 0 ; i < 5 ; i++){
+            assertThatThrownBy(() -> postService.deleteByAuthor(post.getId() , "wrong-pass" , null))
+                    .isInstanceOfSatisfying(BusinessException.class ,
+                            e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_PASSWORD));
+        }
+        postService.deleteByAdmin(post.getId());
+
+        assertThatThrownBy(() -> postService.deleteByAuthor(post.getId() , PASSWORD , null))
+                .isInstanceOfSatisfying(BusinessException.class ,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.TOO_MANY_PASSWORD_TRIES));
+        assertThatThrownBy(() -> postService.updateMemo(post.getId() , "늦은 메모" , PASSWORD , null))
+                .isInstanceOfSatisfying(BusinessException.class ,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.TOO_MANY_PASSWORD_TRIES));
+        assertThat(statusOf(post.getId())).isEqualTo(PostStatus.DELETED_BY_ADMIN.name());
+    }
+
+    // 비밀번호를 맞춰 보는 동안(0.1초쯤)은 트랜잭션 밖이다 = DB 연결을 쥐지 않는다 (JM-141)
+    @Test
+    void 메모를_고치고_지울_때_비밀번호는_트랜잭션_밖에서_맞춰_본다(){
+        Post post = saveGuestPost();
+        List<Boolean> inTransaction = new CopyOnWriteArrayList<>();
+        doAnswer(invocation -> {
+            inTransaction.add(TransactionSynchronizationManager.isActualTransactionActive());
+            return invocation.callRealMethod();
+        }).when(passwordEncoder).matches(any() , any());
+
+        postService.updateMemo(post.getId() , "고친 메모" , PASSWORD , null);
+        postService.deleteByAuthor(post.getId() , PASSWORD , null);
+
+        assertThat(inTransaction).containsExactly(false , false);
+        assertThat(memoOf(post.getId())).isEqualTo("고친 메모");
+        assertThat(statusOf(post.getId())).isEqualTo(PostStatus.DELETED_BY_AUTHOR.name());
+    }
+
     // 비회원의 공개 글 하나 (비밀번호는 진짜 BCrypt 해시)
     private Post saveGuestPost(){
         return postRepository.save(new Post(NICKNAME , passwordEncoder.encode(PASSWORD) , null , "race-delete.jpg" ,
@@ -142,5 +200,9 @@ class PostDeleteRaceTest {
 
     private Timestamp deletedAtOf(Long postId){
         return jdbcTemplate.queryForObject("SELECT deleted_at FROM posts WHERE id = ?" , Timestamp.class , postId);
+    }
+
+    private String memoOf(Long postId){
+        return jdbcTemplate.queryForObject("SELECT memo FROM posts WHERE id = ?" , String.class , postId);
     }
 }

@@ -1,6 +1,7 @@
 package backend.post.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -13,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -466,7 +468,9 @@ class PostControllerTest {
         assertThat(edited.getImageKey()).isEqualTo("test.jpg");
         assertThat(edited.getThumbnailKey()).isEqualTo("test-thumb.jpg");
         assertThat(edited.getStatus()).isEqualTo(PostStatus.ACTIVE);
-        assertThat(edited.getCreatedAt()).isEqualTo(createdAt);
+        // 메모를 고치는 UPDATE가 JPA의 기억을 비워서(JM-141) 위의 글은 DB에서 다시 읽은 값이다.
+        // DB는 시각을 마이크로초까지만 적으므로, 1마이크로초 안이면 저장한 때의 시각 그대로다
+        assertThat(edited.getCreatedAt()).isCloseTo(createdAt , within(1 , ChronoUnit.MICROS));
         assertThat(passwordEncoder.matches("1234" , edited.getPasswordHash())).isTrue();
     }
 
@@ -690,6 +694,38 @@ class PostControllerTest {
                 .andExpect(flash().attribute("confirmPicks" , List.of("1" , "0")))
                 .andExpect(flash().attribute("confirmAmounts" , List.of("300" , "105")));
 
+        assertThat(foodAnalysisRepository.findById(post.getId()).orElseThrow().isConfirmed()).isFalse();
+    }
+
+    // 같은 글에 다섯 번 틀린 뒤로는 메모 수정, 확정, 삭제 모두 맞춰 보지 않는다 (JM-141, 셋이 같은 글의 횟수를 함께 쓴다).
+    // 에러 화면이 아니라 틀린 비밀번호처럼 각 칸 아래에 문구로 보여 준다
+    @Test
+    void 같은_글에_다섯_번_틀린_뒤로는_메모_확정_삭제_모두_칸_아래에_여러_번_틀렸다는_메시지를_보여준다() throws Exception{
+        Post post = savePost("1234" , "점심");
+        saveUserAnalysis(post);
+        for(int i = 0 ; i < 5 ; i++){
+            mockMvc.perform(post("/posts/" + post.getId() + "/delete").param("password" , "0000"))
+                    .andExpect(flash().attribute("deleteError" , ErrorCode.INVALID_PASSWORD.getMessage()));
+        }
+        String tooMany = ErrorCode.TOO_MANY_PASSWORD_TRIES.getMessage();
+
+        // 맞는 비밀번호도 맞춰 보지 않는다
+        mockMvc.perform(post("/posts/" + post.getId() + "/memo").param("memo" , "고친 메모").param("password" , "1234"))
+                .andExpect(redirectedUrl("/posts/" + post.getId() + "#memo-edit"))
+                .andExpect(flash().attribute("memoError" , tooMany));
+        mockMvc.perform(post("/posts/" + post.getId() + "/confirm")
+                .param("password" , "1234")
+                .param("pick" , "1" , "0")
+                .param("amount" , "300" , "105"))
+                .andExpect(redirectedUrl("/posts/" + post.getId() + "#analysis-confirm"))
+                .andExpect(flash().attribute("confirmError" , tooMany));
+        mockMvc.perform(post("/posts/" + post.getId() + "/delete").param("password" , "1234"))
+                .andExpect(redirectedUrl("/posts/" + post.getId() + "#post-delete"))
+                .andExpect(flash().attribute("deleteError" , tooMany));
+
+        Post kept = postRepository.findById(post.getId()).orElseThrow();
+        assertThat(kept.getStatus()).isEqualTo(PostStatus.ACTIVE);
+        assertThat(kept.getMemo()).isEqualTo("점심");
         assertThat(foodAnalysisRepository.findById(post.getId()).orElseThrow().isConfirmed()).isFalse();
     }
 

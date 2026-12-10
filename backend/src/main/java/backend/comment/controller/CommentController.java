@@ -1,5 +1,7 @@
 package backend.comment.controller;
 
+import java.util.List;
+
 import org.springframework.stereotype.Controller;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
@@ -12,6 +14,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import backend.comment.model.dto.CommentCreateForm;
 import backend.comment.service.CommentService;
+import backend.common.GuestPasswords;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.member.model.dto.LoginMember;
@@ -50,7 +53,19 @@ public class CommentController {
             return "redirect:/posts/" + postId + "#comments";
         }
 
-        commentService.create(postId , form , member);
+        try{
+            commentService.create(postId , form , member);
+        }catch(BusinessException e){
+            // 비회원의 비밀번호 해시를 만들 차례가 오지 않았으면(요청이 몰림, JM-141) 에러 화면 대신 검사에 걸린 때처럼 댓글 칸으로 돌아가
+            // 비밀번호 칸 아래에 문구를 보이고 쓴 내용을 살린다 (비밀번호는 다시 넣는다). 다른 에러(글 없음 등)는 에러 화면으로
+            if(e.getErrorCode() != ErrorCode.PASSWORD_CHECK_BUSY){
+                throw e;
+            }
+            bindingResult.rejectValue("password" , "busy" , e.getErrorCode().getMessage());
+            redirectAttributes.addFlashAttribute("commentForm" , form);
+            redirectAttributes.addFlashAttribute(BindingResult.MODEL_KEY_PREFIX + "commentForm" , bindingResult);
+            return "redirect:/posts/" + postId + "#comments";
+        }
         // #comments: 상세 화면이 열리면 댓글 부분으로 바로 내려가게 한다
         return "redirect:/posts/" + postId + "#comments";
     }
@@ -75,7 +90,19 @@ public class CommentController {
             return detail + "#comment-" + commentId;
         }
 
-        Long replyId = commentService.createReply(postId , commentId , form , member);
+        Long replyId;
+        try{
+            replyId = commentService.createReply(postId , commentId , form , member);
+        }catch(BusinessException e){
+            // 댓글 달기와 같다: 차례가 오지 않았으면(JM-141) 그 답글 칸으로 돌아가 문구를 보이고 쓴 내용을 살린다
+            if(e.getErrorCode() != ErrorCode.PASSWORD_CHECK_BUSY){
+                throw e;
+            }
+            redirectAttributes.addFlashAttribute("replyForm" , form);
+            redirectAttributes.addFlashAttribute("replyErrorId" , commentId);
+            redirectAttributes.addFlashAttribute("replyErrors" , List.of(e.getErrorCode().getMessage()));
+            return detail + "#comment-" + commentId;
+        }
         return detail + "#comment-" + replyId;
     }
 
@@ -88,8 +115,9 @@ public class CommentController {
         try{
             commentService.deleteByAuthor(postId , commentId , password , member == null ? null : member.id());
         }catch(BusinessException e){
-            // 비밀번호가 틀린 경우만 상세 화면으로 돌아가 그 댓글 아래에 메시지를 보여 준다. 다른 에러(댓글 없음 등)는 에러 화면으로.
-            if(e.getErrorCode() != ErrorCode.INVALID_PASSWORD){
+            // 비밀번호를 맞춰 보다 난 에러(틀림, 너무 많이 틀림, 차례가 오지 않음, JM-141)만 상세 화면으로 돌아가 그 댓글 아래에 메시지를 보여 준다.
+            // 다른 에러(댓글 없음 등)는 에러 화면으로.
+            if(!GuestPasswords.PASSWORD_ERRORS.contains(e.getErrorCode())){
                 throw e;
             }
             redirectAttributes.addFlashAttribute("commentDeleteError" , e.getErrorCode().getMessage());

@@ -47,7 +47,8 @@ public class CommentApiController {
     // (웹은 로그인한 회원이면 두 칸을 보지 않는다, JM-137. 같은 규칙을 CommentCreateForm.Guest로 나눠 두었다)
     // 성공: 201과 단 댓글 (목록의 댓글과 같은 모양). 지금의 앱은 이 값을 쓰지 않고 댓글 목록을 다시 받아 보인다
     // 칸 검사(웹 폼과 같은 규칙과 문구, 회원이 쓰는 닉네임 포함)에 걸리면 400과 칸마다의 문구 (FieldErrorResponse)
-    // 칸 검사를 지나면 없는 글이나 지운 글은 404 POST_NOT_FOUND (검사가 먼저인 것은 웹과 같다)
+    // 칸 검사를 지나면 없는 글이나 지운 글은 404 POST_NOT_FOUND (검사가 먼저인 것은 웹과 같다).
+    // 비밀번호의 해시를 만들 차례가 오지 않으면 503 PASSWORD_CHECK_BUSY (JM-141, 답글 달기도 같다)
     // 본문이 깨진 JSON이면 400, JSON이 아니라고 적힌 본문(Content-Type이 form이나 글자)이면 415. 둘 다 INVALID_REQUEST이고 칸 문구는 없다
     @PostMapping("/api/posts/{id}/comments")
     public ResponseEntity<Object> create(@PathVariable Long id , @Valid @RequestBody CommentCreateForm form ,
@@ -81,6 +82,7 @@ public class CommentApiController {
     // 댓글이나 답글 지우기. 보내는 값: {"password":"단 때의 비밀번호"}
     // 성공: 204 (내용 없음). 비밀번호가 틀리면 403 INVALID_PASSWORD, 없거나 이미 지운 댓글이면 404 COMMENT_NOT_FOUND,
     // password 칸이 없으면 400 INVALID_REQUEST. 지운 댓글에 답글이 남아 있으면 목록에서 안내 글로 자리를 지킨다 (웹과 같다)
+    // 같은 댓글에 너무 많이 틀렸으면 429 TOO_MANY_PASSWORD_TRIES (맞는 비밀번호도), 맞춰 볼 차례가 오지 않으면 503 PASSWORD_CHECK_BUSY (JM-141)
     // 글이 지워졌어도 댓글이 살아 있으면 비밀번호로 지운다 (웹과 같은 deleteByAuthor. 목록은 404라 앱에서는 보이지 않는다)
     // 회원이 웹에서 단 댓글(목록의 passwordComment가 false)은 403 NOT_COMMENT_OWNER (JM-137. 앱은 아직 로그인 값을 싣지 않는다)
     // 웹의 삭제 주소와 같은 모양으로 POST에 /delete를 붙인다 (HTTP의 DELETE는 본문의 뜻이 정해져 있지 않아 비밀번호를 싣지 않는다)

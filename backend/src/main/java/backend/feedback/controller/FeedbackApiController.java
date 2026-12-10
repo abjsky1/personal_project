@@ -56,6 +56,7 @@ public class FeedbackApiController {
     // 성공: 201과 남긴 피드백의 번호 {"id":N}, Location 머리글에 그 피드백의 앱 주소. 앱은 이 번호로 상세를 연다
     // 칸 검사(웹 폼과 같은 규칙과 문구, 회원이 쓰는 닉네임 포함)에 걸리면 400과 칸마다의 문구 (FieldErrorResponse)
     // 본문이 깨진 JSON이면 400, JSON이 아니라고 적힌 본문(Content-Type이 form이나 글자)이면 415. 둘 다 INVALID_REQUEST이고 칸 문구는 없다
+    // 비밀번호의 해시를 만들 차례가 오지 않으면 503 PASSWORD_CHECK_BUSY (JM-141)
     @PostMapping("/api/feedbacks")
     public ResponseEntity<Object> create(@Valid @RequestBody FeedbackCreateForm form , BindingResult bindingResult ,
             HttpServletRequest request){
@@ -78,6 +79,7 @@ public class FeedbackApiController {
     // 피드백 지우기. 보내는 값: {"password":"남길 때의 비밀번호"}
     // 성공: 204 (내용 없음). 비밀번호가 틀리면 403 INVALID_PASSWORD, 없거나 이미 지운 피드백이면 404 FEEDBACK_NOT_FOUND,
     // password 칸이 없으면 400 INVALID_REQUEST. 지운 피드백은 목록에 번호만 남는다 (웹과 같다)
+    // 같은 피드백에 너무 많이 틀렸으면 429 TOO_MANY_PASSWORD_TRIES (맞는 비밀번호도), 맞춰 볼 차례가 오지 않으면 503 PASSWORD_CHECK_BUSY (JM-141)
     // 웹의 삭제 주소와 같은 모양으로 POST에 /delete를 붙인다 (앱의 댓글 지우기와 같다)
     // 회원이 웹에서 남긴 피드백(상세의 passwordFeedback이 false)은 403 NOT_FEEDBACK_OWNER (JM-137. 앱은 아직 로그인 값을 싣지 않는다)
     @PostMapping("/api/feedbacks/{id}/delete")
