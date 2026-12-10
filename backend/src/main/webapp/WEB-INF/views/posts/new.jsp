@@ -35,10 +35,10 @@
 
 		<c:choose>
 			<%-- 로그인한 회원 (JM-115): 닉네임과 비밀번호 칸이 없다. 로그인한 닉네임으로 올리고, 고치고 지우는 것은 로그인으로 한다.
+			     누구로 올리는지는 따로 적지 않는다 (JM-137에서 뺐다. 올린 뒤 글에 닉네임이 보인다).
 			     _csrf: 이 form을 우리 화면에서 보냈다는 표시 (회원 화면과 같다, MemberFormToken) --%>
 			<c:when test="${not empty loginMember}">
 				<input type="hidden" name="_csrf" value="${csrf}">
-				<p class="post-as"><strong><c:out value="${loginMember.nickname}" /></strong> 님의 글로 올려요</p>
 				<%-- 끼니와 먹은 날 (JM-51): 지금 시각으로 미리 골라져 있고, 사진을 고르면 아래 script가 사진을 찍은 시각으로 다시 고른다.
 				     끼니는 공개(피드 카드와 글 화면), 먹은 날은 마이페이지의 내 기록에만 쓴다.
 				     meals: 끼니 다섯 (Meal), firstDay, today: 고를 수 있는 날의 처음과 끝 (1년 전부터 오늘까지, PostController.addMealChoices) --%>

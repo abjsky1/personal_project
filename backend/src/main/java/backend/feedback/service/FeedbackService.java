@@ -26,6 +26,8 @@ import backend.feedback.model.entity.FeedbackProgress;
 import backend.feedback.model.entity.FeedbackReply;
 import backend.feedback.model.repository.FeedbackReplyRepository;
 import backend.feedback.model.repository.FeedbackRepository;
+import backend.member.model.dto.LoginMember;
+import backend.member.model.repository.MemberRepository;
 import backend.post.model.entity.PostStatus;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -40,18 +42,34 @@ public class FeedbackService {
 
     private final FeedbackRepository feedbackRepository;
     private final FeedbackReplyRepository feedbackReplyRepository;
+    private final MemberRepository memberRepository;
     private final PasswordEncoder passwordEncoder;
 
     // 저장. 저장된 번호를 돌려준다. 웹의 폼과 앱의 남기기 API(JM-134)가 함께 쓴다
+    // member: 로그인한 회원이면 그 회원의 피드백으로 (JM-137, 닉네임과 비밀번호 칸을 보지 않는다), 비회원이면 null (앱은 늘 null)
     @Transactional
-    public Long create(FeedbackCreateForm form){
-        Feedback saved = feedbackRepository.save(new Feedback(
+    public Long create(FeedbackCreateForm form , LoginMember member){
+        Feedback saved = feedbackRepository.save(member == null ? guestFeedback(form) : memberFeedback(form , member));
+        log.info("Feedback created: feedbackId={}, memberId={}" , saved.getId() , saved.getMemberId());
+        return saved.getId();
+    }
+
+    private Feedback guestFeedback(FeedbackCreateForm form){
+        return new Feedback(
                 form.getNickname().strip() ,
                 passwordEncoder.encode(form.getPassword()) ,
                 form.getTitle().strip() ,
-                form.getContent().strip()));
-        log.info("Feedback created: feedbackId={}" , saved.getId());
-        return saved.getId();
+                form.getContent().strip());
+    }
+
+    // 회원의 지금 닉네임으로 (댓글과 같은 방법: CommentService.memberNickname). 저장하는 트랜잭션 안에서 회원 줄을 잠그고 다시 읽는다:
+    // 그사이 탈퇴했으면 저장하지 않고, 닉네임은 그 줄의 것을 쓴다
+    private Feedback memberFeedback(FeedbackCreateForm form , LoginMember member){
+        String nickname = memberRepository.findNicknameForShare(member.id()).orElseThrow(() -> {
+            log.warn("Member gone while leaving feedback: memberId={}" , member.id());
+            return new BusinessException(ErrorCode.FORM_EXPIRED);
+        });
+        return Feedback.byMember(member.id() , nickname , form.getTitle().strip() , form.getContent().strip());
     }
 
     // 목록: 최신순 20개씩 쪽 번호 방식 (PostService.getFeed와 같은 방식, JM-57)
@@ -85,18 +103,19 @@ public class FeedbackService {
     }
 
     // 상세. 없거나 삭제된 글이면 FEEDBACK_NOT_FOUND (404 화면)
+    // viewerId: 보는 회원의 번호 (로그인하지 않았으면 null). 그 회원이 남긴 것이면 비밀번호 없는 삭제를 보인다 (JM-137)
     @Transactional(readOnly = true)
-    public FeedbackDetail getDetail(Long id){
-        return detailOf(findActive(id));
+    public FeedbackDetail getDetail(Long id , Long viewerId){
+        return detailOf(findActive(id) , viewerId);
     }
 
     // 피드백과 그 글의 운영자 답변(달린 순서대로)을 화면용 값으로 묶는다
-    private FeedbackDetail detailOf(Feedback feedback){
+    private FeedbackDetail detailOf(Feedback feedback , Long viewerId){
         List<FeedbackReplyView> replies = feedbackReplyRepository
                 .findByFeedbackIdAndStatusOrderByIdAsc(feedback.getId() , PostStatus.ACTIVE).stream()
                 .map(FeedbackReplyView::from)
                 .toList();
-        return FeedbackDetail.from(feedback , replies);
+        return FeedbackDetail.from(feedback , replies , viewerId);
     }
 
     // ---- 앱 (JM-134, 기획서 19.2) ----
@@ -125,10 +144,19 @@ public class FeedbackService {
     }
 
     // 작성자 삭제: 비밀번호가 맞으면 상태만 바꾼다 (웹의 삭제 폼과 앱의 지우기 API가 함께 쓴다)
+    // 회원의 피드백(JM-137)은 남긴 회원으로 로그인했을 때만 비밀번호 없이 지운다 (viewerId: 로그인한 사람, 아니면 null).
+    // 다른 사람이면 비밀번호를 맞춰 보지 않고 NOT_FEEDBACK_OWNER (회원의 글, 댓글과 같다)
     @Transactional
-    public void deleteByAuthor(Long id , String password){
+    public void deleteByAuthor(Long id , String password , Long viewerId){
         Feedback feedback = findActive(id);
-        if(!passwordEncoder.matches(password , feedback.getPasswordHash())){
+        if(!feedback.passwordFeedback()){
+            if(!feedback.isOwnedBy(viewerId)){
+                log.warn("Not feedback owner: feedbackId={}, viewerId={}" , id , viewerId);
+                throw new BusinessException(ErrorCode.NOT_FEEDBACK_OWNER);
+            }
+        }
+        // password == null: 로그인한 회원의 화면은 비밀번호 칸 없이 보낸다 (비회원의 피드백이면 틀린 비밀번호와 같다)
+        else if(password == null || !passwordEncoder.matches(password , feedback.getPasswordHash())){
             log.warn("Password mismatch: feedbackId={}" , id);
             throw new BusinessException(ErrorCode.INVALID_PASSWORD);
         }
@@ -162,7 +190,7 @@ public class FeedbackService {
             feedbackReplyRepository.save(new FeedbackReply(id , reply.strip()));
         }
         log.info("Admin updated feedback: feedbackId={}, progress={}, replied={}" , id , feedback.getProgress() , hasReply);
-        return detailOf(feedback);
+        return detailOf(feedback , null);
     }
 
     // 잘못 단 답변 지우기 (JM-77). 다른 삭제와 같이 상태만 바꾼다: 화면에서는 빠지고 DB에는 남는다.

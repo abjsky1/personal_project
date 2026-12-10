@@ -3,6 +3,7 @@ package backend.comment.controller;
 import org.springframework.stereotype.Controller;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
+import org.springframework.validation.beanvalidation.SpringValidatorAdapter;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -13,26 +14,32 @@ import backend.comment.model.dto.CommentCreateForm;
 import backend.comment.service.CommentService;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
+import backend.member.model.dto.LoginMember;
+import backend.member.web.MemberFormToken;
 import backend.member.web.MemberNicknames;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 
 // 댓글 저장, 삭제 요청을 받는 Controller
 // 댓글은 따로 화면이 없고 글 상세 화면(PostController)에 붙어 있어서, 여기서는 처리한 뒤 항상 그 글의 상세로 돌려보낸다.
+// 로그인한 회원(JM-137)은 닉네임과 비밀번호 없이 회원의 닉네임으로 달고, 자기 댓글은 비밀번호 없이 지운다 (회원의 글과 같다)
 @Controller
 @RequiredArgsConstructor
 public class CommentController {
 
     private final CommentService commentService;
     private final MemberNicknames memberNicknames;
+    private final Validator validator;
 
     // 댓글 저장. 글 번호는 주소에서 받는다 (/posts/12/comments → 12번 글의 댓글)
+    // @Valid: 묶음 없는 규칙(내용)만 검사한다. 비회원 규칙(닉네임과 비밀번호)은 비회원일 때만 아래에서 검사한다
     @PostMapping("/posts/{postId}/comments")
     public String create(@PathVariable Long postId , @Valid @ModelAttribute("commentForm") CommentCreateForm form ,
             BindingResult bindingResult , HttpServletRequest request , RedirectAttributes redirectAttributes){
-        // 비회원은 회원이 쓰는 닉네임을 쓰지 못한다 (JM-114)
-        memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
+        LoginMember member = MemberFormToken.memberOf(request);
+        rejectGuestFields(member , form , request , bindingResult);
         if(bindingResult.hasErrors()){
             // 검사에 걸리면 상세 화면으로 돌아가 댓글 칸 아래에 메시지를 보여 준다.
             // 상세 화면은 글, 분석, 댓글 목록을 모두 읽어서 그려야 하므로(PostController.detail) 여기서 직접 그리지 않고 redirect한다.
@@ -43,7 +50,7 @@ public class CommentController {
             return "redirect:/posts/" + postId + "#comments";
         }
 
-        commentService.create(postId , form);
+        commentService.create(postId , form , member);
         // #comments: 상세 화면이 열리면 댓글 부분으로 바로 내려가게 한다
         return "redirect:/posts/" + postId + "#comments";
     }
@@ -55,7 +62,8 @@ public class CommentController {
             @RequestParam(required = false) Long commentCursor ,
             @Valid @ModelAttribute("replyForm") CommentCreateForm form , BindingResult bindingResult ,
             HttpServletRequest request , RedirectAttributes redirectAttributes){
-        memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
+        LoginMember member = MemberFormToken.memberOf(request);
+        rejectGuestFields(member , form , request , bindingResult);
         String detail = "redirect:/posts/" + postId + (commentCursor == null ? "" : "?commentCursor=" + commentCursor);
 
         if(bindingResult.hasErrors()){
@@ -67,16 +75,18 @@ public class CommentController {
             return detail + "#comment-" + commentId;
         }
 
-        Long replyId = commentService.createReply(postId , commentId , form);
+        Long replyId = commentService.createReply(postId , commentId , form , member);
         return detail + "#comment-" + replyId;
     }
 
     // 댓글 삭제 (게시글 삭제와 같이 POST로 받는다)
+    // 회원의 댓글(JM-137)은 비밀번호 칸이 없다 (required = false). 단 회원인지는 로그인으로 본다. 다른 사람이면 403 화면 (NOT_COMMENT_OWNER)
     @PostMapping("/posts/{postId}/comments/{commentId}/delete")
-    public String delete(@PathVariable Long postId , @PathVariable Long commentId , @RequestParam String password ,
-            RedirectAttributes redirectAttributes){
+    public String delete(@PathVariable Long postId , @PathVariable Long commentId , @RequestParam(required = false) String password ,
+            HttpServletRequest request , RedirectAttributes redirectAttributes){
+        LoginMember member = MemberFormToken.memberOf(request);
         try{
-            commentService.deleteByAuthor(postId , commentId , password);
+            commentService.deleteByAuthor(postId , commentId , password , member == null ? null : member.id());
         }catch(BusinessException e){
             // 비밀번호가 틀린 경우만 상세 화면으로 돌아가 그 댓글 아래에 메시지를 보여 준다. 다른 에러(댓글 없음 등)는 에러 화면으로.
             if(e.getErrorCode() != ErrorCode.INVALID_PASSWORD){
@@ -88,5 +98,15 @@ public class CommentController {
             return "redirect:/posts/" + postId + "#comment-" + commentId;
         }
         return "redirect:/posts/" + postId + "#comments";
+    }
+
+    // 비회원이면 닉네임과 비밀번호 칸의 규칙 (CommentCreateForm.Guest)과, 회원이 쓰는 닉네임인지 (JM-114)를 본다.
+    // 회원은 두 칸을 보내지 않으므로 보지 않는다. SpringValidatorAdapter: 검사 결과를 BindingResult에 담아 주는 어댑터
+    private void rejectGuestFields(LoginMember member , CommentCreateForm form , HttpServletRequest request , BindingResult bindingResult){
+        if(member != null){
+            return;
+        }
+        new SpringValidatorAdapter(validator).validate(form , bindingResult , CommentCreateForm.Guest.class);
+        memberNicknames.rejectIfMemberNickname(form.getNickname() , request , bindingResult);
     }
 }
