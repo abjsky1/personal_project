@@ -298,7 +298,9 @@ class AppMemberPostsTest {
         Post post = latestPost();
         assertThat(post.getVisibility()).isEqualTo(PostVisibility.PRIVATE);
 
-        mockMvc.perform(bearer(get("/api/posts/" + post.getId()) , ownerToken)).andExpect(status().isOk()).andExpect(jsonPath("$.mine").value(true));
+        // 주인의 앱은 나만 보기 글인 것과 끼니를 안다 (JM-140: 웹 상세처럼 좋아요와 댓글을 두지 않는다)
+        mockMvc.perform(bearer(get("/api/posts/" + post.getId()) , ownerToken)).andExpect(status().isOk()).andExpect(jsonPath("$.mine").value(true))
+                .andExpect(jsonPath("$.privatePost").value(true)).andExpect(jsonPath("$.mealLabel").value(post.getMeal().getLabel()));
         mockMvc.perform(get("/api/posts/" + post.getId())).andExpect(status().isNotFound());
         mockMvc.perform(bearer(get("/api/posts/" + post.getId()) , loginService.start(other.getId() , true , APP))).andExpect(status().isNotFound());
 

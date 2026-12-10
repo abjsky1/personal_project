@@ -57,6 +57,20 @@ class AppColors {
   // 공지 상세의 [목록으로] 테두리와 글자 (웹의 .notice-back, JM-134. 좋아요 단추와 같은 색)
   static const Color backBorder = Color(0xFFCCCCCC);
   static const Color backText = Color(0xFF444444);
+  // 내 기록 (JM-140, 웹의 .day-total, .kcal-bar, .macro-band, .day-status.warn, .day-nav-end)
+  // 하루 합계 상자의 바탕
+  static const Color dayBox = Color(0xFFF6F8F6);
+  // 칼로리 막대의 빈 자리와 체성분 기준 막대 (권장량 막대는 green)
+  static const Color barBack = Color(0xFFE1E6E1);
+  static const Color compBar = Color(0xFF8FBF91);
+  // 탄단지 띠의 바탕과 권장 범위
+  static const Color bandBack = Color(0xFFECEEEC);
+  static const Color bandRange = Color(0xFFB8DCBC);
+  // 한 마디 꼬리표 가운데 "알맞아요"가 아닌 것 (적어요, 많아요, 부족해요). "알맞아요"는 realBack과 realText
+  static const Color warnBack = Color(0xFFFDECEA);
+  static const Color warnText = Color(0xFFB3261E);
+  // 오늘이라 갈 수 없는 "다음 날 →"
+  static const Color navEnd = Color(0xFFCCCCCC);
 }
 
 // 숫자마다 폭이 같은 글꼴 모양 (웹의 font-variant-numeric: tabular-nums)

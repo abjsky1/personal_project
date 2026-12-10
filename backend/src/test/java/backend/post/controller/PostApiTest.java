@@ -151,11 +151,14 @@ class PostApiTest {
         Map<String,Object> doneCard = cardOf(feed , done);
         // 보내는 값은 이것뿐이다 (비밀번호 해시, 위치, 촬영 시각은 없다)
         assertThat(doneCard).containsOnlyKeys("id" , "nickname" , "thumbnailPath" , "photoHeld" , "analysisStatus" , "totalKcal" ,
-                "likeCount" , "commentCount" , "viewCount" , "createdAt");
+                "likeCount" , "commentCount" , "viewCount" , "createdAt" , "mealLabel" , "privatePost");
         assertThat(doneCard).containsEntry("nickname" , "앱시험")
                 .containsEntry("thumbnailPath" , "/images/" + done.getThumbnailKey())
                 .containsEntry("photoHeld" , false)
-                .containsEntry("analysisStatus" , "DONE");
+                .containsEntry("analysisStatus" , "DONE")
+                // 비회원의 글에는 끼니가 없고, 피드에는 나만 보기 글이 없다 (JM-140)
+                .containsEntry("mealLabel" , null)
+                .containsEntry("privatePost" , false);
         assertThat(decimal(doneCard.get("totalKcal"))).isEqualByComparingTo("325");
         assertUtcSeconds((String) doneCard.get("createdAt") , done.getCreatedAt());
 
@@ -246,7 +249,7 @@ class PostApiTest {
         Map<String,Object> root = detail.read("$");
         // 보내는 값은 이것뿐이다 (비밀번호 해시, 위치, 촬영 시각은 없다)
         assertThat(root).containsOnlyKeys("id" , "nickname" , "memo" , "imagePath" , "photoHeld" , "createdAt" , "viewCount" , "likeCount" ,
-                "passwordPost" , "mine" , "analysis");
+                "passwordPost" , "mine" , "mealLabel" , "privatePost" , "analysis");
         assertThat(root).containsEntry("nickname" , "앱시험")
                 .containsEntry("memo" , "앱으로 보는 글")
                 .containsEntry("imagePath" , "/images/" + post.getImageKey())
@@ -255,7 +258,10 @@ class PostApiTest {
                 .containsEntry("likeCount" , 0)
                 // 비회원의 글이라 비밀번호로 고칠 수 있다 (JM-135). 로그인하지 않고 봐서 내 글이 아니다 (JM-136)
                 .containsEntry("passwordPost" , true)
-                .containsEntry("mine" , false);
+                .containsEntry("mine" , false)
+                // 비회원의 글이라 끼니가 없고, 공개 글이다 (JM-140)
+                .containsEntry("mealLabel" , null)
+                .containsEntry("privatePost" , false);
         assertThat(decimal(root.get("id")).longValue()).isEqualTo(post.getId());
         assertUtcSeconds((String) root.get("createdAt") , post.getCreatedAt());
 

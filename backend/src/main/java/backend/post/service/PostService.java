@@ -436,7 +436,21 @@ public class PostService {
         else{
             page = loadPage(pageNumber);
         }
-        // 3. 카드로 바꾼다 (이 쪽 글들의 분석 기록과 댓글 수는 한 번에 읽는다. 댓글이 없는 글은 지도에 없으므로 0으로 본다)
+        // 3. 카드로 바꾼다
+        return appPageOf(page);
+    }
+
+    // 앱의 내 글 한 쪽 (JM-140): 웹의 내 글(getMemberPosts)과 같은 글, 같은 순서다 (이 회원이 올린 지우지 않은 글, 공개와 나만 보기 모두, 최신순 24개씩)
+    // 앱 피드(getAppFeed)처럼 범위를 넘는 쪽이면 마지막 쪽을 다시 읽지 않고 빈 목록을 준다. 앱은 빈 목록을 보고 그만 받는다
+    @Transactional(readOnly = true)
+    public AppFeedPage getAppMemberPosts(Long memberId , int requestedPage){
+        int pageNumber = PageNav.readablePage(requestedPage , PAGE_SIZE);
+        return appPageOf(postRepository.findByMemberIdAndStatus(memberId , PostStatus.ACTIVE , newestFirst(pageNumber)));
+    }
+
+    // 읽은 한 쪽을 앱의 카드로 바꾼다 (앱 피드와 앱의 내 글이 같이 쓴다)
+    // 이 쪽 글들의 분석 기록과 댓글 수는 한 번에 읽는다. 댓글이 없는 글은 지도에 없으므로 0으로 본다
+    private AppFeedPage appPageOf(Page<Post> page){
         List<Post> posts = page.getContent();
         List<Long> postIds = posts.stream().map(Post::getId).toList();
         Map<Long,FoodAnalysis> analyses = analysesOf(postIds);
