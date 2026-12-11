@@ -26,7 +26,7 @@ import lombok.NoArgsConstructor;
 // 체성분 측정 (body_compositions 테이블, JM-118, 기획서 20.9, 영양 기준 자료 6절). 측정 한 번이 한 줄이고, 칸은 인바디 결과지를 기준으로 했다
 // 건강에 관한 정보라서 처음 넣을 때 따로 동의를 받고, 본인만 본다. 지우면 DB에서 바로 지운다 (모두 지우면 동의를 거두는 것과 같다)
 // 한 회원의 같은 검사일시는 한 줄만 (맞춰 보기 6번): (member_id, measured_at)의 고유 인덱스가 막고, 목록과 최근 측정도 이 인덱스로 읽는다
-// 결과지 사진(JM-119)의 칸(덧붙임 extras, AI가 처음 읽은 값 ai_read)은 그 조각에서 더한다
+// 결과지 사진(JM-119): AI가 처음 읽은 값(ai_read)을 함께 둔다. 덧붙임 칸(extras: 표준범위, 부위별 평가 등)은 아직 없다
 // 로그에는 값을 남기지 않는다 (회원 번호, 줄 번호, "넣음, 고침, 지움"만)
 @Entity
 @DynamicUpdate
@@ -110,6 +110,16 @@ public class BodyComposition {
     @Column(length = 10 , nullable = false)
     private CompSource source;
 
+    // 결과지 사진으로 넣은 측정이면 AI가 처음 읽은 값 (JSON, 확인 화면의 칸 이름과 글자 그대로. 예: {"weightKg":"86.8"}). 아니면 null
+    // 회원이 고친 칸을 세어 읽기 정확도를 본다 (영양 기준 자료 6.3의 6). 저장한 뒤 회원이 측정을 고쳐도 그대로 둔다
+    @Column(columnDefinition = "TEXT")
+    private String aiRead;
+
+    // 결과지 사진으로 넣은 측정이면 결과지의 신장 (cm, 읽었을 때만). 결과지의 BMI는 이 신장으로 계산한 값이라
+    // 맞춰 보기 4번(BMI)은 몸 정보의 키 대신 이것으로 본다: 넣을 때도, 나중에 측정을 고칠 때도 (PR 전 검토)
+    @Column(precision = 4 , scale = 1)
+    private BigDecimal sheetHeightCm;
+
     @Column(nullable = false)
     private Instant createdAt;
 
@@ -144,6 +154,14 @@ public class BodyComposition {
         this.phaseAngleDeg = values.phaseAngleDeg();
         this.computedFields = computed.isEmpty() ? null : String.join("," , computed);
         this.checkFlags = flags.isEmpty() ? null : String.join("," , flags.stream().map(String::valueOf).toList());
+        this.updatedAt = Instant.now();
+    }
+
+    // 결과지 사진으로 넣은 측정: AI가 처음 읽은 값과 결과지의 신장을 적는다 (지난 측정에서 가져온 줄을 같은 날의 사진으로 채울 때도 쓴다)
+    public void readFromSheet(String aiRead , BigDecimal sheetHeightCm){
+        this.source = CompSource.PHOTO;
+        this.aiRead = aiRead;
+        this.sheetHeightCm = sheetHeightCm;
         this.updatedAt = Instant.now();
     }
 

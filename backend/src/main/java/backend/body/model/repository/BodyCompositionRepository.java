@@ -25,6 +25,9 @@ public interface BodyCompositionRepository extends JpaRepository<BodyComposition
     // 같은 검사일시의 다른 줄이 있는지 (맞춰 보기 6번). 고칠 때는 그 줄 자신을 빼고 본다 (새로 넣을 때 exceptId는 0)
     boolean existsByMemberIdAndMeasuredAtAndIdNot(Long memberId , LocalDateTime measuredAt , Long exceptId);
 
+    // 하루(from 이상 to 미만)의 줄 (결과지 사진으로 넣을 때, 다른 결과지의 신체변화에서 가져온 그날의 지난 측정이 있는지 본다. JM-119)
+    List<BodyComposition> findByMemberIdAndMeasuredAtGreaterThanEqualAndMeasuredAtLessThan(Long memberId , LocalDateTime from , LocalDateTime to);
+
     // 권장량에 쓸 최근 측정 둘을 한 문장으로 (내 기록과 피드): 체중이 있는 가장 늦은 측정(기획서 20.3의 최근 체중)과,
     // 기초대사량이나 제지방량이 있는 가장 늦은 측정(체성분 기준 칼로리). 같은 측정이면 한 줄, 늦은 것부터
     // 검사일시는 회원마다 하나라서(고유 인덱스) max로 고른 검사일시가 곧 그 줄이다

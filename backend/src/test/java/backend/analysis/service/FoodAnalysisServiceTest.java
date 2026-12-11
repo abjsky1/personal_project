@@ -49,6 +49,7 @@ import backend.analysis.model.entity.ConfirmMode;
 import backend.analysis.model.entity.FoodAnalysis;
 import backend.analysis.model.entity.FoodTag;
 import backend.analysis.model.repository.FoodAnalysisRepository;
+import backend.body.model.repository.BodySheetReadRepository;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.image.ImageStorage;
@@ -71,8 +72,10 @@ class FoodAnalysisServiceTest {
     private final byte[] jpeg = {1, 2, 3};
 
     private final PostTagService tagService = mock(PostTagService.class);
+    // 체성분 결과지 읽기 수 (JM-119): 가짜는 0을 돌려준다
+    private final BodySheetReadRepository sheetReads = mock(BodySheetReadRepository.class);
 
-    private final FoodAnalysisService service = new FoodAnalysisService(repository , analyzer , storage , JsonMapper.builder().build() , tagService , DAILY_LIMIT);
+    private final FoodAnalysisService service = new FoodAnalysisService(repository , analyzer , storage , JsonMapper.builder().build() , tagService , sheetReads , DAILY_LIMIT);
 
     private FoodAnalysis analysis;
 
@@ -294,12 +297,14 @@ class FoodAnalysisServiceTest {
     }
 
     @Test
-    void 오늘_횟수에는_직접_적은_음식을_계산한_호출과_태그를_채운_호출도_센다(){
+    void 오늘_횟수에는_직접_적은_음식을_계산한_호출과_태그를_채운_호출과_결과지_읽기도_센다(){
         when(repository.countByCompletedAtGreaterThanEqual(any())).thenReturn(3L);
         when(repository.countByTypedCalledAtGreaterThanEqual(any())).thenReturn(2L);
         when(repository.sumTagAttemptsCalledSince(any())).thenReturn(4L);
+        // 체성분 결과지 읽기 (JM-119)
+        when(sheetReads.countByCalledAtGreaterThanEqual(any())).thenReturn(5L);
 
-        assertThat(service.countToday()).isEqualTo(9);
+        assertThat(service.countToday()).isEqualTo(14);
     }
 
     // ---- 태그 (JM-83) ----

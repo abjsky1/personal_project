@@ -42,6 +42,8 @@ public enum Screen {
     // 체성분 직접 입력과 측정 하나 (JM-118). 측정 번호는 남기지 않는다: 괄호가 없어 화면 이름만 (글 번호 칸에 넣지 않게)
     MY_BODY_COMP_NEW("/me/body/compositions/new"),
     MY_BODY_COMP("/me/body/compositions/\\d{1,18}"),
+    // 결과지 사진으로 넣기와 그 확인 화면 (JM-119). 확인 화면 주소의 읽기 열쇠(?read=)는 경로가 아니라서 남지 않는다
+    MY_BODY_SHEET("/me/body/compositions/photo"),
     PRIVACY("/privacy"),
     TERMS("/terms");
 

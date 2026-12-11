@@ -1483,7 +1483,18 @@ fieldset.meal-choice {
 }
 
 .comp-add {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
 	margin: 8px 0 0;
+}
+
+/* 직접 입력과 다른 사진은 흰 단추 (결과지 사진으로 넣기, 가리고 읽기가 앞, JM-119) */
+.comp-add .plain-button,
+.sheet-mask .plain-button {
+	border: 1px solid #ccc;
+	background: #fff;
+	color: #222;
 }
 
 /* 변화 그래프: 그래프마다 이름, 가장 최근 값, 첫 점과의 차이. 선은 SVG(늘어나도 굵기 2px), 점은 HTML(동그랗게 남는다) */
@@ -1671,6 +1682,306 @@ fieldset.meal-choice {
 	display: flex;
 	gap: 8px;
 	margin-top: 20px;
+}
+
+/* 결과지 사진으로 넣기 (JM-119): 고른 사진 위에 회원번호를 가리는 검은 상자. 상자를 끌어 옮기고, 오른쪽 아래 동그라미로 크기를 바꾼다 */
+/* touch-action: none은 상자와 동그라미에만 둔다 (사진의 다른 곳을 밀면 화면이 그대로 내려가게) */
+.sheet-stage {
+	position: relative;
+	margin-top: 8px;
+	user-select: none;
+}
+
+/* 사진의 테두리는 그림자로 그린다: 테두리(border)를 두면 상자의 % 자리가 테두리만큼 어긋나, 보낼 때 칠하는 자리가 화면의 상자보다 비켜난다 (PR 전 검토) */
+.sheet-stage img {
+	display: block;
+	width: 100%;
+	height: auto;
+	box-shadow: 0 0 0 1px #ddd;
+}
+
+/* 상자의 선은 상자 안쪽에 그린다: 바깥에 그리면 보낼 때 칠하지 않는 곳까지 가린 것처럼 보인다 */
+.sheet-box {
+	position: absolute;
+	box-sizing: border-box;
+	background: #000;
+	outline: 2px dashed #d4a017;
+	outline-offset: -2px;
+	cursor: move;
+	touch-action: none;
+}
+
+.sheet-box:focus-visible {
+	outline: 3px solid #2f7d32;
+	outline-offset: -3px;
+}
+
+/* 크기 바꾸는 동그라미: 가운데가 비친 고리라서 그 밑의 글자가 보인다 (가려지는지 눈으로 확인할 수 있게)
+   누르는 자리는 보이는 고리보다 넓다 (::before, 44 px) */
+.sheet-handle {
+	position: absolute;
+	right: -12px;
+	bottom: -12px;
+	width: 24px;
+	height: 24px;
+	box-sizing: border-box;
+	border: 3px solid rgba(47, 125, 50, 0.85);
+	border-radius: 50%;
+	background: transparent;
+	box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9);
+	cursor: nwse-resize;
+	touch-action: none;
+}
+
+.sheet-handle::before {
+	content: "";
+	position: absolute;
+	inset: -13px;
+}
+
+.sheet-manual {
+	margin-top: 20px;
+}
+
+/* 확인 화면 위의 가린 사진: 누르면 제 크기로 보이고 틀 안에서 밀어 본다 */
+.sheet-photo {
+	margin: 8px 0 12px;
+}
+
+.sheet-photo-frame {
+	overflow: auto;
+	border: 1px solid #ddd;
+	border-radius: 8px;
+}
+
+.sheet-photo img {
+	display: block;
+	width: 100%;
+	height: auto;
+	cursor: zoom-in;
+}
+
+.sheet-zoom .sheet-photo-frame {
+	max-height: 70vh;
+}
+
+.sheet-zoom img {
+	width: auto;
+	max-width: none;
+	cursor: zoom-out;
+}
+
+.sheet-photo figcaption {
+	margin: 4px 0 0;
+}
+
+/* 결과지 확인 화면의 칸 (JM-119 초안 2, 뜻별로 묶은 표): 묶음마다 초록 제목, 한 줄에 이름과 입력칸과 단위 */
+.comp-group {
+	margin-top: 18px;
+}
+
+.comp-group h3 {
+	margin: 0 0 2px;
+	padding-bottom: 4px;
+	border-bottom: 1px solid #ddd;
+	color: #2f7d32;
+	font-size: 0.95rem;
+}
+
+.comp-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 104px 44px;
+	align-items: center;
+	gap: 0 8px;
+	padding: 5px 0;
+}
+
+.comp-row + .comp-row {
+	border-top: 1px solid #f0f0f0;
+}
+
+.comp-row label {
+	margin: 0;
+	font-weight: 400;
+}
+
+.comp-row input[type="text"] {
+	padding: 6px 8px;
+	font-weight: 600;
+	text-align: right;
+}
+
+.comp-row-unit {
+	color: #666;
+	font-size: 0.9rem;
+}
+
+/* 계산한 값과 틀린 칸의 문구는 줄 아래에 길게 */
+.comp-row > .comp-computed,
+.comp-row > .error {
+	grid-column: 1 / -1;
+	margin: 4px 0 0;
+}
+
+.comp-row.comp-flag input {
+	border: 1px solid #d4a017;
+	background: #fff8db;
+}
+
+/* 기종: 글자 칸이라 왼쪽부터 */
+.comp-row.comp-row-text {
+	grid-template-columns: 56px minmax(0, 1fr);
+}
+
+.comp-row.comp-row-text input[type="text"] {
+	text-align: left;
+}
+
+/* 검사일과 시각: 한 줄에 둘. 둘이 들어가지 않는 좁은 폰에서는 두 줄로 내려간다 */
+.comp-row.comp-row-when {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 16px;
+}
+
+.comp-row-when > div {
+	display: grid;
+	flex: 1 1 220px;
+	grid-template-columns: 56px minmax(0, 1fr);
+	align-items: center;
+	gap: 8px;
+}
+
+.comp-row-when > .error {
+	flex-basis: 100%;
+}
+
+/* 폰의 "결과지 사진 보기": 칸을 내려 보는 동안 위에 붙어 있다. 넓은 화면은 사진이 왼쪽에 있어서 숨긴다 */
+.sheet-photo-bar {
+	position: sticky;
+	top: 0;
+	z-index: 5;
+	display: block;
+	width: 100%;
+	margin: 10px 0 0;
+	padding: 8px 12px;
+	border: 1px solid #ccc;
+	border-radius: 8px;
+	background: #fff;
+	color: #2f7d32;
+	font-weight: 600;
+	text-align: left;
+}
+
+.sheet-photo-bar[hidden] {
+	display: none;
+}
+
+/* 사진 크게 보기: 화면 가득, 아무 곳이나 누르면 닫는다 */
+.sheet-light {
+	position: fixed;
+	inset: 0;
+	z-index: 50;
+	overflow: auto;
+	padding: 16px;
+	background: rgba(0, 0, 0, 0.94);
+	cursor: zoom-out;
+}
+
+.sheet-light[hidden] {
+	display: none;
+}
+
+.sheet-light img {
+	display: block;
+	width: 100%;
+	max-width: 900px;
+	margin: 0 auto;
+}
+
+.sheet-light-close {
+	display: block;
+	margin: 0 0 8px auto;
+	padding: 6px 14px;
+	border: 1px solid #fff;
+	border-radius: 8px;
+	background: transparent;
+	color: #fff;
+}
+
+/* 폰: 확인 화면 위에 사진을 두지 않는다 (단추로 연다) */
+@media (max-width: 999px) {
+	.sheet-photo {
+		display: none;
+	}
+}
+
+/* 넓은 화면의 확인 화면: 사진을 왼쪽에 붙여 두고 칸은 오른쪽에서 내려 보며 맞춘다 (사진이 있을 때만 화면의 스크립트가 sheet-review를 단다) */
+@media (min-width: 1000px) {
+	.sheet-review {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 560px;
+		column-gap: 32px;
+		align-items: start;
+		max-width: 1160px;
+	}
+
+	.sheet-review > * {
+		grid-column: 2;
+	}
+
+	.sheet-review > .sheet-photo {
+		position: sticky;
+		top: 16px;
+		grid-column: 1;
+		grid-row: 1 / span 20;
+		margin-top: 16px;
+	}
+
+	.sheet-review .sheet-photo-frame {
+		max-height: calc(100vh - 80px);
+	}
+
+	.sheet-photo-bar {
+		display: none;
+	}
+}
+
+/* 결과지의 신체변화: 고르는 한 줄과 접어 둔 목록. 가져오지 않는 줄(지금 측정, 이미 있는 날, 검사일 뒤의 날)은 옅게 */
+.sheet-history {
+	margin: 24px 0 0;
+	padding: 12px 14px;
+	border: 1px solid #ddd;
+	border-radius: 8px;
+}
+
+.sheet-history label.checkbox {
+	margin-top: 0;
+}
+
+.sheet-history .hint {
+	margin: 0;
+}
+
+.sheet-history summary {
+	margin-top: 8px;
+	color: #2f7d32;
+	font-size: 0.9rem;
+	cursor: pointer;
+}
+
+.sheet-history ul {
+	margin: 8px 0 0;
+	padding-left: 18px;
+	font-size: 0.9rem;
+}
+
+.sheet-history-when {
+	font-weight: 600;
+}
+
+.sheet-history-skip {
+	color: #888;
 }
 
 /* 내 기록의 체성분 기준 둘째 줄: 권장량 막대보다 얇고 옅게 (참고 값이라서) */

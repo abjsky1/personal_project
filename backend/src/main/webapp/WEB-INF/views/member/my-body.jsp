@@ -154,12 +154,15 @@
 		</form:form>
 
 		<%-- 체성분 (JM-118, 기획서 20.10의 7): 변화 그래프, 측정 목록 (줄을 누르면 모든 칸 보기, 고치기, 지우기), 직접 입력, 모두 지우기.
-		     결과지 사진으로 넣기는 JM-119 --%>
+		     결과지 사진으로 넣기 (JM-119): 회원번호를 가린 사진을 AI가 읽고, 회원이 확인 화면에서 고쳐 저장한다 --%>
 		<section class="account-section body-comps" id="body-comps" aria-labelledby="body-comps-title">
 			<h2 id="body-comps-title">체성분</h2>
 			<c:if test="${not empty compNotice}"><p class="notice" role="status"><c:out value="${compNotice}" /></p></c:if>
-			<p class="hint">인바디 같은 체성분 결과지의 값을 넣으면 변화를 보고, 체성분 기준 하루 칼로리를 함께 볼 수 있어요. 나만 보고, AI에는 보내지 않아요.</p>
-			<p class="comp-add"><a class="button" href="/me/body/compositions/new">직접 입력</a></p>
+			<p class="hint">인바디 같은 체성분 결과지의 값을 넣으면 변화를 보고, 체성분 기준 하루 칼로리를 함께 볼 수 있어요. 나만 봐요. 결과지 사진으로 넣을 때만 회원번호를 가린 사진을 AI가 읽어요.</p>
+			<p class="comp-add">
+				<a class="button" href="/me/body/compositions/photo">결과지 사진으로 넣기</a>
+				<a class="button plain-button" href="/me/body/compositions/new">직접 입력</a>
+			</p>
 
 			<%-- 변화 그래프: 체중, 골격근량, 체지방률을 작은 그래프 셋으로 (단위가 달라 한 그래프에 겹치지 않는다). 점에 마우스를 올리면 날짜와 값 --%>
 			<c:if test="${not empty compChart}">
