@@ -104,3 +104,22 @@
 	});
 })();
 </script>
+
+<%-- 결과지 사진의 가린 사진 (JM-119): 확인 화면에서 보이려고 이 탭에 둔 것이다. 확인 화면(data-sheet-keep이 있는 화면)이 아닌 곳으로 가면 지운다
+     (저장했거나 그만둔 뒤에도 건강 정보가 담긴 사진이 탭에 남지 않게. PR 전 검토) --%>
+<script>
+(function () {
+	if (document.querySelector('[data-sheet-keep]')) {
+		return;
+	}
+	try {
+		Object.keys(sessionStorage).filter(function (key) {
+			return key.indexOf('jm-sheet-') === 0;
+		}).forEach(function (key) {
+			sessionStorage.removeItem(key);
+		});
+	} catch (error) {
+		// 저장소를 못 쓰는 브라우저에는 둔 것도 없다
+	}
+})();
+</script>

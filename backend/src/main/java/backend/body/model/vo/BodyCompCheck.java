@@ -124,11 +124,11 @@ public final class BodyCompCheck {
                         + "%)과 0.3%p 넘게 달라요." , List.of("bodyFatKg" , "weightKg" , "bodyFatPct")));
             }
         }
-        // 4. 체중 ÷ 키(m)² = BMI (키는 몸 정보의 값)
+        // 4. 체중 ÷ 키(m)² = BMI (키는 몸 정보의 값. 결과지 사진으로 넣은 측정은 결과지의 신장, JM-119)
         if(weight != null && v.bmi() != null && heightCm != null){
             BigDecimal bmi = bmiOf(weight , heightCm , 2);
             if(apart(bmi , v.bmi() , BMI_GAP)){
-                found.add(new Mismatch(4 , "체중 ÷ 키²로 구한 값(" + plain(bmi.setScale(1 , RoundingMode.HALF_UP)) + ", 몸 정보의 키 " + plain(heightCm) + " cm)이 BMI("
+                found.add(new Mismatch(4 , "체중 ÷ 키²로 구한 값(" + plain(bmi.setScale(1 , RoundingMode.HALF_UP)) + ", 키 " + plain(heightCm) + " cm)이 BMI("
                         + plain(v.bmi()) + ")와 0.2 넘게 달라요." , List.of("weightKg" , "bmi")));
             }
         }

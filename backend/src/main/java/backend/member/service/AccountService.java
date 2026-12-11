@@ -15,6 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import backend.body.model.repository.BodyCompositionRepository;
 import backend.body.model.repository.MemberBodyRepository;
+import backend.body.service.BodySheetService;
 import backend.comment.model.repository.CommentRepository;
 import backend.feedback.model.repository.FeedbackRepository;
 import backend.location.model.repository.PostLocationRepository;
@@ -57,6 +58,8 @@ public class AccountService {
     private final PostLocationRepository postLocationRepository;
     private final MemberBodyRepository memberBodyRepository;
     private final BodyCompositionRepository bodyCompositionRepository;
+    // 결과지 사진의 읽은 값 (JM-119): 서버 메모리에만 있어서 탈퇴하면 따로 지운다
+    private final BodySheetService bodySheetService;
     private final LoginService loginService;
     private final PasswordEncoder passwordEncoder;
     private final TransactionTemplate transactionTemplate;
@@ -199,6 +202,7 @@ public class AccountService {
             log.warn("Member withdraw dropped, password changed meanwhile: memberId={}" , memberId);
             return new Checked(CheckedOutcome.CHANGED_MEANWHILE , 0);
         }
+        bodySheetService.forget(memberId);
         log.info("Member withdrew: memberId={}" , memberId);
         userEventRecorder.record(UserEventType.WITHDRAW , memberId , requester);
         return new Checked(CheckedOutcome.DONE , 0);

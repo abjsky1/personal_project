@@ -40,6 +40,7 @@ import backend.analysis.model.entity.ConfirmMode;
 import backend.analysis.model.entity.FoodAnalysis;
 import backend.analysis.model.entity.FoodTag;
 import backend.analysis.model.repository.FoodAnalysisRepository;
+import backend.body.model.repository.BodySheetReadRepository;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.image.ImageStorage;
@@ -87,6 +88,8 @@ public class FoodAnalysisService {
     private final JsonMapper jsonMapper;
     // 분석의 답에 함께 온 태그를 저장한다 (JM-83)
     private final PostTagService postTagService;
+    // 체성분 결과지 읽기도 하루 상한에 함께 센다 (JM-119, 기획서 20.11)
+    private final BodySheetReadRepository bodySheetReadRepository;
     // 전체 하루 분석 횟수 상한 (application.properties의 app.analysis.daily-limit)
     private final int dailyLimit;
 
@@ -96,12 +99,14 @@ public class FoodAnalysisService {
             ImageStorage imageStorage ,
             JsonMapper jsonMapper ,
             PostTagService postTagService ,
+            BodySheetReadRepository bodySheetReadRepository ,
             @Value("${app.analysis.daily-limit}") int dailyLimit){
         this.foodAnalysisRepository = foodAnalysisRepository;
         this.foodAnalyzer = foodAnalyzer;
         this.imageStorage = imageStorage;
         this.jsonMapper = jsonMapper;
         this.postTagService = postTagService;
+        this.bodySheetReadRepository = bodySheetReadRepository;
         this.dailyLimit = dailyLimit;
     }
 
@@ -172,11 +177,13 @@ public class FoodAnalysisService {
     // 지난 글의 태그를 채우려고 사진을 다시 보낸 호출(JM-83, PostTagFiller)도 더한다 (분석에 함께 오는 태그는 따로 부르지 않아서 세지 않는다).
     // 태그 호출은 오늘 부른 글의 맡은 횟수를 모두 더한다: 한 글을 여러 번 부를 수 있어서 글 수로 세면 적게 센다 (PR 전 검토).
     // 그 글을 어제 부른 횟수까지 들어가 조금 많게 셀 수 있지만, 비용을 막는 장치라 많게 세는 쪽이 낫다
+    // 체성분 결과지 읽기(JM-119)도 AI를 한 번씩 부른 것이라 더한다 (결과지가 아니라는 답과 실패한 읽기도 센다)
     public long countToday(){
         Instant startOfToday = LocalDate.now(KOREA).atStartOfDay(KOREA).toInstant();
         return foodAnalysisRepository.countByCompletedAtGreaterThanEqual(startOfToday)
                 + foodAnalysisRepository.countByTypedCalledAtGreaterThanEqual(startOfToday)
-                + foodAnalysisRepository.sumTagAttemptsCalledSince(startOfToday);
+                + foodAnalysisRepository.sumTagAttemptsCalledSince(startOfToday)
+                + bodySheetReadRepository.countByCalledAtGreaterThanEqual(startOfToday);
     }
 
     public int getDailyLimit(){
