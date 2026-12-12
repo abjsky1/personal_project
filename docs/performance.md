@@ -362,6 +362,7 @@ nginx로 세는 사람의 숫자는 2026-12-11(S9 마감)부터 둘을 함께 �
 | 올리기 서버 처리 줄이기 | 앱 안에서만 p50 1.45초, p95 4.5초 (143건). 사진 줄이기와 썸네일 만들기, S3 저장 두 번(JM-102 배포부터 세 번), DB가 한 요청 안에 있다 | 사진을 읽을 때부터 작게 읽기는 JM-94에서 했다 (8절). 남은 것: 단계별 시간을 로그로 나눠 재기(JM-98), S3 저장 세 번을 함께 | 4.1의 `POST /posts` p50과 p95 | JM-94, JM-98 |
 | 트랜잭션 설정 문장 줄이기 | 피드 1쪽에 DB가 받는 문장 9개 가운데 5개가 읽기 전용 트랜잭션의 설정 (`SET SESSION TRANSACTION READ ONLY`, `SET autocommit` 등). 로컬에서 문장 사이 0.7 ~ 1.3 ms (JM-92 측정 중 MySQL general log로 찾음) | 드라이버 `readOnlyPropagatesToServer=false`로 2문장, HikariCP `auto-commit=false`와 Hibernate `provider_disables_autocommit`로 2문장 더. 뒤의 것은 트랜잭션 밖의 SQL(사용자 흐름 저장, 사진 주소의 글 찾기)을 먼저 손봐야 한다 | general log의 문장 수, 운영 앱 쪽 피드 p50과 p95 | [찾은 문제](troubleshooting/2026-11-20-transaction-setup-statements.md) |
 | 응답 압축 (gzip) | 운영 nginx는 압축을 청해도(`Accept-Encoding: gzip`) 압축하지 않고 보낸다 (12-11 JM-140 배포 뒤 기록을 쓰다 찾음). 앱 피드 1쪽 JSON 6,801바이트, 첫 화면 HTML 38,322바이트 | 로컬에서 gzip 1단계로 셈: 1,565바이트 (23%), 8,028바이트 (21%). 사진(JPG)은 이미 압축되어 있어 그대로 둔다 | 켠 뒤 같은 요청의 받은 바이트, `nginx_perf.py`의 시간, 서버 CPU | 새 일감 |
+| 마이페이지 첫 요청 | 2026-12-13 운영 시험에서 찾음. 배포 뒤 회원이 처음 연 화면 1.3 ~ 4.4초 (내 글 2.3 ~ 2.5초, 몸 3.7 ~ 4.1초), 같은 화면 두 번째부터 23 ~ 67 ms. 배포의 데우기가 로그인이 필요한 화면을 부르지 못한다 | JSP를 빌드 때 미리 컴파일, 또는 app이 뜰 때 회원 쪽 읽기 코드를 한 번 지나기 (먼저 두 몫을 나누어 잰다). 목표 0.3초 미만 | 배포 직후 `/me/` 화면마다 첫 요청의 app 기록 줄 | [찾은 문제](troubleshooting/2026-12-13-member-pages-first-request-slow.md) |
 
 ## 7. 계속 살펴볼 것
 
