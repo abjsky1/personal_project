@@ -13,6 +13,14 @@ import 'styles.dart';
 // 칸에 쓴 것과 보내는 중인지는 아래의 WriteDraft, DeleteDraft가 들고 있고, 댓글 칸(CommentSection)이 지킨다
 // 칸 검사(빈칸, 길이, 회원이 쓰는 닉네임)는 서버가 웹과 같은 규칙으로 하고, 앱은 서버가 준 문구를 그 칸 아래에 보여 준다
 // 보내는 동안 단추는 웹처럼 "남기는 중…"이 되고 눌리지 않는다. 실패 문구는 화면 읽기 프로그램이 바로 읽는다 (liveRegion)
+// 로그인한 회원(JM-142, 웹의 JM-137과 같다)은 닉네임과 비밀번호 칸 없이 내용만 쓰고, 회원의 닉네임으로 단다 (member)
+// 숨긴 칸에 쓴 것은 지우지 않는다. 로그인이 끝나 칸이 다시 보이면 쓰던 그대로 있다
+
+// 회원으로 쓰다가 로그인이 끝났을 때의 문구 (JM-142). 이번 것은 남지 않았고, 쓰기 칸에는 닉네임과 비밀번호 칸이 다시 보인다
+// 마이페이지로 가면 이 화면을 나와 쓴 것이 없어지므로, 비회원으로 남기는 길을 먼저 알린다 (사진 올리기와 같다)
+// 댓글, 답글, 피드백이 함께 쓴다
+const String guestAgainText =
+    '로그인이 끝났어요. 닉네임과 비밀번호를 넣어 남기거나, 마이페이지에서 다시 로그인한 뒤 남겨 주세요.';
 
 // 쓰기 칸 하나의 입력과 상태 (아래의 댓글 칸, 댓글마다의 답글 칸)
 class WriteDraft {
@@ -29,7 +37,11 @@ class WriteDraft {
   final GlobalKey messageKey = GlobalKey();
 
   // 지금 칸에 쓴 그대로 (앞뒤 빈칸은 서버가 뗀다)
-  CommentInput input() {
+  // 로그인한 회원으로 달면(member) 닉네임과 비밀번호는 넣지 않는다 (JM-142)
+  CommentInput input({required bool member}) {
+    if (member) {
+      return CommentInput(content: content.text);
+    }
     return CommentInput(
       nickname: nickname.text,
       password: password.text,
@@ -53,8 +65,14 @@ class WriteDraft {
 
   // 실패를 칸 아래에 보일 문구로 바꾼다. 칸 검사에 걸렸으면 칸마다, 아니면 하나의 문구 (otherText: 그 밖의 실패)
   // 서버가 이 칸들에 없는 이름으로만 문구를 주면(지금은 없다) 보일 자리가 없으니 하나의 문구로 알린다
-  void showError(Object error, String Function(Object error) otherText) {
-    if (error is ApiException && _firstField(error.fieldErrors) != null) {
+  // member: 회원으로 보냈는지 (JM-142). 그러면 닉네임과 비밀번호 칸이 없어서, 그 칸의 문구만 오면(로그인을 모르는 서버) 하나의 문구로 알린다
+  void showError(
+    Object error,
+    String Function(Object error) otherText, {
+    bool member = false,
+  }) {
+    if (error is ApiException &&
+        _firstField(error.fieldErrors, member) != null) {
       fieldErrors = error.fieldErrors;
       failure = null;
     } else {
@@ -63,8 +81,8 @@ class WriteDraft {
     }
   }
 
-  // 문구가 있는 첫 칸의 이름 (위에서부터. 칸 문구가 없으면 null)
-  String? get firstField => _firstField(fieldErrors);
+  // 문구가 있는 첫 칸의 이름 (위에서부터. 칸 문구가 없으면 null). member면 닉네임과 비밀번호 칸은 없다
+  String? firstField(bool member) => _firstField(fieldErrors, member);
 
   void dispose() {
     nickname.dispose();
@@ -75,8 +93,11 @@ class WriteDraft {
   // 문구를 보일 칸의 이름, 위에서부터 (서버의 CommentCreateForm과 같다)
   static const List<String> _shownFields = ['nickname', 'password', 'content'];
 
-  static String? _firstField(Map<String, List<String>> errors) {
+  static String? _firstField(Map<String, List<String>> errors, bool member) {
     for (final field in _shownFields) {
+      if (member && field != 'content') {
+        continue;
+      }
       if (errors[field]?.isNotEmpty ?? false) {
         return field;
       }
@@ -103,9 +124,12 @@ class DeleteDraft {
 // 댓글을 달지 못했을 때의 문구 (칸 검사가 아닌 실패)
 // 서버의 답을 받지 못했으면(시간 초과, 끊긴 연결) 남았는지 모른다. 글 상세가 목록을 다시 받아 두니, 보고 다시 남기라고 한다
 // (그대로 다시 누르면 같은 댓글이 둘 달릴 수 있다. 웹은 답을 기다리는 시간의 끝이 없어 이 일이 드물다)
+// 회원으로 달다가 로그인이 끝났으면(401 LOGIN_EXPIRED, JM-142) 비회원으로 남기는 길을 알린다
 String writeFailureText(Object error) {
   if (error is ApiException && error.code == 'POST_NOT_FOUND') {
     return '없는 글이거나 지운 글이에요.';
+  } else if (error is ApiException && error.code == 'LOGIN_EXPIRED') {
+    return guestAgainText;
   } else if (error is! ApiException) {
     return '답을 받지 못해 댓글이 남았는지 알 수 없어요. 위 목록에 없으면 다시 남겨 주세요.';
   } else {
@@ -120,11 +144,20 @@ String replyFailureText(Object error) {
     return '지운 댓글이라 답글을 달 수 없어요.';
   } else if (error is ApiException && error.code == 'POST_NOT_FOUND') {
     return '없는 글이거나 지운 글이에요.';
+  } else if (error is ApiException && error.code == 'LOGIN_EXPIRED') {
+    return guestAgainText;
   } else if (error is! ApiException) {
     return '답을 받지 못해 답글이 남았는지 알 수 없어요. 위 목록에 없으면 다시 남겨 주세요.';
   } else {
     return '답글을 남기지 못했어요. 잠시 뒤에 다시 시도해 주세요.';
   }
+}
+
+// 내 댓글을 로그인으로 지우려는데 그럴 수 없게 됐다는 답인지 (JM-142, 글의 lostOwnership과 같다)
+// 로그인이 끝남(401 LOGIN_EXPIRED), 내 댓글이 아님(403 NOT_COMMENT_OWNER). 댓글 칸은 삭제 칸을 접고 화면 아래에 알린다
+bool lostCommentOwnership(Object error) {
+  return error is ApiException &&
+      (error.code == 'LOGIN_EXPIRED' || error.code == 'NOT_COMMENT_OWNER');
 }
 
 // 지우지 못했을 때의 문구. 비밀번호가 틀리면 서버의 문구를 그대로 (웹이 그 댓글 아래에 보여 주는 "비밀번호가 맞지 않습니다.")
@@ -140,39 +173,53 @@ String deleteFailureText(Object error) {
 }
 
 // 아래의 댓글 칸 (웹의 .comment-form): 이름표를 단 세 칸과 가득 찬 [댓글 남기기]
+// 로그인한 회원(member)은 "댓글" 칸 하나와 단추다 (JM-142, 웹과 같다. 누구로 다는지는 따로 적지 않는다)
 // onSubmit이 null이면(보내는 중) 단추를 누를 수 없다
 class CommentWriteForm extends StatelessWidget {
-  const CommentWriteForm({super.key, required this.draft, this.onSubmit});
+  const CommentWriteForm({
+    super.key,
+    required this.draft,
+    this.onSubmit,
+    this.member = false,
+  });
 
   final WriteDraft draft;
   final VoidCallback? onSubmit;
+  final bool member;
 
   @override
   Widget build(BuildContext context) {
     // 첫 문구에만 키를 단다 (칸 문구가 있으면 위의 첫 칸, 없으면 단추 아래의 문구)
-    final first = draft.firstField;
+    final first = draft.firstField(member);
     Key? keyOf(String? field) => field == first ? draft.messageKey : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const FormLabel('닉네임', first: true),
+        // 세 칸에 이름표(key)를 단다 (PR 전 검토): 로그인이 끝나거나 생겨 위의 두 칸이 나타나고 사라질 때,
+        // Flutter가 칸을 위에서부터 짝지어 쓰던 댓글 칸의 자리(초점과 자판)를 닉네임 칸에 넘기지 않게
+        if (!member) ...[
+          const FormLabel('닉네임', first: true),
+          CommentInputField(
+            key: const ValueKey('nickname'),
+            controller: draft.nickname,
+            maxLength: 20,
+            label: '닉네임',
+          ),
+          FieldErrors(draft.fieldErrors['nickname'], key: keyOf('nickname')),
+          const FormLabel('비밀번호'),
+          CommentInputField(
+            key: const ValueKey('password'),
+            controller: draft.password,
+            maxLength: 20,
+            label: '비밀번호',
+            password: true,
+          ),
+          const Hint('댓글을 지울 때 필요해요. 잊으면 직접 지울 수 없어요.'),
+          FieldErrors(draft.fieldErrors['password'], key: keyOf('password')),
+        ],
+        FormLabel('댓글', first: member),
         CommentInputField(
-          controller: draft.nickname,
-          maxLength: 20,
-          label: '닉네임',
-        ),
-        FieldErrors(draft.fieldErrors['nickname'], key: keyOf('nickname')),
-        const FormLabel('비밀번호'),
-        CommentInputField(
-          controller: draft.password,
-          maxLength: 20,
-          label: '비밀번호',
-          password: true,
-        ),
-        const Hint('댓글을 지울 때 필요해요. 잊으면 직접 지울 수 없어요.'),
-        FieldErrors(draft.fieldErrors['password'], key: keyOf('password')),
-        const FormLabel('댓글'),
-        CommentInputField(
+          key: const ValueKey('content'),
           controller: draft.content,
           maxLength: 500,
           label: '댓글',
@@ -197,11 +244,18 @@ class CommentWriteForm extends StatelessWidget {
 }
 
 // 답글 칸 (웹의 .reply-form): 닉네임과 비밀번호를 한 줄에 (사이 8), 그 아래 답글, 안내, 문구, 작은 [답글 남기기]
+// 로그인한 회원(member)은 답글 칸과 문구, 단추만 있다 (JM-142, 웹과 같다. 안내도 없다)
 class ReplyWriteForm extends StatelessWidget {
-  const ReplyWriteForm({super.key, required this.draft, this.onSubmit});
+  const ReplyWriteForm({
+    super.key,
+    required this.draft,
+    this.onSubmit,
+    this.member = false,
+  });
 
   final WriteDraft draft;
   final VoidCallback? onSubmit;
+  final bool member;
 
   @override
   Widget build(BuildContext context) {
@@ -210,42 +264,46 @@ class ReplyWriteForm extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: CommentInputField(
-                  controller: draft.nickname,
-                  maxLength: 20,
-                  label: '닉네임',
-                  placeholder: true,
+          if (!member) ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: CommentInputField(
+                    controller: draft.nickname,
+                    maxLength: 20,
+                    label: '닉네임',
+                    placeholder: true,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: CommentInputField(
-                  controller: draft.password,
-                  maxLength: 20,
-                  label: '비밀번호',
-                  placeholder: true,
-                  password: true,
+                const SizedBox(width: 8),
+                Expanded(
+                  child: CommentInputField(
+                    controller: draft.password,
+                    maxLength: 20,
+                    label: '비밀번호',
+                    placeholder: true,
+                    password: true,
+                  ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
+              ],
+            ),
+            const SizedBox(height: 8),
+          ],
+          // 이름표(key): 위의 줄이 나타나고 사라져도 쓰던 답글 칸의 초점이 그대로 남게 (댓글 쓰기 칸과 같다)
           CommentInputField(
+            key: const ValueKey('content'),
             controller: draft.content,
             maxLength: 500,
             label: '답글',
             placeholder: true,
             lines: 2,
           ),
-          const Hint('답글을 지울 때 비밀번호가 필요해요. 잊으면 직접 지울 수 없어요.'),
-          // 웹은 답글 칸의 문구를 칸마다 나누지 않고 모아서 보여 준다 (replyErrors)
+          if (!member) const Hint('답글을 지울 때 비밀번호가 필요해요. 잊으면 직접 지울 수 없어요.'),
+          // 웹은 답글 칸의 문구를 칸마다 나누지 않고 모아서 보여 준다 (replyErrors). 회원이면 숨긴 칸의 문구는 없다
           FieldErrors(key: draft.messageKey, [
-            ...?draft.fieldErrors['nickname'],
-            ...?draft.fieldErrors['password'],
+            if (!member) ...?draft.fieldErrors['nickname'],
+            if (!member) ...?draft.fieldErrors['password'],
             ...?draft.fieldErrors['content'],
             if (draft.failure != null) draft.failure!,
           ]),
@@ -329,6 +387,7 @@ class CommentDeleteForm extends StatelessWidget {
 // 둘 다 접혀 있으면 한 줄에 (사이 12), 하나라도 펼치면 웹처럼 각자 한 줄을 쓰고 펼친 칸이 그 아래에 온다
 // 웹의 위 띄움 4는 두지 않는다. 누르는 자리(48)의 위쪽 빈자리가 그만큼 띄운다
 // onReply가 null이면(답글에는 답글을 달 수 없다) "답글"이 없다
+// onDelete가 null이면(남의 회원 댓글, JM-142) "삭제"가 없다. 둘 다 없으면(남의 회원 답글) 아무것도 그리지 않는다
 class CommentActions extends StatelessWidget {
   const CommentActions({
     super.key,
@@ -343,7 +402,7 @@ class CommentActions extends StatelessWidget {
   final bool replyOpen;
   final bool deleteOpen;
   final VoidCallback? onReply;
-  final VoidCallback onDelete;
+  final VoidCallback? onDelete;
   // 펼쳤을 때 아래에 둘 칸 (접혀 있으면 null)
   final Widget? replyForm;
   final Widget? deleteForm;
@@ -354,14 +413,16 @@ class CommentActions extends StatelessWidget {
     final replyToggle = reply == null
         ? null
         : ActionToggle(text: '답글', open: replyOpen, onTap: reply);
-    final deleteToggle = ActionToggle(
-      text: '삭제',
-      open: deleteOpen,
-      onTap: onDelete,
-    );
+    final delete = onDelete;
+    final deleteToggle = delete == null
+        ? null
+        : ActionToggle(text: '삭제', open: deleteOpen, onTap: delete);
+    if (replyToggle == null && deleteToggle == null) {
+      return const SizedBox.shrink();
+    }
     if (!replyOpen && !deleteOpen) {
-      // ?를 앞에 붙인 값은 null이면 목록에 넣지 않는다 (답글에는 "답글"이 없다)
-      return Wrap(spacing: 12, children: [?replyToggle, deleteToggle]);
+      // ?를 앞에 붙인 값은 null이면 목록에 넣지 않는다 (답글에는 "답글"이 없고, 남의 회원 댓글에는 "삭제"가 없다)
+      return Wrap(spacing: 12, children: [?replyToggle, ?deleteToggle]);
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -369,7 +430,8 @@ class CommentActions extends StatelessWidget {
         if (replyToggle != null)
           Align(alignment: Alignment.centerLeft, child: replyToggle),
         ?replyForm,
-        Align(alignment: Alignment.centerLeft, child: deleteToggle),
+        if (deleteToggle != null)
+          Align(alignment: Alignment.centerLeft, child: deleteToggle),
         ?deleteForm,
       ],
     );

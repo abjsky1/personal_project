@@ -59,11 +59,13 @@ public class CommentService {
     }
 
     // 앱의 댓글 달기 (POST /api/posts/{id}/comments, JM-129). 웹과 같은 저장이고, 단 댓글을 목록의 댓글과 같은 모양으로 돌려준다
-    public AppComment createForApp(Long postId , CommentCreateForm form){
-        // 방금 단 댓글이라 답글이 없다. 앱의 댓글은 아직 비회원으로만 단다 (앱은 이 주소에 로그인 값을 싣지 않는다, JM-136)
+    // member: 앱에 로그인한 회원이면 그 회원의 댓글로 (JM-142, 웹의 create와 같다), 비회원이면 null
+    public AppComment createForApp(Long postId , CommentCreateForm form , LoginMember member){
+        // 방금 단 댓글이라 답글이 없다. 회원이 단 것이면 그 회원의 댓글이라 mine이 true다
         requirePublicPost(postId);
-        String passwordHash = guestHash(form , null);
-        return transactionTemplate.execute(status -> AppComment.from(saveComment(postId , form , null , passwordHash) , List.of()));
+        String passwordHash = guestHash(form , member);
+        return transactionTemplate.execute(status -> AppComment.from(saveComment(postId , form , member , passwordHash) , List.of() ,
+                memberIdOf(member)));
     }
 
     // 답글 저장. 답글은 한 단계만 달 수 있어서, 이 글의 살아 있는 일반 댓글에만 달린다.
@@ -76,10 +78,12 @@ public class CommentService {
     }
 
     // 앱의 답글 달기 (POST /api/posts/{id}/comments/{commentId}/replies, JM-129). 웹과 같은 저장과 같은 규칙이다
-    public AppComment createReplyForApp(Long postId , Long parentId , CommentCreateForm form){
+    // member는 앱의 댓글 달기와 같다 (JM-142)
+    public AppComment createReplyForApp(Long postId , Long parentId , CommentCreateForm form , LoginMember member){
         requireReplyTarget(postId , parentId);
-        String passwordHash = guestHash(form , null);
-        return transactionTemplate.execute(status -> AppComment.from(saveReply(postId , parentId , form , null , passwordHash) , List.of()));
+        String passwordHash = guestHash(form , member);
+        return transactionTemplate.execute(status -> AppComment.from(saveReply(postId , parentId , form , member , passwordHash) , List.of() ,
+                memberIdOf(member)));
     }
 
     // 한 글의 댓글 목록. cursor가 없으면 처음부터, 있으면 그 번호 다음 댓글부터 (오래된 순)
@@ -95,12 +99,13 @@ public class CommentService {
 
     // 앱의 댓글 목록 (GET /api/posts/{id}/comments, JM-128). 웹과 같은 댓글을 같은 순서, 같은 쪽 크기로 준다.
     // 웹 상세는 글을 먼저 읽고 없는 글이면 404 화면을 보여 주지만, 앱은 댓글만 따로 부르므로 여기서 글을 확인한다 (POST_NOT_FOUND → 404)
+    // viewerId: 앱에 로그인한 회원의 번호 (아니면 null). 그 회원이 단 댓글에 mine을 true로 준다 (JM-142, 웹의 getComments와 같다)
     @Transactional(readOnly = true)
-    public AppCommentPage getAppComments(Long postId , Long cursor){
+    public AppCommentPage getAppComments(Long postId , Long cursor , Long viewerId){
         requirePublicPost(postId);
         LoadedPage loaded = loadPage(postId , cursor);
         List<AppComment> comments = loaded.comments().stream()
-                .map(comment -> AppComment.from(comment , loaded.repliesOf(comment)))
+                .map(comment -> AppComment.from(comment , loaded.repliesOf(comment) , viewerId))
                 .toList();
         return new AppCommentPage(comments , loaded.nextCursor() , loaded.totalCount());
     }
@@ -172,6 +177,11 @@ public class CommentService {
     // 비회원이면 넣은 비밀번호의 해시를 만든다 (트랜잭션 밖에서, GuestPasswords). 회원이면 비밀번호가 없어서 null
     private String guestHash(CommentCreateForm form , LoginMember member){
         return (member == null) ? guestPasswords.encode(form.getPassword()) : null;
+    }
+
+    // 회원의 번호 (비회원이면 null). 앱에 돌려주는 단 댓글의 mine을 정할 때 쓴다
+    private static Long memberIdOf(LoginMember member){
+        return (member == null) ? null : member.id();
     }
 
     // 아직 살아 있는 댓글일 때만 상태와 지운 시각을 바꾼다. 바뀐 줄 수를 돌려준다 (0이면 없거나 이미 지운 댓글). 트랜잭션 안에서 부른다

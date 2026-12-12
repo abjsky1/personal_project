@@ -109,7 +109,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
   final DeleteDraft _deleteDraft = DeleteDraft();
   // 확정 칸이 없는 글(확정할 수 없거나 이미 확정한 글, 비밀번호로 고치지 않는 글)은 null
   ConfirmDraft? _confirmDraft;
-  // 이 화면이 마지막으로 본 로그인 값 (JM-136 검토). 바뀌면 글을 다시 받는다 (_onLoginChanged)
+  // 이 화면이 마지막으로 본 로그인 값 (JM-136 검토). 바뀌면 글과 댓글을 다시 받는다 (_onLoginChanged)
+  // 있으면 로그인한 회원이라 댓글 쓰기 칸이 회원의 칸이다 (JM-142)
   String? _seenToken;
   // 글을 받으라고 보낸 횟수 (JM-136 검토). 마지막에 보낸 요청의 답만 쓴다:
   // 로그인이 바뀌기 전에 보낸 요청의 답이 늦게 와서 바뀐 뒤의 답(내 글인지)을 덮지 않게
@@ -198,18 +199,26 @@ class _PostDetailPageState extends State<PostDetailPage> {
   // 로그인 상태가 바뀌었다 (JM-136 검토). 로그인 값이 바뀌었으면 글을 다시 받아 내 글인지(mine)를 맞춘다
   // - 앱으로 돌아와 로그인이 끝난 것을 알았을 때(홈의 checkLogin): 고치는 칸을 누르기 전에 없앤다
   // - 앱을 켜고 남긴 로그인을 읽기 전에 연 화면: 읽은 뒤에 내 글의 고치는 칸을 보인다
+  // 댓글도 같다 (JM-142): 쓰기 칸을 바로 로그인에 맞추고(쓴 것은 그대로 둔다), 보던 만큼 다시 받아 내 댓글인지(mine)를 맞춘다
+  // 회원으로 쓰다가 로그인이 끝났을 때(401)도 여기로 온다: 닉네임과 비밀번호 칸이 다시 보인다
   // 닉네임만 바뀐 것(같은 로그인 값)은 글과 상관없어 다시 받지 않는다
   void _onLoginChanged() {
     final token = widget.api.session.token;
     if (token == _seenToken) {
       return;
     }
-    _seenToken = token;
-    // 안내 화면(없는 글이거나 받지 못함)이면 그대로 둔다. 처음 받는 중이면 다시 보내 새 답을 쓴다 (_loads)
+    setState(() {
+      _seenToken = token;
+    });
+    // 안내 화면(없는 글이거나 받지 못함)이면 그대로 둔다. 처음 받는 중이면 다시 보내 새 답을 쓴다 (_loads, 댓글은 번호)
     if (_error != null) {
       return;
     }
     _load();
+    _loadComments(
+      pages: _commentPages,
+      toEnd: _comments != null && _commentCursor == null,
+    );
   }
 
   // 받은 글로 바꾼다 (setState 안에서 부른다). 좋아요 수는 큰 쪽을 두고, 확정 칸의 입력을 받은 글에 맞춘다
@@ -360,7 +369,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
   // 나만 보기 글(JM-140)은 댓글 칸이 없고 서버가 댓글을 404로 답해서, 댓글을 받지 못한 것은 알리지 않는다.
   // 나만 보기인지는 새로 받은 글로 가른다 (PR 전 검토): 그사이 공개로 바뀐 글은 댓글을 새로 받아 보이고,
   // 나만 보기로 바뀐 글은 "새로 고치지 못했어요"를 띄우지 않는다
+  // 로그인했으면 로그인도 서버에 다시 묻는다 (JM-142 PR 전 검토): 앱을 켜 둔 사이 웹에서 로그아웃했거나 비밀번호를 바꿨으면,
+  // 끝난 로그인 값의 읽기는 비회원의 답이라 내 댓글의 "삭제"만 사라지고 쓰기 칸은 회원의 칸으로 남는다 (웹은 화면을 열 때마다 둘이 함께 바뀐다).
+  // 끝났으면 휴대폰의 로그인을 지워, 로그인이 바뀐 것을 들은 _onLoginChanged가 쓰기 칸을 비회원의 칸으로 바꾸고 다시 받는다
   Future<void> _refresh() async {
+    if (widget.api.session.token != null) {
+      unawaited(widget.api.checkLogin());
+    }
     final results = await Future.wait([_load(), _loadComments()]);
     final postLoaded = results[0];
     final commentsLoaded = results[1] || (_post?.privatePost ?? false);
@@ -565,8 +580,19 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   // 댓글이나 답글을 지운다. 비밀번호가 틀렸거나 지우지 못하면 오류를 던져 삭제 칸이 까닭을 보인다
   // 지웠으면 보던 만큼 다시 받는다 (답글이 남은 댓글은 서버가 "작성자에 의해 삭제된 댓글입니다."로 자리를 남긴다)
-  Future<void> _deleteComment(int commentId, String password) async {
-    await widget.api.deleteComment(widget.postId, commentId, password);
+  // password가 null이면 로그인한 회원 자신의 댓글을 지운다 (JM-142). 내 댓글이 아니라는 답(403 NOT_COMMENT_OWNER)이면
+  // 목록을 다시 받아 그 댓글의 "삭제"를 없앤다. 로그인이 끝났다는 답이면 로그인이 바뀐 것을 들은 _onLoginChanged가 다시 받는다
+  Future<void> _deleteComment(int commentId, String? password) async {
+    try {
+      await widget.api.deleteComment(widget.postId, commentId, password);
+    } catch (error) {
+      if (error is ApiException && error.code == 'NOT_COMMENT_OWNER') {
+        unawaited(
+          _loadComments(pages: _commentPages, toEnd: _commentCursor == null),
+        );
+      }
+      rethrow;
+    }
     await _reloadAfterChange('지웠지만 목록을 새로 받지 못했어요. 당겨서 새로 고쳐 주세요.');
   }
 
@@ -1139,6 +1165,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
               onWrite: _writeComment,
               onReply: _writeReply,
               onDelete: _deleteComment,
+              member: _seenToken != null,
             ),
         ],
       ),

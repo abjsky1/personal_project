@@ -1,14 +1,18 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'api_client.dart';
 import 'comment_forms.dart';
 import 'common_widgets.dart';
 import 'formats.dart';
 import 'models.dart';
+import 'post_edit_forms.dart' show askBeforeSending;
 import 'styles.dart';
 
 // 글 상세 아래의 댓글 칸 (JM-128 보기, JM-129 쓰기. 웹 글 상세의 댓글 칸과 같은 모양, 값은 app.css의 .comments)
 // "댓글 N개", 오래된 순의 댓글과 그 아래에 들여 쓴 답글, 더 있으면 "댓글 더 보기", 맨 아래에 댓글 쓰기 칸
 // 살아 있는 댓글마다 "답글"과 "삭제", 답글마다 "삭제" (웹과 같다. 답글은 한 단계만)
+// 회원이 단 댓글(JM-142, 웹의 JM-137과 같다)은 단 회원에게만 비밀번호 칸 없는 "삭제"가 있고, 남에게는 "삭제"가 없다
+// 로그인했으면(member) 쓰기 칸과 답글 칸에 닉네임과 비밀번호 칸이 없다
 // 댓글을 받고 보내는 일은 글 상세(PostDetailPage)가 맡고, 이 칸은 그리기와 쓰기 칸의 입력을 맡는다
 // 쓰기 칸에 쓴 것은 이 칸의 상태가 들고 있어서, 글을 위로 올려 이 칸이 화면 밖으로 나가도 지워지지 않게 한다 (keepAlive)
 // 댓글과 답글마다 번호로 키를 달아, 목록을 새로 받아 자리가 바뀌어도 펼친 칸과 쓴 것이 그 댓글을 따라간다
@@ -26,6 +30,7 @@ class CommentSection extends StatefulWidget {
     required this.onWrite,
     required this.onReply,
     required this.onDelete,
+    this.member = false,
   });
 
   // 받은 댓글 (오래된 순, 받은 쪽까지). 첫 쪽을 받기 전에는 null
@@ -48,8 +53,10 @@ class CommentSection extends StatefulWidget {
   final Future<void> Function(CommentInput input) onWrite;
   // 답글을 단다 (parentId: 답글이 달릴 댓글). 오류는 onWrite와 같다
   final Future<void> Function(int parentId, CommentInput input) onReply;
-  // 댓글이나 답글을 지운다 (단 때의 비밀번호). 지우지 못하면 오류를 던진다
-  final Future<void> Function(int commentId, String password) onDelete;
+  // 댓글이나 답글을 지운다 (단 때의 비밀번호. 내 댓글이면 null로 로그인해 지운다, JM-142). 지우지 못하면 오류를 던진다
+  final Future<void> Function(int commentId, String? password) onDelete;
+  // 로그인한 회원인지 (JM-142). 그러면 쓰기 칸과 답글 칸이 회원의 칸이 된다
+  final bool member;
 
   @override
   State<CommentSection> createState() => _CommentSectionState();
@@ -133,6 +140,7 @@ class _CommentSectionState extends State<CommentSection>
           child: CommentWriteForm(
             draft: _draft,
             onSubmit: _draft.sending ? null : _sendComment,
+            member: widget.member,
           ),
         ),
       ];
@@ -223,17 +231,23 @@ class _CommentSectionState extends State<CommentSection>
   }
 
   // "답글", "삭제"와 펼친 칸
+  // 지울 수 있는 댓글(JM-142): 비회원이 비밀번호로 단 댓글, 또는 로그인한 회원 자신의 댓글 (웹과 같다)
+  // 내 댓글(mine)은 지금도 로그인해 있을 때만이다 (PR 전 검토): 로그인이 끝난 뒤 목록을 다시 받지 못해 받아 둔 mine이 남아도
+  // 비밀번호 칸 없는 "삭제"를 보이지 않는다 (눌러 봐야 로그인이 끝났다는 알림만 되풀이된다)
+  // 펼친 채 지울 수 없게 되면(로그아웃해 다시 받은 목록) 삭제 칸도 그리지 않는다
   Widget _actions(PostComment comment, {required bool canReply}) {
     final id = comment.id;
+    final canDelete =
+        comment.passwordComment || (comment.mine && widget.member);
     final replyOpen = canReply && _openReplies.contains(id);
-    final deleteOpen = _openDeletes.contains(id);
+    final deleteOpen = canDelete && _openDeletes.contains(id);
     return CommentActions(
       replyOpen: replyOpen,
       deleteOpen: deleteOpen,
       onReply: canReply ? () => _toggle(_openReplies, id) : null,
-      onDelete: () => _toggle(_openDeletes, id),
+      onDelete: canDelete ? () => _toggle(_openDeletes, id) : null,
       replyForm: replyOpen ? _replyForm(id) : null,
-      deleteForm: deleteOpen ? _deleteForm(id) : null,
+      deleteForm: deleteOpen ? _deleteForm(comment) : null,
     );
   }
 
@@ -243,15 +257,23 @@ class _CommentSectionState extends State<CommentSection>
     return ReplyWriteForm(
       draft: draft,
       onSubmit: draft.sending ? null : () => _sendReply(parentId, draft),
+      member: widget.member,
     );
   }
 
   // 삭제 칸. 만들고 버리는 때는 답글 칸과 같다
-  Widget _deleteForm(int commentId) {
-    final draft = _deleteDrafts.putIfAbsent(commentId, () => DeleteDraft());
+  // 비회원의 댓글은 비밀번호 칸과 [삭제], 내 회원 댓글은 [삭제]만 (JM-142, 웹과 같다)
+  // 보내는 동안 단추는 웹처럼 "삭제하는 중…"이다
+  Widget _deleteForm(PostComment comment) {
+    final draft = _deleteDrafts.putIfAbsent(comment.id, () => DeleteDraft());
+    final withPassword = comment.passwordComment;
     return CommentDeleteForm(
       draft: draft,
-      onSubmit: draft.sending ? null : () => _delete(commentId, draft),
+      onSubmit: draft.sending
+          ? null
+          : () => _delete(comment.id, draft, withPassword: withPassword),
+      buttonText: draft.sending ? '삭제하는 중…' : '삭제',
+      withPassword: withPassword,
     );
   }
 
@@ -291,8 +313,9 @@ class _CommentSectionState extends State<CommentSection>
       draft.sending = true;
       draft.clearMessages();
     });
+    final member = widget.member;
     try {
-      await widget.onWrite(draft.input());
+      await widget.onWrite(draft.input(member: member));
       if (!mounted) {
         return;
       }
@@ -306,9 +329,10 @@ class _CommentSectionState extends State<CommentSection>
       if (!mounted) {
         return;
       }
+      // 로그인이 끝났으면(JM-142) 글 상세가 다시 그려 닉네임과 비밀번호 칸이 보이고, 쓴 내용은 그대로 있다
       setState(() {
         draft.sending = false;
-        draft.showError(error, writeFailureText);
+        draft.showError(error, writeFailureText, member: member);
       });
       _showFailure(draft.messageKey);
     }
@@ -323,8 +347,9 @@ class _CommentSectionState extends State<CommentSection>
       draft.sending = true;
       draft.clearMessages();
     });
+    final member = widget.member;
     try {
-      await widget.onReply(parentId, draft.input());
+      await widget.onReply(parentId, draft.input(member: member));
       if (!mounted) {
         return;
       }
@@ -340,31 +365,45 @@ class _CommentSectionState extends State<CommentSection>
       }
       setState(() {
         draft.sending = false;
-        draft.showError(error, replyFailureText);
+        draft.showError(error, replyFailureText, member: member);
       });
       _showFailure(draft.messageKey);
     }
   }
 
   // 삭제 칸의 [삭제]: 비밀번호가 비었으면 보내지 않는다 (웹은 브라우저가 빈칸을 막는다)
+  // 비밀번호 칸이 없는 내 회원 댓글(JM-142)은 한 번 누르면 바로 지워지므로, 웹처럼 "이 댓글을 지울까요?"를 한 번 더 묻는다
   // 지웠으면 칸을 비우고 접는다 (목록에서 빠지는 것은 글 상세가 새로 받아 보인다)
-  Future<void> _delete(int commentId, DeleteDraft draft) async {
+  Future<void> _delete(
+    int commentId,
+    DeleteDraft draft, {
+    required bool withPassword,
+  }) async {
     if (draft.sending) {
       return;
     }
     final password = draft.password.text;
-    if (password.isEmpty) {
+    if (withPassword && password.isEmpty) {
       setState(() {
         draft.error = '비밀번호를 입력해 주세요.';
       });
       return;
+    }
+    if (!withPassword) {
+      // 묻는 창이 닫힐 때 자판이 다시 올라오지 않게 칸의 초점을 먼저 푼다 (글 삭제와 같다)
+      FocusManager.instance.primaryFocus?.unfocus();
+      final yes = await askBeforeSending(context, '이 댓글을 지울까요?');
+      // 묻는 사이에 화면을 나갔거나 이미 보냈으면(두 번 누름) 그만둔다
+      if (!yes || !mounted || draft.sending) {
+        return;
+      }
     }
     setState(() {
       draft.sending = true;
       draft.error = null;
     });
     try {
-      await widget.onDelete(commentId, password);
+      await widget.onDelete(commentId, withPassword ? password : null);
       if (!mounted) {
         return;
       }
@@ -376,6 +415,18 @@ class _CommentSectionState extends State<CommentSection>
       });
     } catch (error) {
       if (!mounted) {
+        return;
+      }
+      // 내 댓글을 지우려는데 로그인이 끝났거나 내 댓글이 아니라는 답이면(JM-142) 삭제 칸을 접고 화면 아래에 알린다
+      // 글 상세가 목록을 다시 받아 그 댓글의 "삭제"가 없어진다 (로그인이 끝났으면 로그인하지 않은 앱으로 받는다)
+      if (lostCommentOwnership(error)) {
+        setState(() {
+          draft.sending = false;
+          _openDeletes.remove(commentId);
+        });
+        final message = (error as ApiException).message ?? loginEndedText;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
         return;
       }
       setState(() {

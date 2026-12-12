@@ -150,8 +150,8 @@ class CommentDeleteRaceTest {
 
         Long commentId = commentService.create(post.getId() , guestForm() , null);
         Long replyId = commentService.createReply(post.getId() , commentId , guestForm() , null);
-        commentService.createForApp(post.getId() , guestForm());
-        commentService.createReplyForApp(post.getId() , commentId , guestForm());
+        commentService.createForApp(post.getId() , guestForm() , null);
+        commentService.createReplyForApp(post.getId() , commentId , guestForm() , null);
         commentService.deleteByAuthor(post.getId() , replyId , PASSWORD , null);
 
         assertThat(inTransaction).containsExactly(false , false , false , false , false);
@@ -170,10 +170,10 @@ class CommentDeleteRaceTest {
 
         assertNotFound(() -> commentService.create(Long.MAX_VALUE , guestForm() , null) , ErrorCode.POST_NOT_FOUND);
         assertNotFound(() -> commentService.create(deleted.getId() , guestForm() , null) , ErrorCode.POST_NOT_FOUND);
-        assertNotFound(() -> commentService.createForApp(Long.MAX_VALUE , guestForm()) , ErrorCode.POST_NOT_FOUND);
+        assertNotFound(() -> commentService.createForApp(Long.MAX_VALUE , guestForm() , null) , ErrorCode.POST_NOT_FOUND);
         assertNotFound(() -> commentService.createReply(post.getId() , Long.MAX_VALUE , guestForm() , null) , ErrorCode.COMMENT_NOT_FOUND);
         assertNotFound(() -> commentService.createReply(deleted.getId() , comment.getId() , guestForm() , null) , ErrorCode.POST_NOT_FOUND);
-        assertNotFound(() -> commentService.createReplyForApp(post.getId() , Long.MAX_VALUE , guestForm()) , ErrorCode.COMMENT_NOT_FOUND);
+        assertNotFound(() -> commentService.createReplyForApp(post.getId() , Long.MAX_VALUE , guestForm() , null) , ErrorCode.COMMENT_NOT_FOUND);
 
         assertThat(hashed).isEmpty();
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM comments WHERE nickname = ?" , Long.class , NICKNAME)).isEqualTo(1L);

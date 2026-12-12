@@ -50,7 +50,7 @@ public class FeedbackService {
     private final TransactionTemplate transactionTemplate;
 
     // 저장. 저장된 번호를 돌려준다. 웹의 폼과 앱의 남기기 API(JM-134)가 함께 쓴다
-    // member: 로그인한 회원이면 그 회원의 피드백으로 (JM-137, 닉네임과 비밀번호 칸을 보지 않는다), 비회원이면 null (앱은 늘 null)
+    // member: 로그인한 회원이면 그 회원의 피드백으로 (JM-137, 닉네임과 비밀번호 칸을 보지 않는다. 앱은 로그인 값을 실었을 때, JM-142), 비회원이면 null
     // 이 메서드에는 @Transactional을 붙이지 않는다 (JM-141): 비회원의 비밀번호 해시(0.1초쯤)를 트랜잭션 밖에서 먼저 만들고,
     // 저장만 짧은 트랜잭션으로 묶는다. 해시를 만드는 동안 DB 연결을 쥐지 않게 (글 올리기가 사진 처리를 트랜잭션 밖에 둔 것과 같은 이유)
     public Long create(FeedbackCreateForm form , LoginMember member){
@@ -142,11 +142,12 @@ public class FeedbackService {
 
     // 앱의 피드백 하나: 웹 상세(getDetail)와 같은 글과 운영자 답변(달린 순서대로, 지운 답변은 빼고).
     // 없거나 지운 글이면 FEEDBACK_NOT_FOUND (404 JSON)
+    // viewerId: 앱에 로그인한 회원의 번호 (아니면 null). 그 회원이 남긴 것이면 mine을 true로 준다 (JM-142, 웹의 getDetail과 같다)
     @Transactional(readOnly = true)
-    public AppFeedbackDetail getAppDetail(Long id){
+    public AppFeedbackDetail getAppDetail(Long id , Long viewerId){
         Feedback feedback = findActive(id);
         List<FeedbackReply> replies = feedbackReplyRepository.findByFeedbackIdAndStatusOrderByIdAsc(id , PostStatus.ACTIVE);
-        return AppFeedbackDetail.from(feedback , replies);
+        return AppFeedbackDetail.from(feedback , replies , viewerId);
     }
 
     // 작성자 삭제: 비밀번호가 맞으면 상태만 바꾼다 (웹의 삭제 폼과 앱의 지우기 API가 함께 쓴다)

@@ -353,6 +353,7 @@ void main() {
       expect(authOf(server, 'GET /api/posts?page=1'), isNull);
 
       // 비밀번호로 하는 삭제와 확정, 댓글, 좋아요, 공지, 피드백도 로그인했어도 싣지 않는다 (JM-136 검토)
+      // 댓글 목록은 싣는다 (JM-142: 서버가 내 댓글인지 알려 준다). 닉네임과 비밀번호로 쓰는 댓글과 피드백은 싣지 않는다
       // 답은 보지 않는다 (가짜 서버가 답하지 않은 주소는 404): 보낸 머리글만 본다
       Future<void> send(Future<Object?> call) async {
         try {
@@ -376,7 +377,6 @@ void main() {
       await send(api.writeReply(203, 7, comment));
       await send(api.deleteComment(203, 7, '1234'));
       await send(api.like(203));
-      await send(api.fetchComments(203));
       await send(api.fetchNotices(1));
       await send(
         api.writeFeedback(
@@ -389,7 +389,7 @@ void main() {
         ),
       );
       final sentKeys = server.received.sublist(before);
-      expect(sentKeys, hasLength(9));
+      expect(sentKeys, hasLength(8));
       for (final request in server.requests.sublist(before)) {
         expect(
           request.headers['Authorization'],
@@ -397,6 +397,8 @@ void main() {
           reason: '${request.method} ${request.url.path}',
         );
       }
+      await send(api.fetchComments(203));
+      expect(authOf(server, 'GET /api/posts/203/comments'), 'Bearer $tokenA');
 
       // 로그인하지 않았으면 글 상세도 싣지 않는다. 내 글 고치기(비밀번호 null)는 보내지 않고 로그인이 끝났다고 알린다
       await api.session.clear();
@@ -1121,8 +1123,13 @@ void main() {
         await api.session.expire(tokenA);
         await tester.pumpAndSettle();
 
-        expect(server.received.sublist(sent), ['GET /api/posts/203']);
+        // 댓글도 다시 받아 내 댓글인지 맞춘다 (JM-142). 둘 다 로그인 값 없이
+        expect(server.received.sublist(sent), [
+          'GET /api/posts/203',
+          'GET /api/posts/203/comments',
+        ]);
         expect(authOf(server, 'GET /api/posts/203'), isNull);
+        expect(authOf(server, 'GET /api/posts/203/comments'), isNull);
         expect(find.text('메모 수정'), findsNothing);
         expect(find.byType(MemoEditForm), findsNothing);
         expect(find.byType(ConfirmForm), findsNothing);
@@ -1133,6 +1140,7 @@ void main() {
         await api.session.save(LoginUser(token: tokenB, nickname: '회원시험'));
         await tester.pumpAndSettle();
         expect(authOf(server, 'GET /api/posts/203'), 'Bearer $tokenB');
+        expect(authOf(server, 'GET /api/posts/203/comments'), 'Bearer $tokenB');
         expect(find.text('메모 수정'), findsOneWidget);
         final again = server.received.length;
         await api.session.save(LoginUser(token: tokenB, nickname: '바뀐닉네임'));

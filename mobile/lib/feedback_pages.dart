@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'api_client.dart';
@@ -103,7 +105,8 @@ class _FeedbackListPageState extends State<FeedbackListPage> {
 
 // 피드백 하나 (JM-134). 웹의 피드백 상세(feedback/detail.jsp)와 같은 차례다
 // 처리 상태 배지, 제목, 닉네임과 시각, 내용, 운영자 답변들(달린 순서대로), 비밀번호로 지우는 칸
-// 위에서 당기면 다시 받는다 (운영자 답변이 새로 달렸는지 볼 때)
+// 회원이 남긴 피드백(JM-142, 웹의 JM-137과 같다)은 남긴 회원에게만 비밀번호 칸 없는 [삭제]가 있고, 남에게는 지우는 칸이 없다
+// 위에서 당기면 다시 받는다 (운영자 답변이 새로 달렸는지 볼 때). 로그인이 바뀌어도 다시 받는다 (내 피드백인지)
 class FeedbackDetailPage extends StatefulWidget {
   const FeedbackDetailPage({
     super.key,
@@ -134,24 +137,51 @@ class _FeedbackDetailPageState extends State<FeedbackDetailPage> {
   bool _deleting = false;
   // 문구를 그린 자리. 문구가 생기면 보이게 화면을 움직인다 (댓글 칸과 같다)
   final GlobalKey _messageKey = GlobalKey();
+  // 이 화면이 마지막으로 본 로그인 값 (JM-142, 글 상세와 같다). 바뀌면 다시 받아 내 피드백인지(mine)를 맞춘다
+  String? _seenToken;
+  // 받으라고 보낸 횟수. 마지막에 보낸 요청의 답만 쓴다: 로그인이 바뀌기 전에 보낸 요청의 늦은 답이 새 답을 덮지 않게
+  int _loads = 0;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _seenToken = widget.api.session.token;
+    widget.api.session.addListener(_onLoginChanged);
   }
 
   @override
   void dispose() {
+    widget.api.session.removeListener(_onLoginChanged);
     _password.dispose();
     super.dispose();
   }
 
+  // 로그인 상태가 바뀌었다 (JM-142). 로그인 값이 바뀌었으면 다시 받아 지우는 칸을 맞춘다
+  // 앱으로 돌아와 로그인이 끝난 것을 알았을 때, 내 피드백을 지우다 로그인이 끝났을 때(401)다. 닉네임만 바뀐 것은 다시 받지 않는다
+  // 내 피드백의 지우는 칸은 다시 받기 전에 바로 숨긴다 (_seenToken이 없으면 그리지 않는다. 다시 받지 못해도 남지 않게)
+  void _onLoginChanged() {
+    final token = widget.api.session.token;
+    if (token == _seenToken) {
+      return;
+    }
+    setState(() {
+      _seenToken = token;
+    });
+    // 안내 화면(없는 피드백이거나 받지 못함)이면 그대로 둔다
+    if (_feedback == null && _error != null) {
+      return;
+    }
+    _load();
+  }
+
   // 피드백을 받아 그린다. 받았으면 true
   Future<bool> _load() async {
+    final load = ++_loads;
     try {
       final feedback = await widget.api.fetchFeedback(widget.feedbackId);
-      if (!mounted) {
+      // 그사이 화면을 나갔거나 다시 받으라고 보냈으면 이 답은 쓰지 않는다
+      if (!mounted || load != _loads) {
         return true;
       }
       setState(() {
@@ -162,6 +192,9 @@ class _FeedbackDetailPageState extends State<FeedbackDetailPage> {
     } catch (error) {
       if (!mounted) {
         return false;
+      }
+      if (load != _loads) {
+        return true;
       }
       if (error is ApiException && error.notFound) {
         // 없거나 지운 피드백: 보던 것이 있어도 안내 화면으로 바꾸고, 목록이 다시 받게 한다 (JM-134 검토)
@@ -182,7 +215,11 @@ class _FeedbackDetailPageState extends State<FeedbackDetailPage> {
   }
 
   // 위에서 당기면 다시 받는다. 받지 못하면 보던 것을 그대로 두고 알린다 (지운 피드백이라 안내 화면으로 바뀌었으면 알리지 않는다)
+  // 로그인했으면 로그인도 서버에 다시 묻는다 (JM-142 PR 전 검토, 글 상세와 같다): 끝났으면 내 피드백의 지우는 칸이 바로 없어진다
   Future<void> _refresh() async {
+    if (widget.api.session.token != null) {
+      unawaited(widget.api.checkLogin());
+    }
     final loaded = await _load();
     if (!mounted || loaded || _feedback == null) {
       return;
@@ -203,6 +240,7 @@ class _FeedbackDetailPageState extends State<FeedbackDetailPage> {
   // [삭제]: 비밀번호가 비었으면 보내지 않는다 (웹은 브라우저가 빈칸을 막는다)
   // "정말 삭제할까요?"를 물은 뒤 보낸다 (웹과 같은 물음). 지웠으면(이미 지워져 있었어도) 목록으로 돌아간다 (웹도 지우면 목록으로 간다)
   // 지우지 못했으면 칸 아래에 문구를 보인다
+  // 내 회원 피드백(JM-142)은 비밀번호 없이 로그인으로 지운다 (물음은 같다)
   Future<void> _delete() async {
     if (_deleting) {
       return;
@@ -210,8 +248,9 @@ class _FeedbackDetailPageState extends State<FeedbackDetailPage> {
     // 자판을 내린다. 칸의 초점을 칸에서 직접 푼다: 화면(FocusScope)에서 풀면 화면이 칸을 기억해 두어, 묻는 창이 닫힐 때
     // 비밀번호 칸에 초점이 돌아가 자판이 다시 올라온다 (JM-135에서 찾음. 글 상세의 확정, 글 삭제와 같은 까닭)
     FocusManager.instance.primaryFocus?.unfocus();
+    final withPassword = _feedback?.passwordFeedback ?? true;
     final password = _password.text;
-    if (password.isEmpty) {
+    if (withPassword && password.isEmpty) {
       setState(() {
         _deleteError = '비밀번호를 입력해 주세요.';
       });
@@ -232,7 +271,10 @@ class _FeedbackDetailPageState extends State<FeedbackDetailPage> {
       _deleteError = null;
     });
     try {
-      await widget.api.deleteFeedback(widget.feedbackId, password);
+      await widget.api.deleteFeedback(
+        widget.feedbackId,
+        withPassword ? password : null,
+      );
       // 3. 지웠다
       _leaveDeleted('피드백을 지웠어요.');
     } catch (error) {
@@ -243,6 +285,22 @@ class _FeedbackDetailPageState extends State<FeedbackDetailPage> {
         return;
       }
       if (!mounted) {
+        return;
+      }
+      // 5. 내 피드백을 지우려는데 로그인이 끝났거나 내 피드백이 아니라는 답이면(JM-142) 화면 아래에 알리고 다시 받는다
+      //    다시 받으면 지우는 칸이 없어진다 (로그인이 끝났으면 로그인이 바뀐 것을 들은 _onLoginChanged가 이미 다시 받는다)
+      if (error is ApiException &&
+          (error.code == 'LOGIN_EXPIRED' ||
+              error.code == 'NOT_FEEDBACK_OWNER')) {
+        setState(() {
+          _deleting = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.message ?? loginEndedText)),
+        );
+        if (error.code == 'NOT_FEEDBACK_OWNER') {
+          _load();
+        }
         return;
       }
       setState(() {
@@ -348,8 +406,11 @@ class _FeedbackDetailPageState extends State<FeedbackDetailPage> {
               padding: EdgeInsets.only(top: i == 0 ? 24 : 10),
               child: _ReplyBox(reply: feedback.replies[i]),
             ),
-          // 6. 지우는 칸
-          _deleteForm(),
+          // 6. 지우는 칸 (비회원의 피드백과 내 회원 피드백에만)
+          //    내 피드백(mine)은 지금도 로그인해 있을 때만이다 (PR 전 검토, 댓글과 같다)
+          if (feedback.passwordFeedback ||
+              (feedback.mine && _seenToken != null))
+            _deleteForm(withPassword: feedback.passwordFeedback),
         ],
       ),
     );
@@ -357,7 +418,8 @@ class _FeedbackDetailPageState extends State<FeedbackDetailPage> {
 
   // 지우는 칸 (웹의 .delete-form: 위 24, 옅은 선 위에 16 띄우고, 비밀번호와 그 아래 문구, 가득 찬 빨간 [삭제])
   // 비밀번호 칸에서 키보드의 완료를 누르면 [삭제]를 누른 것과 같다 (웹은 Enter로 보낸다)
-  Widget _deleteForm() {
+  // 내 회원 피드백은 비밀번호 칸 없이 문구와 [삭제]만 (JM-142, 웹과 같다)
+  Widget _deleteForm({required bool withPassword}) {
     final error = _deleteError;
     return Container(
       margin: const EdgeInsets.only(top: 24),
@@ -368,14 +430,16 @@ class _FeedbackDetailPageState extends State<FeedbackDetailPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const FormLabel('비밀번호', first: true),
-          CommentInputField(
-            controller: _password,
-            maxLength: 20,
-            label: '비밀번호',
-            password: true,
-            onSubmitted: _delete,
-          ),
+          if (withPassword) ...[
+            const FormLabel('비밀번호', first: true),
+            CommentInputField(
+              controller: _password,
+              maxLength: 20,
+              label: '비밀번호',
+              password: true,
+              onSubmitted: _delete,
+            ),
+          ],
           FieldErrors(error == null ? null : [error], key: _messageKey),
           Padding(
             padding: const EdgeInsets.only(top: 24),
