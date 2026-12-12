@@ -15,6 +15,7 @@ const String loginEndedText = '로그인이 끝났어요. 마이페이지에서 
 // 찍먹 서버의 앱 API를 부른다 (JM-90, 기획서 19.2절, 13절 JSON API 표)
 // 앱 이름표(User-Agent)는 여기서 붙이지 않는다. 앱이 만드는 모든 연결에 main이 한 번에 붙인다 (AppHttpOverrides)
 // 로그인했으면(JM-136) 회원으로 하는 요청(글 상세, 회원으로 올리기, 내 글 고치기, 내 정보, 로그아웃, 내 글과 내 기록)에만 로그인 값을 싣는다
+// 댓글과 피드백(JM-142)도 같다: 목록과 상세를 받을 때, 회원으로 쓰거나 내 것을 지울 때
 class ApiClient {
   // client: 테스트에서 가짜 서버(MockClient)를 넣을 수 있게 받는다. 앱에서는 넘기지 않아 진짜 연결을 쓴다
   // session: 앱의 로그인 상태 (JM-136). 앱은 휴대폰의 보관함에 남기는 것을 넣는다. 넣지 않으면(테스트) 휴대폰에 남기지 않는다
@@ -197,12 +198,16 @@ class ApiClient {
   // GET /api/posts/{id}/comments?cursor=N (JM-128). 웹 글 상세의 댓글과 같은 댓글을 20개씩, 오래된 순으로 받는다
   // cursor가 없으면 처음부터, 있으면 그 번호 다음 댓글부터 (앞 쪽의 nextCursor를 그대로 보낸다)
   // 200이 아니면 ApiException을 던진다 (없는 글이나 지운 글이면 404)
+  // 로그인했으면 로그인 값을 싣는다 (JM-142): 서버가 댓글마다 내 댓글인지(mine) 알려 준다
+  // 끝난 로그인 값이어도 서버는 401로 막지 않고 로그인하지 않은 것으로 본다 (글 상세와 같다)
   Future<CommentPage> fetchComments(int id, {int? cursor}) async {
     final uri = Uri.parse(
       '$baseUrl/api/posts/$id/comments',
     ).replace(queryParameters: cursor == null ? null : {'cursor': '$cursor'});
-    final json = await _getJson(uri);
-    return CommentPage.fromJson(json);
+    final response = await _client
+        .get(uri, headers: _readHeaders(session.token))
+        .timeout(_timeout);
+    return CommentPage.fromJson(_readJson(response));
   }
 
   // GET /api/posts/{id}/analysis (JM-130). 분석 상태 글자만 받는다 (PENDING, DONE, NOT_FOOD, FAILED, LIMIT_EXCEEDED)
@@ -372,35 +377,45 @@ class ApiClient {
   // 201이 아니면 ApiException을 던진다: 칸 검사에 걸리면 400과 칸마다의 문구(fieldErrors, 웹 폼이 칸 아래에 보여 주는 문구),
   // 없는 글이나 지운 글이면 404 POST_NOT_FOUND
   // 서버는 201과 함께 단 댓글을 주지만 읽지 않는다. 글 상세가 목록을 다시 받아 보이므로, 읽다 틀려 남은 댓글을 실패로 알리는 일이 없게 한다
+  // 회원으로 달면(JM-142) 내용만 보내고 로그인 값을 싣는다. 로그인이 끝났으면 401 LOGIN_EXPIRED (댓글은 남지 않는다)
   Future<void> writeComment(int postId, CommentInput input) async {
     await _postCreated(
       Uri.parse('$baseUrl/api/posts/$postId/comments'),
       input.toJson(),
+      input.asMember ? _memberToken() : null,
     );
   }
 
   // POST /api/posts/{id}/comments/{commentId}/replies (JM-129). commentId: 답글이 달릴 댓글
-  // 보내는 값, 오류, 응답을 읽지 않는 것은 댓글 달기와 같고, 그 댓글이 지워졌으면 404 COMMENT_NOT_FOUND
+  // 보내는 값, 오류, 응답을 읽지 않는 것, 회원으로 다는 것은 댓글 달기와 같고, 그 댓글이 지워졌으면 404 COMMENT_NOT_FOUND
   Future<void> writeReply(int postId, int commentId, CommentInput input) async {
     await _postCreated(
       Uri.parse('$baseUrl/api/posts/$postId/comments/$commentId/replies'),
       input.toJson(),
+      input.asMember ? _memberToken() : null,
     );
   }
 
   // POST /api/posts/{id}/comments/{commentId}/delete (JM-129). 단 때의 비밀번호를 보내 댓글이나 답글을 지운다
   // 204가 아니면 ApiException을 던진다: 비밀번호가 틀리면 403 INVALID_PASSWORD(문구는 message, 웹과 같다),
   // 없거나 이미 지운 댓글이면 404 COMMENT_NOT_FOUND
-  Future<void> deleteComment(int postId, int commentId, String password) async {
+  // password가 null이면 로그인한 회원 자신의 댓글을 지운다 (JM-142, 본문은 빈 JSON에 로그인 값을 싣는다. 글 삭제와 같다)
+  // 남의 회원 댓글이면 403 NOT_COMMENT_OWNER, 로그인이 끝났으면 401 LOGIN_EXPIRED
+  Future<void> deleteComment(
+    int postId,
+    int commentId,
+    String? password,
+  ) async {
+    final token = password == null ? _memberToken() : null;
     final response = await _client
         .post(
           Uri.parse('$baseUrl/api/posts/$postId/comments/$commentId/delete'),
-          headers: _jsonHeaders,
-          body: jsonEncode({'password': password}),
+          headers: _writeHeaders(token),
+          body: jsonEncode({'password': ?password}),
         )
         .timeout(_timeout);
     if (response.statusCode != 204) {
-      throw _error(response);
+      throw _memberError(response, token);
     }
   }
 
@@ -433,23 +448,31 @@ class ApiClient {
   }
 
   // GET /api/feedbacks/{id} (JM-134). 없는 피드백이나 지운 피드백이면 ApiException(404 FEEDBACK_NOT_FOUND)을 던진다
+  // 로그인했으면 로그인 값을 싣는다 (JM-142): 서버가 내 피드백인지(mine) 알려 준다. 끝난 로그인 값은 로그인하지 않은 것으로 본다
   Future<FeedbackDetail> fetchFeedback(int id) async {
-    final json = await _getJson(Uri.parse('$baseUrl/api/feedbacks/$id'));
-    return FeedbackDetail.fromJson(json);
+    final response = await _client
+        .get(
+          Uri.parse('$baseUrl/api/feedbacks/$id'),
+          headers: _readHeaders(session.token),
+        )
+        .timeout(_timeout);
+    return FeedbackDetail.fromJson(_readJson(response));
   }
 
   // POST /api/feedbacks (JM-134). 웹의 피드백 남기기 폼과 같은 네 칸을 보낸다. 201이면 남긴 피드백의 번호를 돌려준다
   // 201이 아니면 ApiException을 던진다: 칸 검사에 걸리면 400과 칸마다의 문구(fieldErrors, 웹 폼이 칸 아래에 보여 주는 문구)
+  // 회원으로 남기면(JM-142) 제목과 내용만 보내고 로그인 값을 싣는다. 로그인이 끝났으면 401 LOGIN_EXPIRED (남지 않는다)
   Future<int> writeFeedback(FeedbackInput input) async {
+    final token = input.asMember ? _memberToken() : null;
     final response = await _client
         .post(
           Uri.parse('$baseUrl/api/feedbacks'),
-          headers: _jsonHeaders,
+          headers: _writeHeaders(token),
           body: jsonEncode(input.toJson()),
         )
         .timeout(_timeout);
     if (response.statusCode != 201) {
-      throw _error(response);
+      throw _memberError(response, token);
     }
     final json = jsonDecode(_text(response)) as Map<String, dynamic>;
     return (json['id'] as num).toInt();
@@ -458,16 +481,19 @@ class ApiClient {
   // POST /api/feedbacks/{id}/delete (JM-134). 남길 때의 비밀번호를 보내 지운다
   // 204가 아니면 ApiException을 던진다: 비밀번호가 틀리면 403 INVALID_PASSWORD(문구는 message, 웹과 같다),
   // 없거나 이미 지운 피드백이면 404 FEEDBACK_NOT_FOUND
-  Future<void> deleteFeedback(int id, String password) async {
+  // password가 null이면 로그인한 회원 자신의 피드백을 지운다 (JM-142, 댓글과 같다)
+  // 남의 회원 피드백이면 403 NOT_FEEDBACK_OWNER, 로그인이 끝났으면 401 LOGIN_EXPIRED
+  Future<void> deleteFeedback(int id, String? password) async {
+    final token = password == null ? _memberToken() : null;
     final response = await _client
         .post(
           Uri.parse('$baseUrl/api/feedbacks/$id/delete'),
-          headers: _jsonHeaders,
-          body: jsonEncode({'password': password}),
+          headers: _writeHeaders(token),
+          body: jsonEncode({'password': ?password}),
         )
         .timeout(_timeout);
     if (response.statusCode != 204) {
-      throw _error(response);
+      throw _memberError(response, token);
     }
   }
 
@@ -537,12 +563,17 @@ class ApiClient {
   }
 
   // JSON을 보내고 201(새로 만듦)인지만 본다. 201이 아니면 ApiException을 던진다
-  Future<void> _postCreated(Uri uri, Map<String, String> body) async {
+  // token: 회원으로 보낼 때 실을 로그인 값 (JM-142). 그 값이 끝났다는 답이면 휴대폰의 로그인도 지운다 (_memberError)
+  Future<void> _postCreated(
+    Uri uri,
+    Map<String, String> body,
+    String? token,
+  ) async {
     final response = await _client
-        .post(uri, headers: _jsonHeaders, body: jsonEncode(body))
+        .post(uri, headers: _writeHeaders(token), body: jsonEncode(body))
         .timeout(_timeout);
     if (response.statusCode != 201) {
-      throw _error(response);
+      throw _memberError(response, token);
     }
   }
 
