@@ -370,6 +370,8 @@ Map<String, dynamic> _food(String name, double amountG, double kcal) {
 
 // 댓글 하나 (JM-128, 서버의 AppComment와 같은 모양). 바꾸고 싶은 값만 이름을 붙여 넘긴다
 // deletedMessage를 주면 지운 댓글이다: 닉네임, 내용, 시각은 null이고 안내 글만 있다 (서버와 같다)
+// member: 회원이 단 댓글 (JM-142, passwordComment가 false). mine: 로그인 값을 실어 받은 회원 자신의 댓글
+// 지운 댓글은 둘 다 false다 (서버와 같다)
 Map<String, dynamic> commentJson(
   int id, {
   String? nickname,
@@ -377,7 +379,11 @@ Map<String, dynamic> commentJson(
   String createdAt = '2026-11-28T09:05:00Z',
   String? deletedMessage,
   List<Map<String, dynamic>> replies = const [],
+  bool member = false,
+  bool mine = false,
 }) {
+  // 비회원의 댓글은 내 댓글일 수 없다 (서버는 회원 번호로 가른다). 서버가 줄 수 없는 답을 지어내지 않게 (PR 전 검토)
+  assert(!mine || member, '비회원의 댓글은 mine일 수 없다');
   final deleted = deletedMessage != null;
   return {
     'id': id,
@@ -386,6 +392,8 @@ Map<String, dynamic> commentJson(
     'createdAt': deleted ? null : createdAt,
     'deletedMessage': deletedMessage,
     'replies': replies,
+    'passwordComment': !deleted && !member,
+    'mine': !deleted && mine,
   };
 }
 
@@ -541,12 +549,17 @@ Map<String, dynamic> feedbackPageJson(
 }
 
 // 피드백 하나 (서버의 AppFeedbackDetail). 내용은 두 줄이다
+// member: 회원이 남긴 피드백 (JM-142, passwordFeedback이 false). mine: 로그인 값을 실어 받은 회원 자신의 피드백
 Map<String, dynamic> feedbackJson(
   int id, {
   String progress = 'IN_PROGRESS',
   String progressLabel = '진행 중',
   List<Map<String, dynamic>> replies = const [],
+  bool member = false,
+  bool mine = false,
 }) {
+  // 비회원의 피드백은 내 피드백일 수 없다 (댓글과 같다)
+  assert(!mine || member, '비회원의 피드백은 mine일 수 없다');
   return {
     'id': id,
     'title': '피드백 $id',
@@ -556,6 +569,8 @@ Map<String, dynamic> feedbackJson(
     'nickname': '남긴이$id',
     'createdAt': '2026-12-09T05:30:00Z',
     'replies': replies,
+    'passwordFeedback': !member,
+    'mine': mine,
   };
 }
 

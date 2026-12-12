@@ -26,6 +26,10 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.BindingResult;
 
+import backend.comment.model.entity.Comment;
+import backend.comment.model.repository.CommentRepository;
+import backend.feedback.model.entity.Feedback;
+import backend.feedback.model.repository.FeedbackRepository;
 import backend.image.TestImages;
 import backend.member.model.entity.Member;
 import backend.member.model.repository.MemberRepository;
@@ -51,6 +55,12 @@ class MemberFeatureOffTest {
 
     @Autowired
     private PostRepository postRepository;
+
+    @Autowired
+    private CommentRepository commentRepository;
+
+    @Autowired
+    private FeedbackRepository feedbackRepository;
 
     @Autowired
     private PasswordEncoder passwordEncoder;
@@ -117,6 +127,33 @@ class MemberFeatureOffTest {
         mockMvc.perform(get("/api/posts/" + open.getId()).header(HttpHeaders.AUTHORIZATION , "Bearer " + token)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.mine").value(false)).andExpect(header().doesNotExist(HttpHeaders.CACHE_CONTROL));
         mockMvc.perform(get("/api/posts/" + hidden.getId()).header(HttpHeaders.AUTHORIZATION , "Bearer " + token)).andExpect(status().isNotFound());
+        // 앱의 댓글과 피드백도 같다 (JM-142): 로그인 값을 실은 쓰기는 401이고, 댓글 목록은 비회원의 답 (mine 없음, 캐시를 막지 않음)
+        expired(mockMvc.perform(post("/api/posts/" + open.getId() + "/comments").header(HttpHeaders.AUTHORIZATION , "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"꺼진 동안 댓글\"}")));
+        expired(mockMvc.perform(post("/api/feedbacks").header(HttpHeaders.AUTHORIZATION , "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"꺼진 동안\",\"content\":\"내용\"}")));
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM comments WHERE post_id = ?" , Integer.class , open.getId())).isZero();
+        // 켜 둔 동안 그 회원이 단 댓글과 남긴 피드백: 꺼진 동안 답글, 지우기는 401이고 바뀌지 않는다 (PR 전 검토)
+        Comment mine = commentRepository.saveAndFlush(Comment.byMember(open.getId() , null , member.getId() , "꺼짐시험삼" , "켜 둔 동안 단 댓글"));
+        Feedback feedback = feedbackRepository.saveAndFlush(Feedback.byMember(member.getId() , "꺼짐시험삼" , "켜 둔 동안" , "내용"));
+        long feedbacks = feedbackRepository.count();
+        expired(mockMvc.perform(post("/api/posts/" + open.getId() + "/comments/" + mine.getId() + "/replies")
+                .header(HttpHeaders.AUTHORIZATION , "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"꺼진 동안 답글\"}")));
+        expired(mockMvc.perform(post("/api/posts/" + open.getId() + "/comments/" + mine.getId() + "/delete")
+                .header(HttpHeaders.AUTHORIZATION , "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content("{}")));
+        expired(mockMvc.perform(post("/api/feedbacks/" + feedback.getId() + "/delete")
+                .header(HttpHeaders.AUTHORIZATION , "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content("{}")));
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM comments WHERE post_id = ?" , Integer.class , open.getId())).isEqualTo(1);
+        assertThat(feedbackRepository.count()).isEqualTo(feedbacks);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM comments WHERE id = ?" , String.class , mine.getId())).isEqualTo("ACTIVE");
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM feedbacks WHERE id = ?" , String.class , feedback.getId())).isEqualTo("ACTIVE");
+        // 읽기는 비회원의 답: 자기 댓글과 피드백도 mine이 아니고, 캐시를 막지 않는다
+        mockMvc.perform(get("/api/posts/" + open.getId() + "/comments").header(HttpHeaders.AUTHORIZATION , "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(header().doesNotExist(HttpHeaders.CACHE_CONTROL))
+                .andExpect(jsonPath("$.comments[0].mine").value(false));
+        mockMvc.perform(get("/api/feedbacks/" + feedback.getId()).header(HttpHeaders.AUTHORIZATION , "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(header().doesNotExist(HttpHeaders.CACHE_CONTROL))
+                .andExpect(jsonPath("$.mine").value(false));
         assertThat(postRepository.count()).isEqualTo(before);
         Post after = postRepository.findById(open.getId()).orElseThrow();
         assertThat(after.getMemo()).isNull();

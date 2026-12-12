@@ -544,6 +544,8 @@ class PostComment {
     required this.createdAt,
     required this.deletedMessage,
     required this.replies,
+    this.passwordComment = true,
+    this.mine = false,
   });
 
   final int id;
@@ -556,6 +558,12 @@ class PostComment {
   final String? deletedMessage;
   // 이 댓글에 달린 답글 (오래된 순). 답글은 한 단계만이라 답글의 replies는 비어 있다
   final List<PostComment> replies;
+  // 비회원이 비밀번호로 단 댓글인지 (JM-142, 웹과 같다). 그러면 누구에게나 비밀번호로 지우는 칸이 있다
+  // 회원이 단 댓글(false)은 단 회원에게만 비밀번호 없는 삭제가 있고, 남에게는 삭제가 없다. 지운 댓글은 false다
+  // 이 칸이 없는 답(옛 서버)이면 전처럼 비밀번호로 지우는 칸을 둔다
+  final bool passwordComment;
+  // 로그인 값을 실어 받았을 때, 로그인한 회원 자신이 단 댓글인지 (JM-142, 서버가 정한다). 없으면 false
+  final bool mine;
 
   factory PostComment.fromJson(Map<String, dynamic> json) {
     final createdAt = json['createdAt'] as String?;
@@ -569,6 +577,8 @@ class PostComment {
       replies: replies
           .map((reply) => PostComment.fromJson(reply as Map<String, dynamic>))
           .toList(),
+      passwordComment: json['passwordComment'] as bool? ?? true,
+      mine: json['mine'] as bool? ?? false,
     );
   }
 }
@@ -653,20 +663,22 @@ String newUploadKey([Random? random]) {
 
 // 댓글이나 답글을 달 때 보내는 세 칸 (JM-129, 웹의 댓글 폼과 같은 칸)
 // 쓴 그대로 보낸다: 앞뒤 빈칸을 떼는 것과 길이 검사는 서버가 웹과 같은 규칙으로 한다
+// 로그인한 회원으로 달면 nickname과 password를 넣지 않는다 (JM-142, 웹과 같다)
 class CommentInput {
-  CommentInput({
-    required this.nickname,
-    required this.password,
-    required this.content,
-  });
+  CommentInput({this.nickname, this.password, required this.content});
 
-  final String nickname;
-  // 지울 때 필요한 비밀번호 (서버는 해시로만 남긴다)
-  final String password;
+  // 비회원의 닉네임. 회원으로 달면 null이다 (서버가 회원의 닉네임을 쓴다)
+  final String? nickname;
+  // 지울 때 필요한 비밀번호 (서버는 해시로만 남긴다). 회원으로 달면 null이다
+  final String? password;
   final String content;
 
+  // 로그인한 회원으로 다는지 (JM-142). 그러면 ApiClient가 로그인 값을 머리글에 싣는다
+  bool get asMember => nickname == null && password == null;
+
+  // 회원으로 달면 닉네임과 비밀번호 칸은 보내지 않는다 (?: 값이 null이면 그 칸을 빼고 만든다)
   Map<String, String> toJson() {
-    return {'nickname': nickname, 'password': password, 'content': content};
+    return {'nickname': ?nickname, 'password': ?password, 'content': content};
   }
 }
 
@@ -871,6 +883,8 @@ class FeedbackDetail {
     required this.nickname,
     required this.createdAt,
     required this.replies,
+    this.passwordFeedback = true,
+    this.mine = false,
   });
 
   final int id;
@@ -883,6 +897,12 @@ class FeedbackDetail {
   final DateTime createdAt;
   // 운영자 답변 (달린 순서대로, 지운 답변은 빼고). 없으면 빈 목록
   final List<FeedbackReply> replies;
+  // 비회원이 비밀번호로 남긴 피드백인지 (JM-142, 웹과 같다). 그러면 누구에게나 비밀번호로 지우는 칸이 있다
+  // 회원이 남긴 피드백(false)은 남긴 회원에게만 비밀번호 없는 삭제가 있고, 남에게는 지우는 칸이 없다
+  // 이 칸이 없는 답(옛 서버)이면 전처럼 비밀번호로 지우는 칸을 둔다
+  final bool passwordFeedback;
+  // 로그인 값을 실어 받았을 때, 로그인한 회원 자신이 남긴 피드백인지 (JM-142, 서버가 정한다). 없으면 false
+  final bool mine;
 
   factory FeedbackDetail.fromJson(Map<String, dynamic> json) {
     final replies = json['replies'] as List<dynamic>;
@@ -897,6 +917,8 @@ class FeedbackDetail {
       replies: replies
           .map((reply) => FeedbackReply.fromJson(reply as Map<String, dynamic>))
           .toList(),
+      passwordFeedback: json['passwordFeedback'] as bool? ?? true,
+      mine: json['mine'] as bool? ?? false,
     );
   }
 }
@@ -924,26 +946,32 @@ class FeedbackReply {
 
 // 피드백을 남길 때 보내는 네 칸 (JM-134, 웹의 피드백 남기기 폼과 같은 칸)
 // 쓴 그대로 보낸다: 앞뒤 빈칸을 떼는 것과 길이 검사는 서버가 웹과 같은 규칙으로 한다
+// 로그인한 회원으로 남기면 nickname과 password를 넣지 않는다 (JM-142, 웹과 같다)
 class FeedbackInput {
   FeedbackInput({
     required this.title,
     required this.content,
-    required this.nickname,
-    required this.password,
+    this.nickname,
+    this.password,
   });
 
   final String title;
   final String content;
-  final String nickname;
-  // 지울 때 필요한 비밀번호 (서버는 해시로만 남긴다)
-  final String password;
+  // 비회원의 닉네임. 회원으로 남기면 null이다 (서버가 회원의 닉네임을 쓴다)
+  final String? nickname;
+  // 지울 때 필요한 비밀번호 (서버는 해시로만 남긴다). 회원으로 남기면 null이다
+  final String? password;
 
+  // 로그인한 회원으로 남기는지 (JM-142). 그러면 ApiClient가 로그인 값을 머리글에 싣는다
+  bool get asMember => nickname == null && password == null;
+
+  // 회원으로 남기면 닉네임과 비밀번호 칸은 보내지 않는다
   Map<String, String> toJson() {
     return {
       'title': title,
       'content': content,
-      'nickname': nickname,
-      'password': password,
+      'nickname': ?nickname,
+      'password': ?password,
     };
   }
 }

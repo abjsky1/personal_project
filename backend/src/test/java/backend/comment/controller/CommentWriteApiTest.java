@@ -90,7 +90,8 @@ class CommentWriteApiTest {
         // 목록의 댓글과 같은 모양이다. 앞뒤 빈칸은 웹처럼 떼고 저장한다 (가운데 줄바꿈은 그대로)
         Map<String,Object> comment = created.read("$");
         // passwordComment: 비회원의 댓글이라 비밀번호로 지운다 (회원이 웹에서 단 댓글은 false, JM-137)
-        assertThat(comment).containsOnlyKeys("id" , "nickname" , "content" , "createdAt" , "deletedMessage" , "replies" , "passwordComment");
+        assertThat(comment).containsOnlyKeys("id" , "nickname" , "content" , "createdAt" , "deletedMessage" , "replies" , "passwordComment" ,
+                "mine");
         assertThat(comment).containsEntry("nickname" , "앱러").containsEntry("content" , "앱에서 단 댓글\n둘째 줄")
                 .containsEntry("deletedMessage" , null).containsEntry("passwordComment" , true);
         assertThat(list(created , "$.replies")).isEmpty();
@@ -125,7 +126,8 @@ class CommentWriteApiTest {
                 .andExpect(status().isCreated()));
 
         Map<String,Object> reply = created.read("$");
-        assertThat(reply).containsOnlyKeys("id" , "nickname" , "content" , "createdAt" , "deletedMessage" , "replies" , "passwordComment");
+        assertThat(reply).containsOnlyKeys("id" , "nickname" , "content" , "createdAt" , "deletedMessage" , "replies" , "passwordComment" ,
+                "mine");
         assertThat(reply).containsEntry("nickname" , "답글러").containsEntry("content" , "앱에서 단 답글")
                 .containsEntry("deletedMessage" , null);
         assertThat(list(created , "$.replies")).isEmpty();
@@ -463,7 +465,8 @@ class CommentWriteApiTest {
         Cookie login = new Cookie(MemberCookies.LOGIN , loginService.start(member.getId() , true , new Requester("198.51.100.129" , "JmTest/1.0")));
         long before = commentRepository.count();
 
-        // 앱 API는 로그인을 보지 않는다 (LoginMemberInterceptor가 /api/**를 건너뛴다). 앱에 로그인이 생기면 이 테스트를 바꾼다
+        // 앱 API는 웹의 로그인 쿠키를 보지 않는다 (LoginMemberInterceptor가 /api/**를 건너뛴다). 앱의 로그인은 머리글의 로그인 값으로만 한다
+        // (JM-136, 댓글은 JM-142). 그래서 쿠키만 실은 요청은 비회원이고, 비회원에게 회원의 닉네임은 막힌다
         DocumentContext api = json(mockMvc.perform(post("/api/posts/" + post.getId() + "/comments").cookie(login)
                 .contentType(MediaType.APPLICATION_JSON).content(form("앱회원둘" , PASSWORD , "앱에서 단 댓글")))
                 .andExpect(status().isBadRequest()));

@@ -402,4 +402,58 @@ void main() {
       'password': '1234',
     });
   });
+
+  test('회원의 댓글과 피드백 (JM-142): 비밀번호로 지우는 것인지, 내 것인지, 회원으로 보낼 칸', () {
+    final page = CommentPage.fromJson(
+      commentPageJson([
+        commentJson(9, replies: [commentJson(10, member: true, mine: true)]),
+        commentJson(11, member: true),
+      ]),
+    );
+    final guest = page.comments[0];
+    expect(guest.passwordComment, isTrue);
+    expect(guest.mine, isFalse);
+    expect(guest.replies.single.passwordComment, isFalse);
+    expect(guest.replies.single.mine, isTrue);
+    expect(page.comments[1].passwordComment, isFalse);
+    expect(page.comments[1].mine, isFalse);
+
+    // 두 칸을 보내지 않는 옛 서버: 전처럼 누구나 비밀번호로 지우는 댓글로 읽는다
+    final old = commentJson(12)
+      ..remove('passwordComment')
+      ..remove('mine');
+    final oldComment = CommentPage.fromJson(commentPageJson([old])).comments[0];
+    expect(oldComment.passwordComment, isTrue);
+    expect(oldComment.mine, isFalse);
+
+    final mine = FeedbackDetail.fromJson(
+      feedbackJson(6, member: true, mine: true),
+    );
+    expect(mine.passwordFeedback, isFalse);
+    expect(mine.mine, isTrue);
+    final oldFeedback = feedbackJson(7)
+      ..remove('passwordFeedback')
+      ..remove('mine');
+    expect(FeedbackDetail.fromJson(oldFeedback).passwordFeedback, isTrue);
+    expect(FeedbackDetail.fromJson(oldFeedback).mine, isFalse);
+
+    // 회원으로 보내면 닉네임과 비밀번호 칸을 보내지 않는다
+    final comment = CommentInput(content: '회원 댓글');
+    expect(comment.asMember, isTrue);
+    expect(comment.toJson(), {'content': '회원 댓글'});
+    final guestComment = CommentInput(
+      nickname: '손님',
+      password: '1234',
+      content: '비회원 댓글',
+    );
+    expect(guestComment.asMember, isFalse);
+    expect(guestComment.toJson(), {
+      'nickname': '손님',
+      'password': '1234',
+      'content': '비회원 댓글',
+    });
+    final feedback = FeedbackInput(title: '제목', content: '내용');
+    expect(feedback.asMember, isTrue);
+    expect(feedback.toJson(), {'title': '제목', 'content': '내용'});
+  });
 }
