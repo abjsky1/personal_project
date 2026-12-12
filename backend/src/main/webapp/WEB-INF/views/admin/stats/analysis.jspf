@@ -11,5 +11,5 @@
 		<tr><th>토큰 (첫 분석 입력 + 출력)</th><td>${an.inputTokens} + ${an.outputTokens}</td></tr>
 		<tr><th>오늘 AI 호출 / 하루 상한</th><td><admin:rate rate="${an.todayUsageRate}" part="${an.usedToday}" whole="${an.dailyLimit}" /></td></tr>
 	</table>
-	<p class="stats-note">직접 적기로 한 번 더 부른 호출의 토큰은 고쳐 쓰는 AI 카드에 있습니다. 오늘 AI 호출은 기간과 상관없이 오늘(한국 날짜) 기준입니다.</p>
+	<p class="stats-note">직접 적기로 한 번 더 부른 호출의 토큰은 고쳐 쓰는 AI 카드에 있습니다. 오늘 AI 호출은 기간과 상관없이 오늘(한국 날짜) 기준이고, 체성분 결과지 읽기(JM-119, 그 상한은 app.body-sheet.daily-limit)도 함께 셉니다. 결과지 읽기의 토큰은 body_sheet_reads에 따로 있습니다.</p>
 </section>

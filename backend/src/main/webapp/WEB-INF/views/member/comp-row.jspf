@@ -1,0 +1,12 @@
+<%-- 결과지 확인 화면의 칸 한 줄 (JM-119 초안 2, 뜻별로 묶은 표). 이름, 입력칸, 단위를 한 줄에 둔다. 넣기 전에 c:set으로 정한다:
+     f: 칸 이름 (BodyCompForm의 필드), fl: 이름, fu: 단위 (없으면 빈 값), fm: 폰 키보드 (decimal 또는 numeric)
+     맞춰 보기에 걸린 칸은 노랗게 하고 이름 옆에 "확인" (색만으로 알리지 않게). 서버가 채운 칸은 아래에 "계산한 값"
+     직접 입력과 고치기 화면은 둘씩 한 줄인 comp-field.jspf를 쓴다 --%>
+<%@ page pageEncoding="UTF-8" %>
+<div class="comp-row<c:if test="${not empty checked and checked.flagged(f)}"> comp-flag</c:if>">
+	<label for="${f}">${fl}<c:if test="${not empty checked and checked.flagged(f)}"> <span class="comp-flag-tag">확인</span></c:if></label>
+	<form:input path="${f}" inputmode="${fm}" maxlength="8" autocomplete="off" />
+	<span class="comp-row-unit">${fu}</span>
+	<c:if test="${not empty checked and checked.isComputed(f) and empty bodyCompForm[f]}"><p class="hint comp-computed">비워 두어 계산한 값: ${checked.computedValue(f)}<c:if test="${not empty fu}">${fu == '%' ? '' : ' '}${fu}</c:if></p></c:if>
+	<form:errors path="${f}" cssClass="error" element="p" />
+</div>

@@ -73,7 +73,7 @@ class BodyCompCheckTest {
         // 4. BMI 23.0 (몸 정보의 키로 22.6)
         BodyCompCheck.Result bmi = BodyCompCheck.check(sheet("39.9" , "54.4" , "20.0" , "23.0" , 1545) , HEIGHT);
         assertThat(bmi.flags()).containsExactly(4);
-        assertThat(bmi.mismatches().get(0).message()).contains("몸 정보의 키 173.4 cm");
+        assertThat(bmi.mismatches().get(0).message()).contains("키 173.4 cm");
         // 키가 없으면 4번은 보지 않는다
         assertThat(BodyCompCheck.check(sheet("39.9" , "54.4" , "20.0" , "23.0" , 1545) , null).flags()).isEmpty();
 

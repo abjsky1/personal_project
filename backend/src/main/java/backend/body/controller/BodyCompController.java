@@ -136,16 +136,12 @@ public class BodyCompController {
                     redirectAttributes.addFlashAttribute("compNotice" , id == null ? "체성분 측정을 저장했어요." : "측정을 고쳤어요.");
                     return BACK;
                 }
-                case LOOK -> bindingResult.reject("look" , "어긋난 칸이 있어요. 결과지와 한 번 더 확인해 주세요. 결과지와 같으면 \"이대로 저장\"을 눌러 주세요.");
-                case NEED_CONSENT -> bindingResult.rejectValue("consent" , "required" , "체성분을 저장하려면 동의가 필요해요.");
-                case DUPLICATE -> bindingResult.rejectValue("measuredDate" , "duplicate" ,
-                        "이 검사일시의 측정이 이미 있어요. 목록에서 그 측정을 고치거나, 검사 시각을 넣어 주세요.");
-                case TOO_MANY -> bindingResult.reject("tooMany" , "측정은 " + BodyCompService.MAX_PER_MEMBER + "개까지 넣을 수 있어요. 지난 측정을 지운 뒤에 넣어 주세요.");
                 case NOT_FOUND -> throw new BusinessException(ErrorCode.NOT_FOUND);
                 // 그사이 탈퇴한 회원: 이 브라우저의 로그인도 끝났다
                 case GONE -> {
                     return "redirect:/login";
                 }
+                default -> explain(saved.result() , bindingResult);
             }
         }
         model.addAttribute("compId" , id);
@@ -154,8 +150,21 @@ public class BodyCompController {
         return "member/body-composition";
     }
 
+    // 저장하지 않은 까닭을 화면의 문구로 (결과지 사진으로 넣기도 같은 문구를 쓴다, JM-119). SAVED, NOT_FOUND, GONE은 부른 쪽이 다룬다
+    static void explain(BodyCompService.SaveResult result , BindingResult bindingResult){
+        switch(result){
+            case LOOK -> bindingResult.reject("look" , "어긋난 칸이 있어요. 결과지와 한 번 더 확인해 주세요. 결과지와 같으면 \"이대로 저장\"을 눌러 주세요.");
+            case NEED_CONSENT -> bindingResult.rejectValue("consent" , "required" , "체성분을 저장하려면 동의가 필요해요.");
+            case DUPLICATE -> bindingResult.rejectValue("measuredDate" , "duplicate" ,
+                    "이 검사일시의 측정이 이미 있어요. 목록에서 그 측정을 고치거나, 검사 시각을 넣어 주세요.");
+            case TOO_MANY -> bindingResult.reject("tooMany" , "측정은 " + BodyCompService.MAX_PER_MEMBER + "개까지 넣을 수 있어요. 지난 측정을 지운 뒤에 넣어 주세요.");
+            default -> {
+            }
+        }
+    }
+
     // 접어 둔 묶음은 넣은 값이나 틀린 칸의 문구, 노란 칸이 있으면 펼쳐 둔다 (고칠 칸이 접힌 채 숨지 않게)
-    private static void addOpen(Model model , BodyCompForm form , BindingResult result , BodyCompCheck.Result checked){
+    static void addOpen(Model model , BodyCompForm form , BindingResult result , BodyCompCheck.Result checked){
         model.addAttribute("researchOpen" , open(RESEARCH , form , result , checked));
         model.addAttribute("moreOpen" , open(MORE , form , result , checked));
     }
