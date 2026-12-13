@@ -290,7 +290,7 @@ class MemberPostsTest {
     void 회원의_글은_저장할_때의_닉네임을_쓰고_그_사이에_탈퇴했으면_저장하지_않는다(){
         Member member = saveMember("jmpost12" , "지금닉네임열둘");
         PostCreateForm form = new PostCreateForm();
-        form.setImage(photo);
+        form.setImage(List.of(photo));
 
         // 요청을 받을 때 읽은 닉네임이 그 뒤에 바뀌었어도 저장할 때의 닉네임을 쓴다
         Long saved = postService.create(form , new LoginMember(member.getId() , "옛닉네임열둘"));

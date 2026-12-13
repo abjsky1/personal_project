@@ -192,7 +192,7 @@ public class PostController {
         form.setUploadKey(null);
         LoginMember member = formMember(request);
         // 사진을 골랐는지 (앱의 글 올리기 API와 같은 검사, PostImageField)
-        PostImageField.rejectIfMissing(form.getImage() , bindingResult);
+        PostImageField.rejectIfMissing(form.photos() , bindingResult);
         if(member == null){
             // 닉네임과 비밀번호 칸의 규칙 (PostCreateForm.Guest). SpringValidatorAdapter: 검사 결과를 BindingResult에 담아 주는 어댑터
             new SpringValidatorAdapter(validator).validate(form , bindingResult , PostCreateForm.Guest.class);

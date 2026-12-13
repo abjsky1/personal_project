@@ -25,6 +25,8 @@ import backend.analysis.model.dto.FoodAnalyzerResponse;
 import backend.analysis.model.entity.FoodAnalysis;
 import backend.analysis.model.repository.FoodAnalysisRepository;
 import backend.post.model.entity.Post;
+import backend.post.model.entity.PostPhoto;
+import backend.post.model.repository.PostPhotoRepository;
 import backend.post.model.repository.PostRepository;
 
 // 사진 주소(/images/파일이름)가 사이트에 보이는 글의 사진만 저장소에서 꺼내 보내는지 검사하는 테스트 (JM-95)
@@ -50,6 +52,9 @@ class ImageControllerTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private PostPhotoRepository postPhotoRepository;
 
     @Test
     void 설정이_없으면_내_PC_폴더_저장소를_쓴다(){
@@ -161,12 +166,43 @@ class ImageControllerTest {
     }
 
     // 사진 요청마다 사진 이름으로 글을 찾으므로 세 이름에 색인이 있어야 한다 (Post의 @Table, ddl-auto=update가 만든다)
+    // 둘째 장부터의 사진 (JM-56)은 그 글을 따른다: 보이는 글이면 200, 가린 글과 지운 글이면 404
+    @Test
+    void 둘째_장부터의_사진도_그_글이_보일_때만_보낸다() throws Exception{
+        Post shown = savePost(savedPhoto() , savedPhoto());
+        String shownSecond = savedExtra(shown , 2);
+        Post held = notFoodPost();
+        String heldSecond = savedExtra(held , 2);
+        Post deleted = savePost(savedPhoto() , savedPhoto());
+        String deletedSecond = savedExtra(deleted , 2);
+        deleted.deleteByAuthor();
+        postRepository.flush();
+
+        mockMvc.perform(get("/images/" + shownSecond))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control" , Matchers.containsString("max-age=31536000")));
+        mockMvc.perform(get("/images/" + heldSecond)).andExpect(status().isNotFound());
+        mockMvc.perform(get("/images/" + deletedSecond)).andExpect(status().isNotFound());
+
+        // 운영자가 가린 사진을 올리면 둘째 장도 바로 열린다
+        held.approvePhoto();
+        postRepository.flush();
+        mockMvc.perform(get("/images/" + heldSecond)).andExpect(status().isOk());
+    }
+
     @Test
     void 사진_이름으로_글을_찾는_색인이_있다(){
         List<String> columns = jdbcTemplate.queryForList("SELECT column_name FROM information_schema.statistics"
                 + " WHERE table_schema = DATABASE() AND table_name = 'posts'"
                 + " AND index_name IN ('idx_posts_image_key', 'idx_posts_thumbnail_key', 'idx_posts_small_thumbnail_key')" , String.class);
         assertThat(columns).containsExactlyInAnyOrder("image_key" , "thumbnail_key" , "small_thumbnail_key");
+    }
+
+    // 그 글의 차례(seq)번째 사진을 저장소와 사진 표에 넣고 이름을 돌려준다 (JM-56)
+    private String savedExtra(Post post , int seq){
+        String key = savedPhoto();
+        postPhotoRepository.saveAndFlush(new PostPhoto(post.getId() , seq , key));
+        return key;
     }
 
     private String savedPhoto(){

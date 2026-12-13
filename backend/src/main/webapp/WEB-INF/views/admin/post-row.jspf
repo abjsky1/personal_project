@@ -23,6 +23,11 @@
 			<span>조회 ${post.viewCount}</span>
 			<span>좋아요 ${post.likeCount}</span>
 			<span>댓글 ${post.commentCount}</span>
+			<%-- 사진 여러 장 (JM-56): 둘째 장부터는 링크로 연다. 사진을 가린 글은 AI가 모든 장을 함께 보고 정했으니 모든 장을 확인한다
+			     begin="1": 목록의 둘째 칸(둘째 장)부터. varStatus의 index는 0부터라 1을 더해 "2장째"로 적는다 --%>
+			<c:forEach var="photoUrl" items="${post.photoUrls}" begin="1" varStatus="photo">
+				<a href="/admin${photoUrl}" target="_blank" rel="noopener">${photo.index + 1}장째</a>
+			</c:forEach>
 		</p>
 		<p class="admin-meta">
 			<%@ include file="/WEB-INF/views/admin/post-ai.jspf" %>

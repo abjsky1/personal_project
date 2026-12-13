@@ -215,7 +215,7 @@ class PostUploadKeyRaceTest {
         PostCreateForm form = new PostCreateForm();
         form.setNickname(nickname);
         form.setPassword("1234");
-        form.setImage(new MockMultipartFile("image" , "food.jpg" , "image/jpeg" , TestImages.jpeg(300 , 200)));
+        form.setImage(List.of(new MockMultipartFile("image" , "food.jpg" , "image/jpeg" , TestImages.jpeg(300 , 200))));
         form.setUploadKey(key);
         return form;
     }

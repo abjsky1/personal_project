@@ -52,7 +52,7 @@ public class PostApiController {
     private final Validator validator;
 
     // 앱의 글 올리기 (JM-130, 기획서 19.2). 웹 글쓰기 폼(PostController.create)과 같은 칸, 같은 검사, 같은 저장(PostService.create)이다
-    // 보내는 값(multipart): image(사진), nickname, password, memo(선택), locationConsent(선택, true면 위치와 촬영 시각 제공에 동의),
+    // 보내는 값(multipart): image(사진. 같은 이름으로 4장까지 보낼 수 있다, JM-56. 지금 앱은 한 장), nickname, password, memo(선택), locationConsent(선택, true면 위치와 촬영 시각 제공에 동의),
     // confirmMode(선택, AUTO 또는 USER, 없으면 AUTO). 앱은 사진 올리기 화면의 "칼로리 확정 방식"에서 고른 값을 보낸다 (JM-135, 웹 글쓰기와 같은 두 가지)
     // 회원 (JM-136): 로그인 값을 실으면 그 회원의 글이 된다. 닉네임과 비밀번호는 보내지 않는다 (보내도 보지 않는다, 웹의 회원 글쓰기와 같다).
     //   끼니(meal, 예: LUNCH)와 먹은 날(eatenOn, 예: 2026-12-09), 공개(visibility, PUBLIC 또는 PRIVATE)는 웹 글쓰기와 같은 칸이다 (JM-143부터 앱이 보낸다).
@@ -63,7 +63,7 @@ public class PostApiController {
     // 걸리면 400과 칸마다의 문구 (FieldErrorResponse. 사진 검사의 문구는 사진 칸 image에 단다, 웹 화면과 같다)
     // 횟수 제한은 웹과 같은 UploadRateLimitInterceptor다 (RateLimitConfig, 걸리면 429). 앱은 쿠키를 쓰지 않아서
     // 쿠키를 막은 브라우저처럼 브라우저마다의 한도는 걸리지 않고, IP와 서비스 전체의 하루 상한이 걸린다
-    // 사진은 10MB, 요청 전체는 11MB까지다 (웹과 같은 multipart 한도, 넘으면 413 FILE_TOO_LARGE). 앱 API의 64KB 본문 한도에서는 뺐다 (ApiBodyLimitConfig)
+    // 사진은 한 장에 10MB, 요청 전체는 41MB까지다 (웹과 같은 multipart 한도, 넘으면 413 FILE_TOO_LARGE. 4장이 되며 11MB에서 올렸다, JM-56). 앱 API의 64KB 본문 한도에서는 뺐다 (ApiBodyLimitConfig)
     // consumes: multipart로 보낸 요청만 받는다. JSON 같은 다른 본문은 본문을 읽기 전에 415
     @PostMapping(value = "/api/posts" , consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     // @Valid: 묶음 없는 규칙(메모 300자)만 검사한다. 비회원 규칙(Guest, 닉네임과 비밀번호)은 비회원일 때만 아래에서 검사한다 (웹 글쓰기와 같다, JM-136)
@@ -72,7 +72,7 @@ public class PostApiController {
             HttpServletRequest request){
         // 웹 글쓰기와 달리 올리기 열쇠(JM-131)는 그대로 둔다: 앱이 답을 받지 못해 다시 보낸 같은 올리기를 알아보는 데 쓴다
         LoginMember member = appLoginReader.memberOf(request);
-        PostImageField.rejectIfMissing(form.getImage() , bindingResult);
+        PostImageField.rejectIfMissing(form.photos() , bindingResult);
         if(member == null){
             // 닉네임과 비밀번호 칸의 규칙 (PostCreateForm.Guest). SpringValidatorAdapter: 검사 결과를 BindingResult에 담아 주는 어댑터
             new SpringValidatorAdapter(validator).validate(form , bindingResult , PostCreateForm.Guest.class);

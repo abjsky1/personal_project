@@ -17,6 +17,9 @@
 	<c:if test="${post.privatePost}"><span class="card-private">나만 보기</span></c:if>
 	<%-- 끼니 (JM-51, 회원의 글): 사진 왼쪽 아래에 작게. 공개 값이라 피드와 검색에도 나온다. 비회원의 글은 없다 --%>
 	<c:if test="${not empty post.meal}"><span class="card-meal">${post.meal.label}</span></c:if>
+	<%-- 사진 여러 장 (JM-56): 사진 오른쪽 아래에 장수. 카드에는 첫 장만 나오고, 글을 열면 넘겨 보며 모두 본다.
+	     사진을 가린 글은 적지 않는다 (사진 자리에 안내 글자가 있다) --%>
+	<c:if test="${post.photoCount > 1 and not post.photoHeld}"><span class="card-photos">${post.photoCount}장</span></c:if>
 	<c:choose>
 		<c:when test="${post.photoHeld}"><span class="photo-held card-held">관리자가 사진을 검토 중입니다</span></c:when>
 		<c:when test="${empty post.smallThumbnailUrl}"><img src="${post.thumbnailUrl}" alt="음식 사진" loading="lazy"></c:when>

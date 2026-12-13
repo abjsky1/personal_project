@@ -44,8 +44,10 @@ import backend.body.model.repository.BodySheetReadRepository;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.image.ImageStorage;
+import backend.post.model.entity.PostPhoto;
 import backend.post.model.entity.PostStatus;
 import backend.post.model.entity.PostVisibility;
+import backend.post.model.repository.PostPhotoRepository;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -85,6 +87,8 @@ public class FoodAnalysisService {
     private final FoodAnalysisRepository foodAnalysisRepository;
     private final FoodAnalyzer foodAnalyzer;
     private final ImageStorage imageStorage;
+    // 글의 둘째 장부터의 사진 (JM-56). 분석과 직접 적기는 글의 사진 모두를 AI에게 보낸다
+    private final PostPhotoRepository postPhotoRepository;
     private final JsonMapper jsonMapper;
     // 분석의 답에 함께 온 태그를 저장한다 (JM-83)
     private final PostTagService postTagService;
@@ -97,6 +101,7 @@ public class FoodAnalysisService {
             FoodAnalysisRepository foodAnalysisRepository ,
             FoodAnalyzer foodAnalyzer ,
             ImageStorage imageStorage ,
+            PostPhotoRepository postPhotoRepository ,
             JsonMapper jsonMapper ,
             PostTagService postTagService ,
             BodySheetReadRepository bodySheetReadRepository ,
@@ -104,6 +109,7 @@ public class FoodAnalysisService {
         this.foodAnalysisRepository = foodAnalysisRepository;
         this.foodAnalyzer = foodAnalyzer;
         this.imageStorage = imageStorage;
+        this.postPhotoRepository = postPhotoRepository;
         this.jsonMapper = jsonMapper;
         this.postTagService = postTagService;
         this.bodySheetReadRepository = bodySheetReadRepository;
@@ -145,14 +151,17 @@ public class FoodAnalysisService {
 
         long startedAt = System.currentTimeMillis();
         try{
-            byte[] jpeg = imageStorage.load(imageKey).orElseThrow(() -> new FoodAnalysisException("IMAGE_NOT_FOUND"));
+            List<byte[]> photos = loadPhotos(postId , imageKey);
+            if(photos == null){
+                throw new FoodAnalysisException("IMAGE_NOT_FOUND");
+            }
             if(analysis.getConfirmMode() == ConfirmMode.USER){
                 // "내가 보고 확정"으로 올린 글: 음식마다 후보를 받는다 (JM-74)
-                FoodCandidatesResponse response = foodAnalyzer.analyzeCandidates(jpeg);
+                FoodCandidatesResponse response = foodAnalyzer.analyzeCandidates(photos);
                 saveCandidates(postId , analysis , response , System.currentTimeMillis() - startedAt , claim);
             }
             else{
-                FoodAnalyzerResponse response = foodAnalyzer.analyze(jpeg);
+                FoodAnalyzerResponse response = foodAnalyzer.analyze(photos);
                 saveResult(postId , analysis , response , System.currentTimeMillis() - startedAt , claim);
             }
         }catch(FoodAnalysisException e){
@@ -534,8 +543,8 @@ public class FoodAnalysisService {
             log.warn("Daily analysis limit reached, typed estimate skipped: postId={}, limit={}" , postId , dailyLimit);
             throw new BusinessException(ErrorCode.TYPED_AI_UNAVAILABLE);
         }
-        byte[] jpeg = imageStorage.load(imageKey).orElse(null);
-        if(jpeg == null){
+        List<byte[]> photos = loadPhotos(postId , imageKey);
+        if(photos == null){
             log.warn("Typed estimate image not found: postId={}" , postId);
             throw new BusinessException(ErrorCode.TYPED_AI_UNAVAILABLE);
         }
@@ -548,7 +557,7 @@ public class FoodAnalysisService {
         long startedAt = System.currentTimeMillis();
         TypedEstimatesResponse response;
         try{
-            response = foodAnalyzer.estimateTyped(jpeg , names);
+            response = foodAnalyzer.estimateTyped(photos , names);
         }catch(FoodAnalysisException e){
             long latencyMs = System.currentTimeMillis() - startedAt;
             if(gotNoAnswer(e)){
@@ -581,6 +590,25 @@ public class FoodAnalysisService {
             throw new BusinessException(ErrorCode.TYPED_NOT_FOOD);
         }
         return estimates;
+    }
+
+    // 글의 사진 모두를 올린 차례대로 읽는다 (JM-56): 첫 장(imageKey, 글의 큰 사진)과 둘째 장부터(사진 표). 한 장인 글이면 한 장짜리 목록
+    // 한 장이라도 저장소에 없으면 null (분석은 IMAGE_NOT_FOUND, 직접 적기는 AI를 부를 수 없다고 답한다)
+    private List<byte[]> loadPhotos(Long postId , String imageKey){
+        List<String> keys = new ArrayList<>();
+        keys.add(imageKey);
+        for(PostPhoto extra : postPhotoRepository.findByPostIdOrderBySeq(postId)){
+            keys.add(extra.getImageKey());
+        }
+        List<byte[]> photos = new ArrayList<>();
+        for(String key : keys){
+            byte[] jpeg = imageStorage.load(key).orElse(null);
+            if(jpeg == null){
+                return null;
+            }
+            photos.add(jpeg);
+        }
+        return photos;
     }
 
     // AI에게서 답을 받지 못한 실패인지 (FoodAnalysisException.isNoAnswer. 태그 채우기도 같은 기준을 쓴다)

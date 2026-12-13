@@ -1,5 +1,8 @@
 package backend.post.model.dto;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.springframework.web.multipart.MultipartFile;
 
 import backend.analysis.model.entity.ConfirmMode;
@@ -53,7 +56,9 @@ public class PostCreateForm {
     private String memo;
 
     // MultipartFile: form으로 올린 파일. 파일이 있는지, 형식이 맞는지는 Controller에서 직접 검사한다.
-    private MultipartFile image;
+    // 사진 여러 장 (JM-56): 한 글에 4장까지(PostPhoto.MAX_PER_POST). 웹은 사진 칸 하나에서 여러 장을 고르고(multiple), 앱은 지금 한 장을 보낸다.
+    // 같은 이름(image)의 파일이 여럿 오면 모두, 하나만 오면 한 장짜리 목록으로 Spring이 채운다 → 앱의 글 올리기 API는 그대로 돈다
+    private List<MultipartFile> image = new ArrayList<>();
 
     // 위치, 촬영 시각 제공 동의 (체크박스). 기본값 false = 동의하지 않음
     private boolean locationConsent;
@@ -94,12 +99,20 @@ public class PostCreateForm {
         this.memo = FormText.oneCharLineBreaks(memo);
     }
 
-    public MultipartFile getImage(){
+    public List<MultipartFile> getImage(){
         return image;
     }
 
-    public void setImage(MultipartFile image){
+    public void setImage(List<MultipartFile> image){
         this.image = image;
+    }
+
+    // 고른 사진들, 고른 차례대로. 빈 파일은 뺀다: 웹에서 사진을 고르지 않고 보내면 브라우저가 이름 없는 빈 파일 하나를 보낸다
+    public List<MultipartFile> photos(){
+        if(image == null){
+            return List.of();
+        }
+        return image.stream().filter(file -> file != null && !file.isEmpty()).toList();
     }
 
     public PostVisibility getVisibility(){

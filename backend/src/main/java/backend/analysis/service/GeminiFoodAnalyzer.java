@@ -1,5 +1,6 @@
 package backend.analysis.service;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
@@ -67,6 +68,24 @@ public class GeminiFoodAnalyzer implements FoodAnalyzer {
             - confidence: 추정의 확신 정도 (LOW / MEDIUM / HIGH)
             - comment: 어떻게 추정했는지 한국어 한 문장
             """ + TAG_RULES;
+
+    // 사진이 여러 장인 글 (JM-56): 분석과 후보의 지시문 앞에 붙인다. 한 장이면 붙이지 않는다 (예전과 같은 지시문, 같은 토큰)
+    // 여러 장을 한 끼로 보고 답 하나를 받는다. 같은 음식을 두 번 세지 않게 한다.
+    // isFood: 음식 사진이 한 장이라도 있으면 음식이다 (메뉴판, 가게 사진이 섞여도 칼로리를 낸다).
+    //   다만 불쾌감을 주는 사진이 한 장이라도 있으면 false다 → 글의 사진 모두를 가리고 운영자가 검토한다 (Post.isPhotoHeld, JM-80)
+    private static final String MULTI_PHOTO_RULES = """
+            사진이 여러 장입니다. 모두 한 끼를 여러 장에 나눠 찍은 사진입니다. 모든 사진을 함께 보고 한 끼에 대한 답 하나를 냅니다.
+            - 같은 음식이 여러 장에 보이면(다른 각도, 가까이 찍은 사진) 한 번만 셉니다. 서로 다른 음식이면 각각 셉니다.
+            - 실제 음식이나 음료를 찍은 사진이 한 장이라도 있으면 isFood=true입니다. 메뉴판이나 가게처럼 음식이 아닌 사진이 섞여 있어도 그렇습니다.
+            - 다만 아래의 혐오감이나 불쾌감을 줄 수 있는 사진이 한 장이라도 있으면 isFood=false입니다.
+
+            """;
+
+    // 직접 적기의 지시문 앞에 붙이는 여러 장의 규칙 (JM-56). 이 지시문의 isFood는 적은 글자가 음식 이름인지라서, 위의 isFood 규칙은 붙이지 않는다
+    private static final String MULTI_PHOTO_TYPED_RULES = """
+            사진이 여러 장입니다. 모두 한 끼를 여러 장에 나눠 찍은 사진입니다. matchesPhoto는 모든 사진을 함께 보고 정합니다.
+
+            """;
 
     // 지난 글의 태그를 채울 때의 지시문 (JM-83, PostTagFiller). 이미 분석이 끝난 음식 사진이라 태그만 묻는다 (답이 짧아 빠르고 토큰이 적다)
     private static final String CLASSIFY_PROMPT = """
@@ -208,8 +227,8 @@ public class GeminiFoodAnalyzer implements FoodAnalyzer {
     }
 
     @Override
-    public FoodAnalyzerResponse analyze(byte[] jpeg){
-        JsonNode root = ask(PROMPT , RESPONSE_SCHEMA , jpeg);
+    public FoodAnalyzerResponse analyze(List<byte[]> photos){
+        JsonNode root = ask(forPhotos(PROMPT , photos) , RESPONSE_SCHEMA , photos);
         return new FoodAnalyzerResponse(
                 parse(answerOf(root) , FoodAnalysisResult.class) ,
                 model ,
@@ -218,8 +237,8 @@ public class GeminiFoodAnalyzer implements FoodAnalyzer {
     }
 
     @Override
-    public FoodCandidatesResponse analyzeCandidates(byte[] jpeg){
-        JsonNode root = ask(CANDIDATES_PROMPT , CANDIDATES_SCHEMA , jpeg);
+    public FoodCandidatesResponse analyzeCandidates(List<byte[]> photos){
+        JsonNode root = ask(forPhotos(CANDIDATES_PROMPT , photos) , CANDIDATES_SCHEMA , photos);
         return new FoodCandidatesResponse(
                 parse(answerOf(root) , FoodCandidates.class) ,
                 model ,
@@ -228,8 +247,9 @@ public class GeminiFoodAnalyzer implements FoodAnalyzer {
     }
 
     @Override
-    public TypedEstimatesResponse estimateTyped(byte[] jpeg , List<String> names){
-        JsonNode root = ask(typedPrompt(names) , TYPED_SCHEMA , jpeg);
+    public TypedEstimatesResponse estimateTyped(List<byte[]> photos , List<String> names){
+        String prompt = photos.size() > 1 ? MULTI_PHOTO_TYPED_RULES + typedPrompt(names) : typedPrompt(names);
+        JsonNode root = ask(prompt , TYPED_SCHEMA , photos);
         return new TypedEstimatesResponse(
                 parse(answerOf(root) , TypedEstimates.class) ,
                 model ,
@@ -239,7 +259,7 @@ public class GeminiFoodAnalyzer implements FoodAnalyzer {
 
     @Override
     public FoodTagsResponse classify(byte[] jpeg){
-        JsonNode root = ask(CLASSIFY_PROMPT , TAGS_SCHEMA , jpeg);
+        JsonNode root = ask(CLASSIFY_PROMPT , TAGS_SCHEMA , List.of(jpeg));
         return new FoodTagsResponse(
                 parse(answerOf(root) , FoodTags.class) ,
                 model ,
@@ -257,6 +277,11 @@ public class GeminiFoodAnalyzer implements FoodAnalyzer {
         return Arrays.stream(FoodTag.values()).filter(tag -> tag.getGroup() == group).map(FoodTag::getCode).toList();
     }
 
+    // 사진이 여러 장이면 분석과 후보의 지시문 앞에 여러 장의 규칙을 붙인다 (JM-56). 한 장이면 지시문 그대로
+    private static String forPhotos(String prompt , List<byte[]> photos){
+        return photos.size() > 1 ? MULTI_PHOTO_RULES + prompt : prompt;
+    }
+
     // 직접 적은 음식용 지시문 뒤에, 적은 이름을 번호를 붙여 한 줄씩 덧붙인다. 예: "1. 마라샹궈"
     // 이름은 FoodAnalysisService가 줄바꿈을 없애고 길이를 줄여서 넘긴다 (한 줄에 이름 하나가 지켜진다).
     private String typedPrompt(List<String> names){
@@ -268,12 +293,12 @@ public class GeminiFoodAnalyzer implements FoodAnalyzer {
     }
 
     // 지시문과 사진을 보내고 Gemini의 응답 전체를 돌려준다. 네 호출(분석, 후보, 직접 적기, 태그)이 함께 쓴다.
-    private JsonNode ask(String prompt , Map<String,Object> schema , byte[] jpeg){
+    private JsonNode ask(String prompt , Map<String,Object> schema , List<byte[]> photos){
         // 키가 없으면(CI, 테스트) 보내 봤자 거절당하므로 바로 실패로 처리한다.
         if(apiKey.isBlank()){
             throw new FoodAnalysisException("NO_API_KEY");
         }
-        return readJson(call(prompt , schema , jpeg));
+        return readJson(call(prompt , schema , photos));
     }
 
     // 응답의 바깥 껍데기는 Google이 정한 모양이다. 필요한 값만 꺼내면 돼서 JsonNode로 읽는다.
@@ -290,14 +315,14 @@ public class GeminiFoodAnalyzer implements FoodAnalyzer {
         return text.asString();
     }
 
-    private String call(String prompt , Map<String,Object> schema , byte[] jpeg){
+    private String call(String prompt , Map<String,Object> schema , List<byte[]> photos){
         try{
             return restClient.post()
                     .uri("/models/{model}:generateContent" , model)
                     // 키는 주소(?key=)가 아니라 헤더로 보낸다. 주소는 로그나 에러 메시지에 남기 쉽다.
                     .header("x-goog-api-key" , apiKey)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(requestBody(prompt , schema , jpeg))
+                    .body(requestBody(prompt , schema , photos))
                     .retrieve()
                     .body(String.class);
         }catch(RestClientResponseException e){
@@ -310,13 +335,16 @@ public class GeminiFoodAnalyzer implements FoodAnalyzer {
     }
 
     // contents: 보낼 내용 (지시문 + 사진) / generationConfig: 답하는 방식
-    // 사진은 글자(Base64)로 바꿔서 JSON 안에 넣는다.
-    private Map<String,Object> requestBody(String prompt , Map<String,Object> schema , byte[] jpeg){
-        String base64 = Base64.getEncoder().encodeToString(jpeg);
+    // 사진은 글자(Base64)로 바꿔서 JSON 안에 넣는다. 여러 장이면 지시문 뒤에 올린 차례대로 한 장씩 붙인다 (JM-56)
+    private Map<String,Object> requestBody(String prompt , Map<String,Object> schema , List<byte[]> photos){
+        List<Map<String,Object>> parts = new ArrayList<>();
+        parts.add(Map.of("text" , prompt));
+        for(byte[] jpeg : photos){
+            String base64 = Base64.getEncoder().encodeToString(jpeg);
+            parts.add(Map.of("inline_data" , Map.of("mime_type" , "image/jpeg" , "data" , base64)));
+        }
         return Map.of(
-                "contents" , List.of(Map.of("parts" , List.of(
-                        Map.of("text" , prompt) ,
-                        Map.of("inline_data" , Map.of("mime_type" , "image/jpeg" , "data" , base64))))) ,
+                "contents" , List.of(Map.of("parts" , parts)) ,
                 "generationConfig" , Map.of(
                         "responseMimeType" , "application/json" ,
                         "responseSchema" , schema));

@@ -54,10 +54,12 @@ import backend.post.model.dto.SearchResult;
 import backend.post.model.entity.AppPostView;
 import backend.post.model.entity.Meal;
 import backend.post.model.entity.Post;
+import backend.post.model.entity.PostPhoto;
 import backend.post.model.entity.PostStatus;
 import backend.post.model.entity.PostVisibility;
 import backend.post.model.repository.AppPostViewRepository;
 import backend.post.model.repository.PostFilterQuery;
+import backend.post.model.repository.PostPhotoRepository;
 import backend.post.model.repository.PostRepository;
 import backend.post.model.vo.MealDay;
 import lombok.RequiredArgsConstructor;
@@ -85,6 +87,8 @@ public class PostService {
     private static final List<PostStatus> ARCHIVED = List.of(PostStatus.DELETED_BY_ADMIN , PostStatus.DELETED_BY_AUTHOR);
 
     private final PostRepository postRepository;
+    // 글의 둘째 장부터의 사진 (JM-56)
+    private final PostPhotoRepository postPhotoRepository;
     // 피드 필터로 글을 찾는다 (JM-83)
     private final PostFilterQuery postFilterQuery;
     private final PostLocationRepository postLocationRepository;
@@ -129,15 +133,23 @@ public class PostService {
         }
 
         // 사진 검사, 위치 읽기, 회전 보정, EXIF 제거, 크기 줄이기. 사진이 아니거나 너무 크면 BusinessException이 난다.
-        ProcessedImage image = imageProcessor.process(form.getImage());
+        // 사진 여러 장 (JM-56): 고른 차례대로 한 장씩 처리한다 (ImageProcessor가 한 번에 한 장만 펼친다).
+        // 모두 검사를 지난 뒤에 저장한다: 셋째 장이 사진이 아니면 앞의 두 장도 저장하지 않는다 (쓰이지 않는 파일이 남지 않게)
+        List<ProcessedImage> images = form.photos().stream().map(imageProcessor::process).toList();
+        ProcessedImage image = images.get(0);
 
-        // 큰 사진과 썸네일 둘(600, 400)을 저장하고, 파일 이름(key)을 받는다.
+        // 첫 장은 큰 사진과 썸네일 둘(600, 400)을 저장하고, 파일 이름(key)을 받는다.
         // (DB 저장이 실패하면 파일만 남을 수 있지만, 쓰이지 않는 파일일 뿐이라 MVP에서는 그대로 둔다)
         String imageKey = imageStorage.saveJpeg(image.main());
         String thumbnailKey = imageStorage.saveJpeg(image.thumbnail());
         String smallThumbnailKey = imageStorage.saveJpeg(image.smallThumbnail());
+        // 둘째 장부터는 큰 사진만 저장한다: 글 화면의 넘겨 보기에만 나온다 (피드 카드는 첫 장의 썸네일, PostPhoto)
+        List<String> extraImageKeys = images.subList(1 , images.size()).stream()
+                .map(extra -> imageStorage.saveJpeg(extra.main()))
+                .toList();
 
         // 위치, 촬영 시각은 사용자가 동의했을 때만 쓴다. 동의하지 않았으면 사진에 있었더라도 빈 값으로 취급한다.
+        // 여러 장이면 첫 장의 것을 쓴다 (JM-56). 둘째 장부터의 위치와 시각은 읽기만 하고 버린다 (EXIF는 모든 장에서 지운다)
         boolean consent = form.isLocationConsent();
         PhotoMetadata metadata = consent ? image.metadata() : PhotoMetadata.EMPTY;
 
@@ -173,6 +185,7 @@ public class PostService {
                 post.addSmallThumbnail(smallThumbnailKey);
                 post.addUploadKey(uploadKey);
                 Post saved = postRepository.save(post);
+                savePhotos(saved.getId() , extraImageKeys);
                 saveLocation(saved , consent , metadata);
                 foodAnalysisRepository.save(new FoodAnalysis(saved , confirmMode));
                 return saved.getId();
@@ -230,6 +243,13 @@ public class PostService {
             return null;
         }
         return postRepository.findIdByUploadKey(uploadKey).orElse(null);
+    }
+
+    // 둘째 장부터의 사진 이름을 차례(2, 3, 4)와 함께 저장한다 (JM-56). 한 장이면 아무것도 하지 않는다
+    private void savePhotos(Long postId , List<String> extraImageKeys){
+        for(int i = 0; i < extraImageKeys.size(); i++){
+            postPhotoRepository.save(new PostPhoto(postId , i + 2 , extraImageKeys.get(i)));
+        }
     }
 
     // 분석 줄이 가득 차 있어도 글 올리기는 성공시킨다. 그 글은 PENDING으로 남았다가, 몇 분 뒤 PendingAnalysisRequeuer가 다시 줄에 넣는다 (JM-110, 기획서 6.1절)
@@ -376,11 +396,29 @@ public class PostService {
         Map<Long,FoodAnalysis> analyses = analysesOf(postIds);
         // 댓글 수도 글 20개 치를 쿼리 한 번으로 (댓글이 없는 글은 지도에 없으므로 0으로 본다)
         Map<Long,Long> commentCounts = commentService.countByPostIds(postIds);
+        // 둘째 장부터의 사진도 쿼리 한 번으로 (JM-56, 카드의 사진 수). 한 장인 글은 지도에 없으므로 빈 목록으로 본다
+        Map<Long,List<String>> extraImageKeys = extraImageKeysOf(postIds);
 
         // stream().map(...).toList(): 목록의 Post 하나하나를 PostSummary로 바꿔 새 목록을 만든다.
         return pagePosts.stream()
-                .map(post -> PostSummary.from(post , analyses.get(post.getId()) , commentCounts.getOrDefault(post.getId() , 0L)))
+                .map(post -> PostSummary.from(post , analyses.get(post.getId()) , commentCounts.getOrDefault(post.getId() , 0L) ,
+                        extraImageKeys.getOrDefault(post.getId() , List.of())))
                 .toList();
+    }
+
+    // 한 글의 둘째 장부터의 사진 이름, 차례대로 (JM-56). 한 장인 글이면 빈 목록
+    private List<String> extraImageKeysOf(Long postId){
+        return postPhotoRepository.findByPostIdOrderBySeq(postId).stream().map(PostPhoto::getImageKey).toList();
+    }
+
+    // 여러 글의 둘째 장부터의 사진 이름을 "글 번호 → 차례대로의 이름 목록" 지도로 (JM-56). 글이 없으면 묻지 않는다
+    // groupingBy: 글 번호가 같은 줄끼리 모은다. 읽은 차례(글 번호, 차례 순)가 목록 안에서 그대로 지켜진다
+    private Map<Long,List<String>> extraImageKeysOf(List<Long> postIds){
+        if(postIds.isEmpty()){
+            return Map.of();
+        }
+        return postPhotoRepository.findByPostIdInOrderByPostIdAscSeqAsc(postIds).stream()
+                .collect(Collectors.groupingBy(PostPhoto::getPostId , Collectors.mapping(PostPhoto::getImageKey , Collectors.toList())));
     }
 
     // 이번 화면의 글들의 분석 기록을 한 번에 읽어 온다. 글마다 따로 읽으면 글 20개에 쿼리가 20번 더 나간다 (N+1 문제).
@@ -412,7 +450,8 @@ public class PostService {
             postRepository.incrementViewCount(id , PostStatus.ACTIVE);
         }
         // 분석 기록도 넘겨서 사진을 가릴 글인지(JM-80) 정한다. 화면의 분석 결과 칸은 Controller가 따로 받는다
-        return PostSummary.from(findVisiblePost(id , viewerId) , foodAnalysisRepository.findById(id).orElse(null) , 0);
+        // 둘째 장부터의 사진(JM-56)은 글 화면의 넘겨 보기에 쓴다
+        return PostSummary.from(findVisiblePost(id , viewerId) , foodAnalysisRepository.findById(id).orElse(null) , 0 , extraImageKeysOf(id));
     }
 
     // ---- 앱 (JM-90, 기획서 19.2, 19.3) ----
@@ -472,7 +511,7 @@ public class PostService {
     // 로그인한 회원에게는 자기의 나만 보기 글도 주고, 자기 글이면 mine이 true다 (앱이 고치기 칸을 비밀번호 없이 보인다)
     @Transactional(readOnly = true)
     public AppPostDetail getAppDetail(Long id , Long viewerId){
-        return AppPostDetail.from(findVisiblePost(id , viewerId) , foodAnalysisService.getView(id) , viewerId);
+        return AppPostDetail.from(findVisiblePost(id , viewerId) , foodAnalysisService.getView(id) , viewerId , extraImageKeysOf(id));
     }
 
     // 앱에서 글 상세를 한 번 연 기록을 한 줄 남긴다 (app_post_views). 없거나 지운 글이면 POST_NOT_FOUND (404)
@@ -668,7 +707,8 @@ public class PostService {
     }
 
     // 완전 삭제: 지운 글(운영자가 지운 글, 작성자가 지운 글 모두)을 DB와 사진 저장소에서 아예 지운다. 되돌릴 수 없다. 운영자 행동이라 로그에 남긴다.
-    // 지우는 것: 태그, 댓글과 답글, 위치, AI 분석 기록, 글 줄, 사진 파일 셋(큰 사진, 썸네일 600, 작은 썸네일 400)
+    // 지우는 것: 태그, 댓글과 답글, 위치, AI 분석 기록, 글 줄, 사진 파일 셋(큰 사진, 썸네일 600, 작은 썸네일 400),
+    //   둘째 장부터의 사진 줄과 그 큰 사진 파일 (JM-56)
     // 남기는 것: 조회 기록(page_views, app_post_views). 글 번호와 시각뿐인 통계 숫자라 남긴다
     // 순서: 글과 분석 기록을 잠그고 → AI 일이 돌고 있으면 멈추고 → DB의 줄을 지우고 → 사진 파일을 지운다. 모두 한 트랜잭션이다.
     // - DB를 먼저 지우는 이유: 줄을 지우다 실패하면(예상하지 못한 외래 키 등) 사진은 아직 그대로라 아무것도 바뀌지 않는다
@@ -685,23 +725,29 @@ public class PostService {
         postTagRepository.deleteByPostId(id);
         int comments = commentService.purgeAllOfPost(id);
         postLocationRepository.purgeByPostId(id);
+        // 둘째 장부터의 사진 이름은 줄을 지우기 전에 읽어 둔다 (파일은 아래 deletePhotos가 DB를 다 지운 뒤에 지운다)
+        List<String> extraImageKeys = extraImageKeysOf(id);
+        postPhotoRepository.purgeByPostId(id);
         foodAnalysisRepository.purgeByPostId(id);
         if(postRepository.purgeDeleted(id , PostStatus.ACTIVE) == 0){
             // 글을 잠근 뒤라 일어나지 않아야 한다. 그래도 글이 되살아났거나 없어졌으면 예외로 위의 지우기까지 모두 되돌린다
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
         }
-        deletePhotos(post);
+        deletePhotos(post , extraImageKeys);
         log.info("Admin purged post: postId={}, status={}, comments={}" , id , post.getStatus() , comments);
     }
 
-    // 완전 삭제할 글의 사진 파일 셋을 지운다. 하나라도 지우지 못하면 PHOTO_DELETE_FAILED (트랜잭션이 되돌아간다).
+    // 완전 삭제할 글의 사진 파일 셋과 둘째 장부터의 큰 사진(JM-56)을 지운다. 하나라도 지우지 못하면 PHOTO_DELETE_FAILED (트랜잭션이 되돌아간다).
     // 에러로 남긴다: 대개 서버의 S3 권한 문제라 운영자가 알아야 한다 (에러 경보 메일이 간다)
-    private void deletePhotos(Post post){
+    private void deletePhotos(Post post , List<String> extraImageKeys){
         try{
             imageStorage.delete(post.getImageKey());
             imageStorage.delete(post.getThumbnailKey());
             if(post.getSmallThumbnailKey() != null){
                 imageStorage.delete(post.getSmallThumbnailKey());
+            }
+            for(String extraImageKey : extraImageKeys){
+                imageStorage.delete(extraImageKey);
             }
         }catch(RuntimeException e){
             log.error("Photo delete failed, purge rolled back: postId={}" , post.getId() , e);

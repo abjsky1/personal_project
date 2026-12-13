@@ -222,7 +222,7 @@ class PostApiTest {
 
         DocumentContext detail = json(get("/api/posts/" + held.getId()));
         Map<String,Object> root = detail.read("$");
-        assertThat(root).containsEntry("imagePath" , null).containsEntry("photoHeld" , true);
+        assertThat(root).containsEntry("imagePath" , null).containsEntry("imagePaths" , List.of()).containsEntry("photoHeld" , true);
         assertThat(detail.read("$.analysis.status" , String.class)).isEqualTo("NOT_FOOD");
     }
 
@@ -248,11 +248,13 @@ class PostApiTest {
 
         Map<String,Object> root = detail.read("$");
         // 보내는 값은 이것뿐이다 (비밀번호 해시, 위치, 촬영 시각은 없다)
-        assertThat(root).containsOnlyKeys("id" , "nickname" , "memo" , "imagePath" , "photoHeld" , "createdAt" , "viewCount" , "likeCount" ,
+        assertThat(root).containsOnlyKeys("id" , "nickname" , "memo" , "imagePath" , "imagePaths" , "photoHeld" , "createdAt" , "viewCount" , "likeCount" ,
                 "passwordPost" , "mine" , "mealLabel" , "privatePost" , "meal" , "eatenOn" , "analysis");
         assertThat(root).containsEntry("nickname" , "앱시험")
                 .containsEntry("memo" , "앱으로 보는 글")
                 .containsEntry("imagePath" , "/images/" + post.getImageKey())
+                // 사진이 한 장인 글은 한 장짜리 목록 (JM-56)
+                .containsEntry("imagePaths" , List.of("/images/" + post.getImageKey()))
                 .containsEntry("photoHeld" , false)
                 .containsEntry("viewCount" , 0)
                 .containsEntry("likeCount" , 0)

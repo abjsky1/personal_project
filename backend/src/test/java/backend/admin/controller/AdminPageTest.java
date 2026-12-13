@@ -56,7 +56,9 @@ import backend.post.model.dto.ArchivedPost;
 import backend.post.model.dto.FeedPage;
 import backend.post.model.dto.PostSummary;
 import backend.post.model.entity.Post;
+import backend.post.model.entity.PostPhoto;
 import backend.post.model.entity.PostStatus;
+import backend.post.model.repository.PostPhotoRepository;
 import backend.post.model.repository.PostRepository;
 import backend.stats.model.dto.AdminStatsResponse;
 import backend.visit.web.PageFlowInterceptor;
@@ -108,6 +110,9 @@ class AdminPageTest {
 
     @Autowired
     private PostTagRepository postTagRepository;
+
+    @Autowired
+    private PostPhotoRepository postPhotoRepository;
 
     @Autowired
     private EntityManager entityManager;
@@ -426,6 +431,7 @@ class AdminPageTest {
     }
 
     // 완전 삭제: 지운 글(여기서는 작성자가 지운 글)을 사진 파일 셋과 댓글, 답글, 태그, 위치, AI 기록까지 지운다. CSRF 값이 있어야 한다
+    // 둘째 장부터의 사진(JM-56)도 줄과 파일을 함께 지운다
     @Test
     void 완전_삭제는_사진_파일과_댓글_태그_위치_AI_기록까지_지운다_CSRF_값이_없으면_막힌다() throws Exception{
         MockHttpSession session = loggedIn("10.2.0.34");
@@ -433,8 +439,10 @@ class AdminPageTest {
         String imageKey = imageStorage.saveJpeg(TestImages.jpeg(30 , 30));
         String thumbnailKey = imageStorage.saveJpeg(TestImages.jpeg(20 , 20));
         String smallKey = imageStorage.saveJpeg(TestImages.jpeg(10 , 10));
+        String secondKey = imageStorage.saveJpeg(TestImages.jpeg(40 , 30));
         Post post = postRepository.save(new Post("완전삭제시험" , passwordEncoder.encode("1234") , "메모" , imageKey , thumbnailKey , null));
         post.addSmallThumbnail(smallKey);
+        postPhotoRepository.save(new PostPhoto(post.getId() , 2 , secondKey));
         foodAnalysisRepository.save(notFood(post));
         postLocationRepository.save(new PostLocation(post , GeoPoint.of(37.566535 , 126.977969) , Instant.now()));
         Comment comment = commentRepository.save(new Comment(post.getId() , "댓글러" , passwordEncoder.encode("1234") , "댓글"));
@@ -463,6 +471,8 @@ class AdminPageTest {
         assertThat(imageStorage.load(imageKey)).isEmpty();
         assertThat(imageStorage.load(thumbnailKey)).isEmpty();
         assertThat(imageStorage.load(smallKey)).isEmpty();
+        assertThat(postPhotoRepository.findByPostIdOrderBySeq(id)).isEmpty();
+        assertThat(imageStorage.load(secondKey)).isEmpty();
         mockMvc.perform(get("/admin/images/" + imageKey).session(session)).andExpect(status().isNotFound());
 
         // 다시 누르면(이미 없는 글) 알림으로 알려 준다

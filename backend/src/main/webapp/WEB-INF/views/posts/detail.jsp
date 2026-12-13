@@ -26,8 +26,23 @@
 	<div class="detail">
 		<%-- ${post}: Controller가 Model에 넣은 글 하나 --%>
 		<%-- 사진 검토 (JM-80): AI가 음식이 아니라고 본 글은 운영자가 올리기 전까지 사진 대신 안내를 보여 준다 (목록과 같다) --%>
+		<%-- 사진 여러 장 (JM-56): 가로로 넘겨 본다 (app.css의 .photo-slider). 휴대폰은 손가락으로 밀고, PC는 양옆의 화살표를 누른다.
+		     사진을 가린 글은 모든 장을 가린다 (AI가 모든 장을 함께 보고 정했다). 한 장인 글은 예전과 똑같다 --%>
 		<c:choose>
 			<c:when test="${post.photoHeld}"><div class="photo-held detail-held">관리자가 사진을 검토 중입니다</div></c:when>
+			<c:when test="${post.photoCount > 1}">
+				<div class="photo-slider" id="photo-slider">
+					<div class="photo-track" id="photo-track">
+						<%-- 둘째 장부터는 넘길 때 불러온다 (loading="lazy"). varStatus.count: 1부터 세는 차례 --%>
+						<c:forEach var="photoUrl" items="${post.photoUrls}" varStatus="photo">
+							<img src="${photoUrl}" alt="음식 사진 ${photo.count}/${post.photoCount}"<c:if test="${photo.count > 1}"> loading="lazy"</c:if>>
+						</c:forEach>
+					</div>
+					<p class="photo-now"><span id="photo-now">1</span> / ${post.photoCount}</p>
+					<button type="button" class="photo-prev" id="photo-prev" aria-label="이전 사진" hidden>‹</button>
+					<button type="button" class="photo-next" id="photo-next" aria-label="다음 사진">›</button>
+				</div>
+			</c:when>
 			<c:otherwise><img src="${post.imageUrl}" alt="음식 사진"></c:otherwise>
 		</c:choose>
 
@@ -657,6 +672,62 @@
 		});
 	});
 </script>
+
+<%-- 사진 넘겨 보기 (JM-56): 사진이 여러 장이고 가리지 않은 글에만 있다 --%>
+<c:if test="${post.photoCount > 1 and not post.photoHeld}">
+<script>
+	// 지금 보이는 사진의 차례를 "1 / 3"에 적고, 처음 사진에서는 이전 화살표를, 마지막 사진에서는 다음 화살표를 숨긴다.
+	// 넘기는 것은 브라우저가 한다 (app.css의 scroll-snap). 여기서는 화살표를 누르면 한 장만큼 옮기고, 옮겨진 자리를 읽기만 한다.
+	// 중괄호로 묶는다: 이 화면의 다른 script와 이름(const)이 겹치지 않게 (중괄호 안의 const는 그 안에서만 보인다)
+	{
+		const track = document.getElementById('photo-track');
+		const now = document.getElementById('photo-now');
+		const prev = document.getElementById('photo-prev');
+		const next = document.getElementById('photo-next');
+		const count = track.children.length;
+
+		// 지금 사진의 차례 (0부터): 넘긴 거리를 한 장의 폭으로 나눠 반올림한다
+		// 함수도 const로 둔다: 중괄호 안의 function 선언은 옛 규칙 때문에 화면 전체의 이름이 된다
+		const currentPhoto = function(){
+			return Math.round(track.scrollLeft / track.clientWidth);
+		};
+
+		const showCurrent = function(){
+			const index = currentPhoto();
+			now.textContent = index + 1;
+			prev.hidden = index === 0;
+			next.hidden = index === count - 1;
+		};
+
+		// 화살표로 가는 중인 사진의 차례. 부드럽게 넘어가는 동안 또 누르면 지금 자리 대신 여기서 한 장 더 간다
+		// (지금 자리로 세면 빠르게 두 번 눌러도 한 장만 넘어간다). 넘기기가 멈추고 0.2초 뒤에 비운다: 손가락으로 민 뒤에는 그 자리부터 센다
+		let target = null;
+		let settle = null;
+
+		// step: 다음은 1, 이전은 -1. 처음과 마지막 사진을 넘어가지 않는다
+		const go = function(step){
+			const from = target === null ? currentPhoto() : target;
+			target = Math.min(Math.max(from + step , 0) , count - 1);
+			track.scrollTo({left: target * track.clientWidth, behavior: 'smooth'});
+		};
+
+		// scroll: 넘기는 동안 여러 번 불린다. 글자와 화살표만 바꾸므로 가볍다
+		track.addEventListener('scroll', function(){
+			showCurrent();
+			clearTimeout(settle);
+			settle = setTimeout(function(){
+				target = null;
+			} , 200);
+		});
+		prev.addEventListener('click', function(){
+			go(-1);
+		});
+		next.addEventListener('click', function(){
+			go(1);
+		});
+	}
+</script>
+</c:if>
 
 <%-- 분석 중일 때만 실행한다. 분석이 끝났는지 2초마다 서버에 물어보고(폴링), 끝나면 화면을 새로 열어 결과를 보여 준다. --%>
 <%-- 결과를 JavaScript로 다시 그리지 않고 새로 여는 이유: 결과 화면을 위 JSP 한 곳에서만 관리하려고 --%>

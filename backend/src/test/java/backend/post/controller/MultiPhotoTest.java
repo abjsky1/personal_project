@@ -1,0 +1,162 @@
+package backend.post.controller;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.model;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import javax.imageio.ImageIO;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.domain.Sort;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.jayway.jsonpath.DocumentContext;
+import com.jayway.jsonpath.JsonPath;
+
+import backend.image.TestImages;
+import backend.post.model.dto.FeedPage;
+import backend.post.model.dto.PostSummary;
+import backend.post.model.entity.Post;
+import backend.post.model.entity.PostPhoto;
+import backend.post.model.repository.PostPhotoRepository;
+import backend.post.model.repository.PostRepository;
+
+// 사진 여러 장 (JM-56): 한 글에 4장까지 올리고, 피드 카드에는 장수, 글 화면과 앱 상세에는 모든 장의 주소가 가는지 본다
+// 웹 글쓰기와 앱의 글 올리기 API는 같은 칸 이름(image)으로 여러 장을 보낸다
+// @Transactional: 테스트마다 DB에 저장한 내용을 되돌린다
+// @TestPropertySource: 올린 사진은 build/test-uploads/에 저장하고, 업로드 횟수 제한은 넉넉하게 푼다 (PostControllerTest와 같다)
+@SpringBootTest
+@AutoConfigureMockMvc
+@Transactional
+@TestPropertySource(properties = {
+        "app.upload-dir=build/test-uploads",
+        "app.rate-limit.upload-per-browser-per-minute=1000",
+        "app.rate-limit.upload-per-browser-per-day=1000",
+        "app.rate-limit.upload-per-ip-per-day=1000",
+        "app.rate-limit.upload-total-per-day=1000000"})
+class MultiPhotoTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private PostRepository postRepository;
+
+    @Autowired
+    private PostPhotoRepository postPhotoRepository;
+
+    @Test
+    void 사진_세_장을_올리면_첫_장은_글에_둘째_장부터는_차례대로_저장된다() throws Exception{
+        // 크기가 서로 다른 사진 셋: 저장된 파일의 폭으로 차례가 지켜졌는지 본다 (큰 사진은 원본 크기 그대로다, 1280보다 작아서)
+        mockMvc.perform(multipart("/posts").file(photo(300 , 200)).file(photo(320 , 200)).file(photo(340 , 200))
+                .param("nickname" , "여러장러")
+                .param("password" , "1234"))
+                .andExpect(status().is3xxRedirection());
+
+        Post saved = latestPost();
+        assertThat(widthOf(saved.getImageKey())).isEqualTo(300);
+        List<PostPhoto> extras = postPhotoRepository.findByPostIdOrderBySeq(saved.getId());
+        assertThat(extras).extracting(PostPhoto::getSeq).containsExactly(2 , 3);
+        assertThat(widthOf(extras.get(0).getImageKey())).isEqualTo(320);
+        assertThat(widthOf(extras.get(1).getImageKey())).isEqualTo(340);
+    }
+
+    @Test
+    void 사진이_4장을_넘으면_저장하지_않고_글쓰기_화면의_사진_칸에_문구가_나온다() throws Exception{
+        long before = postRepository.count();
+
+        mockMvc.perform(multipart("/posts").file(photo(300 , 200)).file(photo(300 , 200)).file(photo(300 , 200))
+                .file(photo(300 , 200)).file(photo(300 , 200))
+                .param("nickname" , "여러장러")
+                .param("password" , "1234"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("posts/new"))
+                .andExpect(model().attributeHasFieldErrorCode("form" , "image" , "tooMany"));
+
+        assertThat(postRepository.count()).isEqualTo(before);
+    }
+
+    @Test
+    void 사진을_고르지_않고_보낸_빈_파일은_사진으로_세지_않는다() throws Exception{
+        // 브라우저는 사진 칸이 비어 있어도 이름 없는 빈 파일 하나를 보낸다
+        MockMultipartFile empty = new MockMultipartFile("image" , "" , "application/octet-stream" , new byte[0]);
+
+        mockMvc.perform(multipart("/posts").file(empty)
+                .param("nickname" , "여러장러")
+                .param("password" , "1234"))
+                .andExpect(view().name("posts/new"))
+                .andExpect(model().attributeHasFieldErrorCode("form" , "image" , "required"));
+    }
+
+    @Test
+    void 피드는_장수를_글_화면은_모든_장의_주소를_차례대로_넘긴다() throws Exception{
+        mockMvc.perform(multipart("/posts").file(photo(300 , 200)).file(photo(320 , 200))
+                .param("nickname" , "여러장러")
+                .param("password" , "1234"))
+                .andExpect(status().is3xxRedirection());
+        Post saved = latestPost();
+        String extraKey = postPhotoRepository.findByPostIdOrderBySeq(saved.getId()).get(0).getImageKey();
+
+        MvcResult feed = mockMvc.perform(get("/")).andExpect(status().isOk()).andReturn();
+        PostSummary card = ((FeedPage) feed.getModelAndView().getModel().get("feed")).posts().stream()
+                .filter(summary -> summary.id().equals(saved.getId())).findFirst().orElseThrow();
+        assertThat(card.photoCount()).isEqualTo(2);
+        assertThat(card.thumbnailUrl()).isEqualTo("/images/" + saved.getThumbnailKey());
+
+        MvcResult detail = mockMvc.perform(get("/posts/" + saved.getId())).andExpect(status().isOk()).andReturn();
+        PostSummary post = (PostSummary) detail.getModelAndView().getModel().get("post");
+        assertThat(post.photoUrls()).containsExactly("/images/" + saved.getImageKey() , "/images/" + extraKey);
+
+        // 둘째 장도 사진 주소로 열린다 (그 글이 보이는 동안. 지운 글과 가린 글은 PhotoVisibilityTest)
+        mockMvc.perform(get("/images/" + extraKey)).andExpect(status().isOk());
+    }
+
+    @Test
+    void 앱도_같은_칸_이름으로_여러_장을_올리고_앱_상세는_모든_장의_경로를_준다() throws Exception{
+        MockMultipartHttpServletRequestBuilder request = multipart("/api/posts");
+        request.file(photo(300 , 200)).file(photo(320 , 200));
+        request.param("nickname" , "앱여러장");
+        request.param("password" , "1234");
+        mockMvc.perform(request).andExpect(status().isCreated());
+        Post saved = latestPost();
+        String extraKey = postPhotoRepository.findByPostIdOrderBySeq(saved.getId()).get(0).getImageKey();
+
+        String body = mockMvc.perform(get("/api/posts/" + saved.getId())).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+        DocumentContext detail = JsonPath.parse(body);
+        assertThat(detail.read("$.imagePath" , String.class)).isEqualTo("/images/" + saved.getImageKey());
+        List<String> imagePaths = detail.read("$.imagePaths");
+        assertThat(imagePaths).containsExactly("/images/" + saved.getImageKey() , "/images/" + extraKey);
+    }
+
+    // 폭이 다른 진짜 JPEG. 서버가 파일 내용을 진짜 사진인지 검사하므로 코드로 만든 사진을 넣는다
+    private MockMultipartFile photo(int width , int height){
+        return new MockMultipartFile("image" , "food.jpg" , "image/jpeg" , TestImages.jpeg(width , height));
+    }
+
+    private Post latestPost(){
+        return postRepository.findAll(Sort.by(Sort.Direction.DESC , "id")).get(0);
+    }
+
+    // 저장된 큰 사진의 폭
+    private int widthOf(String imageKey) throws Exception{
+        assertThat(Files.exists(Path.of("build/test-uploads" , imageKey))).isTrue();
+        return ImageIO.read(Path.of("build/test-uploads" , imageKey).toFile()).getWidth();
+    }
+}

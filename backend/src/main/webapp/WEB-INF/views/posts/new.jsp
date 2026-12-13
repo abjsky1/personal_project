@@ -26,9 +26,13 @@
 
 		<%-- 휴대폰에서 누르면 "사진 찍기 / 앨범에서 고르기"를 고를 수 있다. --%>
 		<%-- accept: 고를 수 있는 파일 형식. 아이폰은 이 설정을 보고 HEIC 사진을 JPEG로 바꿔서 올린다. --%>
-		<label for="image">사진</label>
-		<input type="file" id="image" name="image" accept="image/jpeg,image/png">
-		<p class="hint">JPEG 또는 PNG, 10MB까지. 올린 사진의 위치 정보(EXIF)는 지우고 저장해요.</p>
+		<%-- multiple: 사진을 여러 장 고를 수 있다 (JM-56, 한 글에 4장까지). 고른 차례대로 올라가고 첫 장이 피드 카드에 나온다.
+		     4장이 넘으면 아래 script가 고르기를 되돌리고, 서버도 다시 확인한다 (PostImageField) --%>
+		<label for="image">사진 (4장까지)</label>
+		<input type="file" id="image" name="image" accept="image/jpeg,image/png" multiple>
+		<%-- 고른 사진의 작은 미리보기 (아래 script가 채운다). 사진을 고르기 전에는 숨겨 둔다 --%>
+		<div class="photo-picks" id="photo-picks" hidden></div>
+		<p class="hint">JPEG 또는 PNG, 한 장에 10MB까지. 첫 장이 피드에 보이고, 글에서는 모두 넘겨 볼 수 있어요. 올린 사진의 위치 정보(EXIF)는 지우고 저장해요.</p>
 		<p class="hint">칼로리 분석을 위해 위치 정보를 지운 사진을 Google(Gemini)로 보내요.</p>
 		<%-- form:errors: 이 칸에 검사 메시지가 있을 때만 <p class="error">메시지</p>를 만든다. --%>
 		<form:errors path="image" cssClass="error" element="p" />
@@ -117,14 +121,19 @@
 	const form = document.querySelector('form');
 	const button = form.querySelector('button[type="submit"]');
 
+	// 한 글에 올릴 수 있는 사진 수 (JM-56, 서버의 PostPhoto.MAX_PER_POST와 같다)
+	const MAX_PHOTOS = 4;
+	const imageInput = document.getElementById('image');
+	const photoPicks = document.getElementById('photo-picks');
+
 	form.addEventListener('submit', function (event) {
-		// 10MB가 넘는 사진은 보내기 전에 막는다.
+		// 10MB가 넘는 사진은 보내기 전에 막는다. 여러 장이면 한 장씩 본다 (JM-56)
 		// 서버도 10MB에서 거절하지만, 큰 파일을 끝까지 다 보낸 뒤에 거절당하면 그동안 기다려야 하므로 먼저 확인한다.
-		const file = document.getElementById('image').files[0];
-		if (file && file.size > 10 * 1024 * 1024) {
+		const files = Array.from(imageInput.files);
+		if (files.some(function(file){ return file.size > 10 * 1024 * 1024; })) {
 			// preventDefault(): form 제출을 멈춘다.
 			event.preventDefault();
-			alert('사진은 10MB까지 올릴 수 있어요.');
+			alert('사진은 한 장에 10MB까지 올릴 수 있어요.');
 			return;
 		}
 
@@ -133,6 +142,31 @@
 		// → 첫 번째 누름에서 버튼을 바로 막고(disabled), 기다리는 중이라는 것을 글자로 보여 준다.
 		button.disabled = true;
 		button.textContent = '올리는 중…';
+	});
+
+	// 사진을 고르면 (JM-56): 4장이 넘으면 고르기를 되돌리고, 아니면 고른 차례대로 작은 미리보기를 보여 준다
+	// URL.createObjectURL: 고른 파일을 이 화면 안에서만 여는 임시 주소. 서버로 보내지 않는다. 다시 고르면 앞의 주소는 풀어 준다(revoke)
+	imageInput.addEventListener('change', function(){
+		photoPicks.querySelectorAll('img').forEach(function(img){
+			URL.revokeObjectURL(img.src);
+		});
+		photoPicks.replaceChildren();
+		const files = Array.from(imageInput.files);
+		if (files.length > MAX_PHOTOS) {
+			alert('사진은 ' + MAX_PHOTOS + '장까지 올릴 수 있어요. 다시 골라 주세요.');
+			imageInput.value = '';
+		}
+		const picked = Array.from(imageInput.files);
+		photoPicks.hidden = picked.length < 2;
+		if (picked.length < 2) {
+			return;
+		}
+		picked.forEach(function(file , index){
+			const img = document.createElement('img');
+			img.src = URL.createObjectURL(file);
+			img.alt = (index + 1) + '번째 사진';
+			photoPicks.appendChild(img);
+		});
 	});
 
 	// 아이폰 Safari 등은 "뒤로 가기"를 하면 이전 화면을 그대로 되살린다(bfcache). 그러면 버튼이 막힌 채로 남아 있게 된다.
