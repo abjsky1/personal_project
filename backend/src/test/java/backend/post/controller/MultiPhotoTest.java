@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.stream.Stream;
 
 import javax.imageio.ImageIO;
 
@@ -92,6 +93,24 @@ class MultiPhotoTest {
         assertThat(postRepository.count()).isEqualTo(before);
     }
 
+    // 모든 장을 검사한 뒤에 저장한다: 셋째 장이 사진이 아니면 글도, 앞의 두 장의 파일도 남지 않는다 (PostService.create)
+    @Test
+    void 셋째_장이_사진이_아니면_글도_앞의_장의_파일도_저장하지_않는다() throws Exception{
+        long before = postRepository.count();
+        long filesBefore = uploadedFileCount();
+        MockMultipartFile notPhoto = new MockMultipartFile("image" , "food.jpg" , "image/jpeg" , "사진이 아닌 글자".getBytes(StandardCharsets.UTF_8));
+
+        mockMvc.perform(multipart("/posts").file(photo(300 , 200)).file(photo(320 , 200)).file(notPhoto)
+                .param("nickname" , "여러장러")
+                .param("password" , "1234"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("posts/new"))
+                .andExpect(model().attributeHasFieldErrors("form" , "image"));
+
+        assertThat(postRepository.count()).isEqualTo(before);
+        assertThat(uploadedFileCount()).isEqualTo(filesBefore);
+    }
+
     @Test
     void 사진을_고르지_않고_보낸_빈_파일은_사진으로_세지_않는다() throws Exception{
         // 브라우저는 사진 칸이 비어 있어도 이름 없는 빈 파일 하나를 보낸다
@@ -146,6 +165,17 @@ class MultiPhotoTest {
     }
 
     // 폭이 다른 진짜 JPEG. 서버가 파일 내용을 진짜 사진인지 검사하므로 코드로 만든 사진을 넣는다
+    // 올린 사진이 저장되는 폴더(build/test-uploads)의 파일 수. 폴더가 아직 없으면 0
+    private long uploadedFileCount() throws Exception{
+        Path folder = Path.of("build/test-uploads");
+        if(!Files.isDirectory(folder)){
+            return 0;
+        }
+        try(Stream<Path> files = Files.list(folder)){
+            return files.count();
+        }
+    }
+
     private MockMultipartFile photo(int width , int height){
         return new MockMultipartFile("image" , "food.jpg" , "image/jpeg" , TestImages.jpeg(width , height));
     }

@@ -58,6 +58,7 @@
 								<span>좋아요 ${post.likeCount}</span>
 								<span>댓글 ${post.commentCount}</span>
 							</p>
+							<%@ include file="/WEB-INF/views/admin/extra-photos.jspf" %>
 							<p class="admin-meta">
 								<%@ include file="/WEB-INF/views/admin/post-ai.jspf" %>
 								<c:if test="${not empty post.memo}"><span class="admin-memo"><c:out value="${post.memo}" /></span></c:if>

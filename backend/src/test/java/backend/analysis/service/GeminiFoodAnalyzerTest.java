@@ -3,6 +3,7 @@ package backend.analysis.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
@@ -79,9 +80,10 @@ class GeminiFoodAnalyzerTest {
         assertThat(response.outputTokens()).isEqualTo(100);
     }
 
-    // 사진 여러 장 (JM-56): 한 번의 호출에 지시문 다음으로 올린 차례대로 붙이고, 지시문 앞에 여러 장의 규칙을 둔다
+    // 사진 여러 장 (JM-56): 한 번의 호출에 지시문 다음으로 올린 차례대로 붙이고, 지시문 뒤에 여러 장의 규칙을 둔다
+    // (뒤에 두어 한 장 기준의 isFood 규칙 대신 따르게 한다. 풍경, 그림처럼 음식과 관계없는 사진이 한 장이라도 섞이면 음식이 아니다)
     @Test
-    void 사진이_여러_장이면_한_번의_호출에_차례대로_붙이고_지시문_앞에_여러_장의_규칙을_둔다(){
+    void 사진이_여러_장이면_한_번의_호출에_차례대로_붙이고_지시문_뒤에_여러_장의_규칙을_둔다(){
         String result = """
                 {"isFood":true,
                  "items":[{"name":"김치찌개","amountG":400,"kcal":320,"carbsG":12,"proteinG":22,"fatG":20}],
@@ -89,8 +91,11 @@ class GeminiFoodAnalyzerTest {
                 """;
         server.expect(requestTo(URL))
                 .andExpect(jsonPath("$.contents[0].parts").value(hasSize(3)))
-                .andExpect(jsonPath("$.contents[0].parts[0].text").value(startsWith("사진이 여러 장입니다.")))
-                .andExpect(jsonPath("$.contents[0].parts[0].text").value(containsString("한 번만 셉니다")))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(startsWith("당신은 영양 분석 도우미입니다.")))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(containsString("위의 isFood 규칙 대신 아래 규칙을 따르고")))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(containsString("다음 사진이 한 장이라도 섞여 있으면 isFood=false입니다")))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(containsString("이런 사진에 보이는 음식은 items에 넣지 않습니다.")))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(endsWith("한 번만 셉니다. 서로 다른 음식이면 각각 셉니다.\n")))
                 .andExpect(jsonPath("$.contents[0].parts[1].inline_data.data").value("AQID"))
                 // {4, 5, 6}을 Base64로 바꾼 값
                 .andExpect(jsonPath("$.contents[0].parts[2].inline_data.data").value("BAUG"))
@@ -110,7 +115,7 @@ class GeminiFoodAnalyzerTest {
         server.expect(requestTo(URL))
                 .andExpect(jsonPath("$.contents[0].parts").value(hasSize(2)))
                 .andExpect(jsonPath("$.contents[0].parts[0].text").value(startsWith("당신은 영양 분석 도우미입니다.")))
-                .andExpect(jsonPath("$.contents[0].parts[0].text").value(not(containsString("사진이 여러 장입니다"))))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(not(containsString("사진이 여러 장"))))
                 .andRespond(withSuccess(geminiResponse(result) , MediaType.APPLICATION_JSON));
 
         analyzer.analyze(List.of(jpeg));

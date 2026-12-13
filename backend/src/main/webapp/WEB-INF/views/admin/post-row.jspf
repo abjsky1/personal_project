@@ -23,12 +23,8 @@
 			<span>조회 ${post.viewCount}</span>
 			<span>좋아요 ${post.likeCount}</span>
 			<span>댓글 ${post.commentCount}</span>
-			<%-- 사진 여러 장 (JM-56): 둘째 장부터는 링크로 연다. 사진을 가린 글은 AI가 모든 장을 함께 보고 정했으니 모든 장을 확인한다
-			     begin="1": 목록의 둘째 칸(둘째 장)부터. varStatus의 index는 0부터라 1을 더해 "2장째"로 적는다 --%>
-			<c:forEach var="photoUrl" items="${post.photoUrls}" begin="1" varStatus="photo">
-				<a href="/admin${photoUrl}" target="_blank" rel="noopener">${photo.index + 1}장째</a>
-			</c:forEach>
 		</p>
+		<%@ include file="/WEB-INF/views/admin/extra-photos.jspf" %>
 		<p class="admin-meta">
 			<%@ include file="/WEB-INF/views/admin/post-ai.jspf" %>
 			<c:if test="${not empty post.memo}"><span class="admin-memo"><c:out value="${post.memo}" /></span></c:if>
@@ -37,7 +33,7 @@
 	<div class="admin-actions">
 		<c:if test="${post.photoHeld}">
 			<form method="post" action="/admin/posts/${post.id}/approve" class="admin-approve"
-				onsubmit="return confirm('${post.id}번 글의 사진을 피드에 올릴까요?');">
+				onsubmit="return confirm('${post.id}번 글의 사진<c:if test="${post.photoCount > 1}"> ${post.photoCount}장</c:if>을 피드에 올릴까요?');">
 				<input type="hidden" name="_csrf" value="${csrf}">
 				<input type="hidden" name="page" value="${feed.nav.page}">
 				<button type="submit">올리기</button>

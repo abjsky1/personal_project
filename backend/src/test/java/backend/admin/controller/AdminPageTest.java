@@ -341,6 +341,39 @@ class AdminPageTest {
         assertThat(page.getModelAndView().getModel().get("csrf")).isEqualTo(session.getAttribute("admin.csrf"));
     }
 
+    // 사진 여러 장 (JM-56): 관리자 글 목록, 검토할 사진, 보관함도 둘째 장부터의 사진 주소를 넘긴다 (화면은 admin/extra-photos.jspf가 작은 사진으로 그린다)
+    // 운영자가 가린 글의 첫 장만 보고 올리지 않게 (PR 전 검토)
+    @Test
+    void 관리자_글_목록과_검토할_사진과_보관함도_둘째_장부터의_사진_주소를_넘긴다() throws Exception{
+        MockHttpSession session = loggedIn("10.2.0.32");
+        Post active = savePost("여러장관리");
+        postPhotoRepository.save(new PostPhoto(active.getId() , 2 , "active-2.jpg"));
+        Post held = savePost("여러장관리");
+        postPhotoRepository.save(new PostPhoto(held.getId() , 2 , "held-2.jpg"));
+        postPhotoRepository.save(new PostPhoto(held.getId() , 3 , "held-3.jpg"));
+        foodAnalysisRepository.save(notFood(held));
+        Post deleted = savePost("여러장관리");
+        postPhotoRepository.save(new PostPhoto(deleted.getId() , 2 , "deleted-2.jpg"));
+        deleted.deleteByAuthor();
+        postRepository.flush();
+        flushAndClear();
+
+        MvcResult list = mockMvc.perform(get("/admin/posts").session(session)).andExpect(status().isOk()).andReturn();
+        FeedPage feed = (FeedPage) list.getModelAndView().getModel().get("feed");
+        PostSummary row = feed.posts().stream().filter(summary -> summary.id().equals(active.getId())).findFirst().orElseThrow();
+        assertThat(row.photoUrls()).containsExactly("/images/" + active.getImageKey() , "/images/active-2.jpg");
+        @SuppressWarnings("unchecked")
+        List<PostSummary> review = (List<PostSummary>) list.getModelAndView().getModel().get("held");
+        PostSummary heldRow = review.stream().filter(summary -> summary.id().equals(held.getId())).findFirst().orElseThrow();
+        assertThat(heldRow.photoCount()).isEqualTo(3);
+        assertThat(heldRow.photoUrls()).containsExactly("/images/" + held.getImageKey() , "/images/held-2.jpg" , "/images/held-3.jpg");
+
+        MvcResult page = mockMvc.perform(get("/admin/archive").session(session)).andExpect(status().isOk()).andReturn();
+        ArchivePage archive = (ArchivePage) page.getModelAndView().getModel().get("archive");
+        ArchivedPost item = archive.posts().stream().filter(archived -> archived.summary().id().equals(deleted.getId())).findFirst().orElseThrow();
+        assertThat(item.summary().photoUrls()).containsExactly("/images/" + deleted.getImageKey() , "/images/deleted-2.jpg");
+    }
+
     @Test
     void 로그인하지_않으면_보관함도_로그인_화면으로_보낸다() throws Exception{
         mockMvc.perform(get("/admin/archive")).andExpect(redirectedUrl("/admin/login"));

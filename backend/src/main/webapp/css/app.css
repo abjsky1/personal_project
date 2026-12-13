@@ -3076,6 +3076,22 @@ a.notice-row:hover {
 	background: #eee;
 }
 
+/* 둘째 장부터의 사진 (JM-56): 관리자 줄의 메타 아래에 작게 한 줄로 (admin/extra-photos.jspf) */
+.admin-photos {
+	display: flex;
+	gap: 6px;
+	margin: 6px 0 0;
+}
+
+.admin-photos img {
+	display: block;
+	width: 44px;
+	height: 44px;
+	border-radius: 6px;
+	object-fit: cover;
+	background: #eee;
+}
+
 .admin-info {
 	min-width: 0;
 }

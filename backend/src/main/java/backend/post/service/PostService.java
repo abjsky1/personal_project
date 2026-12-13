@@ -678,8 +678,10 @@ public class PostService {
         List<Long> postIds = page.getContent().stream().map(Post::getId).toList();
         Map<Long,FoodAnalysis> analyses = analysesOf(postIds);
         Map<Long,Long> commentCounts = commentService.countByPostIds(postIds);
+        Map<Long,List<String>> extraImageKeys = extraImageKeysOf(postIds);
         List<ArchivedPost> posts = page.getContent().stream()
-                .map(post -> ArchivedPost.from(post , analyses.get(post.getId()) , commentCounts.getOrDefault(post.getId() , 0L)))
+                .map(post -> ArchivedPost.from(post , analyses.get(post.getId()) , commentCounts.getOrDefault(post.getId() , 0L) ,
+                        extraImageKeys.getOrDefault(post.getId() , List.of())))
                 .toList();
         return new ArchivePage(posts , PageNav.of(page.getNumber() + 1 , page.getTotalPages()) , page.getTotalElements());
     }

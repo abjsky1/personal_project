@@ -33,9 +33,10 @@
 			<c:when test="${post.photoCount > 1}">
 				<div class="photo-slider" id="photo-slider">
 					<div class="photo-track" id="photo-track">
-						<%-- 둘째 장부터는 넘길 때 불러온다 (loading="lazy"). varStatus.count: 1부터 세는 차례 --%>
+						<%-- 모든 장을 바로 불러온다: 넘길 때 불러오면(loading="lazy") 회색 칸이 먼저 보이고, 더 긴 사진이 늦게 뜨면 아래 내용이 밀린다 (PR 전 검토).
+						     varStatus.count: 1부터 세는 차례 --%>
 						<c:forEach var="photoUrl" items="${post.photoUrls}" varStatus="photo">
-							<img src="${photoUrl}" alt="음식 사진 ${photo.count}/${post.photoCount}"<c:if test="${photo.count > 1}"> loading="lazy"</c:if>>
+							<img src="${photoUrl}" alt="음식 사진 ${photo.count}/${post.photoCount}">
 						</c:forEach>
 					</div>
 					<p class="photo-now"><span id="photo-now">1</span> / ${post.photoCount}</p>
@@ -692,12 +693,43 @@
 			return Math.round(track.scrollLeft / track.clientWidth);
 		};
 
+		// 분석이 끝나면 아래 PENDING script가 화면을 다시 불러온다. 그때 보던 사진으로 돌아오게 차례를 이 탭에 기억해 둔다 (PR 전 검토)
+		// sessionStorage: 이 탭에서만 남는 저장소. 막힌 브라우저(사생활 보호 모드 등)에서는 기억하지 않고 넘어간다
+		const memoryKey = 'photo-slide-${post.id}';
+
 		const showCurrent = function(){
 			const index = currentPhoto();
 			now.textContent = index + 1;
+			// 누르던 화살표가 숨으면 키보드의 초점이 화면 맨 앞으로 튄다. 그 전에 반대쪽 화살표로 옮긴다 (PR 전 검토)
+			if(index === 0 && document.activeElement === prev){
+				next.focus();
+			}
+			if(index === count - 1 && document.activeElement === next){
+				prev.focus();
+			}
 			prev.hidden = index === 0;
 			next.hidden = index === count - 1;
+			try{
+				sessionStorage.setItem(memoryKey , index);
+			}
+			catch(e){
+			}
 		};
+
+		// 다시 불러온 화면(location.reload)일 때만 기억한 사진으로 바로 옮긴다. 다른 때는 첫 장부터
+		const navigation = performance.getEntriesByType('navigation')[0];
+		if(navigation && navigation.type === 'reload'){
+			let saved = 0;
+			try{
+				saved = Number(sessionStorage.getItem(memoryKey)) || 0;
+			}
+			catch(e){
+			}
+			if(saved > 0 && saved < count){
+				track.scrollLeft = saved * track.clientWidth;
+				showCurrent();
+			}
+		}
 
 		// 화살표로 가는 중인 사진의 차례. 부드럽게 넘어가는 동안 또 누르면 지금 자리 대신 여기서 한 장 더 간다
 		// (지금 자리로 세면 빠르게 두 번 눌러도 한 장만 넘어간다). 넘기기가 멈추고 0.2초 뒤에 비운다: 손가락으로 민 뒤에는 그 자리부터 센다

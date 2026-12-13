@@ -1,0 +1,12 @@
+<%@ page pageEncoding="UTF-8" %>
+<%-- 둘째 장부터의 사진 (JM-56): 관리자 글 목록(post-row.jspf)과 보관함(archive.jsp)의 줄에 작은 사진으로 보인다. 누르면 큰 사진을 새 탭으로 연다.
+     사진을 가린 글은 AI가 모든 장을 함께 보고 정했으니 "올리기" 전에 모든 장을 본다 (PR 전 검토: 처음 안은 글자 링크라 첫 장만 보고 올릴 수 있었다).
+     둘째 장부터는 썸네일을 만들지 않아 큰 사진(긴 변 1280)을 작게 보인다. 관리자 화면에만 있어서 그대로 두고 loading="lazy"로 연다.
+     include하는 쪽에서 post(PostSummary)를 정해 둔다. begin="1": 목록의 둘째 칸(둘째 장)부터. varStatus의 index는 0부터라 1을 더한다 --%>
+<c:if test="${post.photoCount > 1}">
+	<p class="admin-photos">
+		<c:forEach var="photoUrl" items="${post.photoUrls}" begin="1" varStatus="photo">
+			<a href="/admin${photoUrl}" target="_blank" rel="noopener"><img src="/admin${photoUrl}" alt="${post.id}번 글의 ${photo.index + 1}번째 사진" loading="lazy"></a>
+		</c:forEach>
+	</p>
+</c:if>
