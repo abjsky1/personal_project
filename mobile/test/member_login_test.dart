@@ -8,6 +8,7 @@ import 'package:jjikmuk/api_client.dart';
 import 'package:jjikmuk/comment_forms.dart';
 import 'package:jjikmuk/liked_posts.dart';
 import 'package:jjikmuk/login_session.dart';
+import 'package:jjikmuk/meal_fields.dart';
 import 'package:jjikmuk/models.dart';
 import 'package:jjikmuk/my_page.dart';
 import 'package:jjikmuk/post_detail_page.dart';
@@ -752,12 +753,19 @@ void main() {
     testWidgets(
       '로그인했으면 닉네임과 비밀번호 칸 대신 "닉네임 님의 글로 올려요". 로그인 값을 싣고 두 칸은 보내지 않는다',
       (tester) async {
+        // 화면을 여는 사이에 시각의 끼니가 바뀌어도 맞게, 연 앞과 뒤의 값을 둘 다 받는다 (JM-143)
+        final before = mealDayNow();
         final (:server, :picker, :api) = await showUpload(tester);
+        final after = mealDayNow();
         expect(find.text('회원시험 님의 글로 올려요', findRichText: true), findsOneWidget);
+        // 끼니와 먹은 날은 이제 이 화면에서 고른다 (JM-143): 예전 안내는 없다
         expect(
           find.text('끼니와 먹은 날은 올리는 때로 정해져요. 웹의 글 화면에서 고칠 수 있어요.'),
-          findsOneWidget,
+          findsNothing,
         );
+        expect(find.text('끼니'), findsOneWidget);
+        expect(find.text('먹은 날'), findsOneWidget);
+        expect(find.text('누가 볼까요'), findsOneWidget);
         expect(find.text('닉네임'), findsNothing);
         expect(find.text('비밀번호'), findsNothing);
         // 입력 칸은 메모 하나다
@@ -780,6 +788,13 @@ void main() {
         expect(parts.containsKey('nickname'), isFalse);
         expect(parts.containsKey('password'), isFalse);
         expect(parts['memo']!.text, '회원 점심');
+        // 고르지 않았으면 화면을 연 때의 끼니와 날, 모두에게 공개를 보낸다 (사진에 찍은 시각이 없다, JM-143)
+        expect([before.meal, after.meal], contains(parts['meal']!.text));
+        expect([
+          mealDayText(before.day),
+          mealDayText(after.day),
+        ], contains(parts['eatenOn']!.text));
+        expect(parts['visibility']!.text, 'PUBLIC');
       },
     );
 

@@ -137,6 +137,7 @@ class FeedPost {
   // 분석 상태와 칼로리, 사진 가림을 상세에서 받은 글로 바꾼 같은 글 (JM-130)
   // 상세에서 분석이 끝난 것을 본 뒤 피드로 돌아오면 카드도 "분석 중"이 아니라 칼로리를 보여 준다
   // 칼로리는 서버의 카드와 같다: 확정했으면 확정한 값, 아니면 AI의 첫 답 (FoodAnalysis.getShownTotalKcal)
+  // 끼니와 나만 보기도 상세의 값으로 맞춘다 (JM-143): 글 화면에서 끼니나 공개를 바꾸고 돌아오면 내 글의 카드도 바뀐다
   FeedPost withAnalysisOf(PostDetail post) {
     final analysis = post.analysis;
     return FeedPost(
@@ -152,8 +153,8 @@ class FeedPost {
       commentCount: commentCount,
       viewCount: viewCount,
       createdAt: createdAt,
-      mealLabel: mealLabel,
-      privatePost: privatePost,
+      mealLabel: post.mealLabel,
+      privatePost: post.privatePost,
     );
   }
 }
@@ -173,6 +174,8 @@ class PostDetail {
     this.mine = false,
     this.mealLabel,
     this.privatePost = false,
+    this.meal,
+    this.eatenOn,
     required this.analysis,
   });
 
@@ -202,6 +205,11 @@ class PostDetail {
   // 나만 보기 글인지 (JM-140). 글쓴 회원에게만 오는 글이다. 웹 상세처럼 조회수 대신 "나만 보기"를 보이고, 좋아요와 댓글을 두지 않는다
   // (서버가 나만 보기 글의 좋아요와 댓글에 404로 답한다)
   final bool privatePost;
+  // 끼니의 이름표("LUNCH")와 먹은 날("2026-12-09") (JM-143). 글 화면의 "끼니와 날짜" 칸이 처음에 골라 둘 값이다
+  // 글쓴 회원(mine)에게만 온다. 남의 글과 비회원의 글, 끼니를 채우기 전의 예전 글은 null이다
+  // 서버가 이 칸을 보내기 전(JM-143 배포 전)에도 null이다. 그때 "끼니와 날짜" 칸은 아무것도 골라 두지 않는다
+  final String? meal;
+  final String? eatenOn;
   // AI 분석 결과. 분석 기록이 없는 옛날 글은 null
   final Analysis? analysis;
 
@@ -220,6 +228,8 @@ class PostDetail {
       mine: json['mine'] as bool? ?? false,
       mealLabel: json['mealLabel'] as String?,
       privatePost: json['privatePost'] as bool? ?? false,
+      meal: json['meal'] as String?,
+      eatenOn: json['eatenOn'] as String?,
       analysis: analysis == null ? null : Analysis.fromJson(analysis),
     );
   }
@@ -616,6 +626,9 @@ class PostUpload {
     required this.locationConsent,
     required this.uploadKey,
     this.confirmMode = 'AUTO',
+    this.meal,
+    this.eatenOn,
+    this.visibility,
   });
 
   // 고른 사진. 고르지 않았으면 null (서버가 "사진을 골라 주세요."로 답한다)
@@ -632,6 +645,11 @@ class PostUpload {
   final String uploadKey;
   // 칼로리 확정 방식 (JM-135, 웹 글쓰기와 같은 값): AUTO(AI가 바로 확정, 처음 값), USER(AI가 낸 후보를 보고 내가 확정)
   final String confirmMode;
+  // 끼니("LUNCH")와 먹은 날("2026-12-09"), 공개(PUBLIC 또는 PRIVATE) (JM-143, 웹의 회원 글쓰기와 같은 칸)
+  // 회원으로 올릴 때만 넣는다. 비회원의 글은 null이라 보내지 않는다 (서버도 비회원의 글에서는 보지 않는다)
+  final String? meal;
+  final String? eatenOn;
+  final String? visibility;
 
   // 로그인한 회원으로 올리는지 (JM-136). 그러면 ApiClient가 로그인 값을 머리글에 싣는다
   bool get asMember => nickname == null && password == null;
@@ -645,6 +663,9 @@ class PostUpload {
       'locationConsent': '$locationConsent',
       'uploadKey': uploadKey,
       'confirmMode': confirmMode,
+      'meal': ?meal,
+      'eatenOn': ?eatenOn,
+      'visibility': ?visibility,
     };
   }
 }

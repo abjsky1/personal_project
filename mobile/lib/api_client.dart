@@ -28,6 +28,10 @@ class ApiClient {
   final http.Client _client;
   // 앱의 로그인 상태 (JM-136). 서버가 로그인이 끝났다고 답하면 여기서 지운다 (_memberError)
   final LoginSession session;
+  // 앱의 글 화면에서 끼니나 공개를 바꾼 글 (JM-143)
+  // 피드와 내 글은 다른 탭이라, 글 화면을 연 쪽의 목록만 그 화면의 답(onLoaded)을 받는다
+  // 두 탭이 이 값을 듣고 카드를 맞춘다: 피드에서 나만 보기로 숨긴 글을 내 글에서 다시 공개하면 피드에도 그 자리에 다시 보인다
+  final ValueNotifier<PostDetail?> changedPost = ValueNotifier(null);
 
   // 서버가 이 시간 안에 답하지 않으면 실패로 본다
   static const Duration _timeout = Duration(seconds: 15);
@@ -323,6 +327,39 @@ class ApiClient {
           Uri.parse('$baseUrl/api/posts/$id/memo'),
           headers: _writeHeaders(token),
           body: jsonEncode({'memo': memo, 'password': ?password}),
+        )
+        .timeout(_timeout);
+    return PostDetail.fromJson(_readMemberJson(response, token));
+  }
+
+  // POST /api/posts/{id}/meal (JM-143, 웹 글 화면의 "끼니와 날짜"와 같은 규칙). 로그인한 글쓴이만 (내 글)
+  // meal은 끼니의 이름표("LUNCH"), eatenOn은 먹은 날("2026-12-09"). 고르지 않았으면 null을 그대로 보내 서버의 문구를 받는다
+  // 200이면 고친 뒤의 글을 돌려준다. 200이 아니면 ApiException을 던진다: 칸이 비었거나 틀리거나 고를 수 없는 날이면
+  // 400과 칸마다의 문구(meal, eatenOn, 웹과 같은 문구), 남의 글이면 403 NOT_POST_OWNER, 없거나 지운 글이면 404 POST_NOT_FOUND,
+  // 로그인이 끝났으면 401 LOGIN_EXPIRED (휴대폰의 로그인도 지운다)
+  Future<PostDetail> changeMeal(int id, String? meal, String? eatenOn) async {
+    final token = _memberToken();
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/posts/$id/meal'),
+          headers: _writeHeaders(token),
+          body: jsonEncode({'meal': meal, 'eatenOn': eatenOn}),
+        )
+        .timeout(_timeout);
+    return PostDetail.fromJson(_readMemberJson(response, token));
+  }
+
+  // POST /api/posts/{id}/visibility (JM-143, 웹 글 화면의 "공개 바꾸기"와 같다). 로그인한 글쓴이만 (내 글)
+  // private이 true면 나만 보기로, false면 모두에게 공개로 바꾼다. 200이면 바꾼 뒤의 글을 돌려준다
+  // 200이 아니면 ApiException을 던진다: 남의 글이면 403 NOT_POST_OWNER, 없거나 지운 글이면 404 POST_NOT_FOUND,
+  // 로그인이 끝났으면 401 LOGIN_EXPIRED
+  Future<PostDetail> changeVisibility(int id, {required bool private}) async {
+    final token = _memberToken();
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/posts/$id/visibility'),
+          headers: _writeHeaders(token),
+          body: jsonEncode({'visibility': private ? 'PRIVATE' : 'PUBLIC'}),
         )
         .timeout(_timeout);
     return PostDetail.fromJson(_readMemberJson(response, token));

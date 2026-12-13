@@ -55,7 +55,8 @@ public class PostApiController {
     // 보내는 값(multipart): image(사진), nickname, password, memo(선택), locationConsent(선택, true면 위치와 촬영 시각 제공에 동의),
     // confirmMode(선택, AUTO 또는 USER, 없으면 AUTO). 앱은 사진 올리기 화면의 "칼로리 확정 방식"에서 고른 값을 보낸다 (JM-135, 웹 글쓰기와 같은 두 가지)
     // 회원 (JM-136): 로그인 값을 실으면 그 회원의 글이 된다. 닉네임과 비밀번호는 보내지 않는다 (보내도 보지 않는다, 웹의 회원 글쓰기와 같다).
-    //   끼니(meal)와 먹은 날(eatenOn)은 선택이다. 앱은 아직 보내지 않아서 서버가 올린 때로 정한다 (PostService.chosenMealDay, 웹 글 화면에서 고칠 수 있다).
+    //   끼니(meal, 예: LUNCH)와 먹은 날(eatenOn, 예: 2026-12-09), 공개(visibility, PUBLIC 또는 PRIVATE)는 웹 글쓰기와 같은 칸이다 (JM-143부터 앱이 보낸다).
+    //   끼니와 먹은 날을 보내지 않으면 (JM-143 전의 앱) 서버가 올린 때로 정하고 (PostService.chosenMealDay), 공개를 보내지 않으면 모두에게 공개다.
     //   로그인 값이 끝났거나 틀리면 401 LOGIN_EXPIRED이고 글을 저장하지 않는다 (앱은 다시 로그인하라고 알린다)
     // 성공: 201과 올린 글의 번호 {"id":N}, Location 머리글에 그 글의 앱 주소. 분석은 웹처럼 뒤에서 돈다 (앱은 상세에서 끝났는지 묻는다)
     // 칸 검사(웹 폼과 같은 규칙과 문구, 사진 없음, 회원이 쓰는 닉네임)와 사진 검사(사진이 아님, 해상도가 너무 큼, 펼치면 너무 큼)에

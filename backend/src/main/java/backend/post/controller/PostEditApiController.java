@@ -15,14 +15,21 @@ import backend.member.model.dto.LoginMember;
 import backend.member.web.AppLoginReader;
 import backend.post.model.dto.AppPostConfirmForm;
 import backend.post.model.dto.AppPostDeleteForm;
+import backend.post.model.dto.AppPostDetail;
+import backend.post.model.dto.AppPostMealForm;
+import backend.post.model.dto.AppPostVisibilityForm;
 import backend.post.model.dto.PostMemoForm;
+import backend.post.model.entity.Meal;
+import backend.post.model.entity.PostVisibility;
+import backend.post.model.vo.MealDay;
 import backend.post.service.PostService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
-// 앱의 글 고치기 API (JM-135, 기획서 19.2): 메모 수정, 글 삭제, 칼로리 확정
-// 웹 상세의 세 칸(PostController의 updateMemo, delete, confirm)과 같은 PostService 처리, 같은 검사와 문구를 쓰고, 화면 대신 결과를 JSON으로 준다
+// 앱의 글 고치기 API (JM-135, 기획서 19.2): 메모 수정, 글 삭제, 칼로리 확정, 그리고 회원의 글만의 끼니와 날짜, 공개 바꾸기 (JM-143)
+// 웹 상세의 칸들(PostController의 updateMemo, delete, confirm, changeMeal, changeVisibility)과 같은 PostService 처리, 같은 검사와 문구를 쓰고,
+// 화면 대신 결과를 JSON으로 준다
 // 비회원의 글은 글 비밀번호로 확인한다. 회원의 글은 앱에 로그인한 그 회원만 고친다 (JM-136: 머리글 Authorization: Bearer, AppLoginReader).
 // 로그인하지 않았거나 다른 회원이면 403 NOT_POST_OWNER, 실은 로그인 값이 끝났으면 401 LOGIN_EXPIRED다.
 // 앱은 고칠 수 있는 글(AppPostDetail의 passwordPost나 mine)에만 칸을 보인다. 회원의 자기 글에는 비밀번호 칸이 없다
@@ -31,7 +38,7 @@ import lombok.RequiredArgsConstructor;
 // 같은 글에 너무 많이 틀렸으면 세 API 모두 429 TOO_MANY_PASSWORD_TRIES (맞는 비밀번호도), 맞춰 볼 차례가 오지 않으면 503 PASSWORD_CHECK_BUSY (JM-141)
 // 성공의 답은 형식을 JSON으로 정해 둔다 (contentType): Accept에 JSON이 없는 요청이 고친 뒤에 406이 되지 않게 (찾은 문제 2026-12-08)
 // 쓰기의 횟수 제한은 웹처럼 두지 않는다 (기획서 18절). JSON 본문은 64KB까지만 읽는다 (ApiBodyLimitInterceptor)
-// 주소는 웹과 같은 모양으로 POST에 /memo, /delete, /confirm을 붙인다 (앱의 댓글 지우기와 같다)
+// 주소는 웹과 같은 모양으로 POST에 /memo, /delete, /confirm, /meal, /visibility를 붙인다 (앱의 댓글 지우기와 같다)
 @RestController
 @RequiredArgsConstructor
 public class PostEditApiController {
@@ -85,6 +92,49 @@ public class PostEditApiController {
         Long viewerId = viewerIdOf(appLoginReader.memberOf(request));
         requirePasswordIfGuest(viewerId , form.password());
         postService.confirmAnalysis(id , form.password() , form.picks() , form.amounts() , form.names() , false , viewerId);
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(postService.getAppDetail(id , viewerId));
+    }
+
+    // 끼니와 먹은 날 고치기 (JM-143). 보내는 값: {"meal":"LUNCH","eatenOn":"2026-12-09"} (AppPostMealForm)
+    // 웹 글 화면의 "끼니와 날짜"(PostController.changeMeal)와 같은 PostService.changeMealDay, 같은 검사와 문구다
+    // 글쓴 회원만: 앱에 로그인한 그 회원이어야 한다. 로그인하지 않았거나 남의 글, 비회원의 글이면 403 NOT_POST_OWNER
+    // (비회원의 글은 끼니가 없다), 로그인 값이 끝났으면 401 LOGIN_EXPIRED, 남의 나만 보기 글과 지운 글은 404 POST_NOT_FOUND
+    // 칸이 비었거나 틀리면 400과 그 칸의 문구 ("끼니를 골라 주세요.", "먹은 날을 골라 주세요."). 글을 찾기 전에 거른다
+    // 먹은 날이 오늘부터 1년 전까지가 아니면 바꾸지 않고 400과 먹은 날 칸의 "먹은 날은 오늘부터 1년 전까지 고를 수 있어요."
+    // (다만 글의 지금 날짜 그대로면 받는다: 1년이 지난 글도 날짜는 두고 끼니만 고칠 수 있다, 웹과 같다)
+    // 성공: 200과 고친 뒤의 글 (GET /api/posts/{id}와 같은 모양). 앱은 이 값으로 화면을 바꾼다
+    // BindingResult: 칸 오류를 담는 그릇. @RequestBody 바로 뒤에 두면 Spring이 이 본문의 그릇을 넣어 준다 (규칙 표시가 없어 @Valid는 붙이지 않는다)
+    @PostMapping("/api/posts/{id}/meal")
+    public ResponseEntity<Object> changeMeal(@PathVariable Long id , @RequestBody AppPostMealForm form , BindingResult bindingResult ,
+            HttpServletRequest request){
+        Long viewerId = viewerIdOf(appLoginReader.memberOf(request));
+        MealFields.rejectIfMissing(form.getMeal() , form.getEatenOn() , bindingResult);
+        if(bindingResult.hasErrors()){
+            return FieldErrorResponse.badRequest(bindingResult);
+        }
+        MealDay mealDay = new MealDay(Meal.parse(form.getMeal()) , MealDay.parseDay(form.getEatenOn()));
+        if(!postService.changeMealDay(id , mealDay , viewerId)){
+            bindingResult.rejectValue(MealFields.EATEN_ON , "range" , MealFields.DAY_RANGE_MESSAGE);
+            return FieldErrorResponse.badRequest(bindingResult);
+        }
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(postService.getAppDetail(id , viewerId));
+    }
+
+    // 공개와 나만 보기 바꾸기 (JM-143). 보내는 값: {"visibility":"PRIVATE"} 또는 {"visibility":"PUBLIC"} (AppPostVisibilityForm)
+    // 웹 글 화면의 "공개 바꾸기"(PostController.changeVisibility)와 같은 PostService.changeVisibility다
+    // 글쓴 회원만 (끼니 고치기와 같은 403, 401, 404). 칸이 없거나 PUBLIC, PRIVATE가 아니면(숫자 1이나 소문자도) 400 INVALID_REQUEST.
+    // 이미 그 공개면 바꾸지 않고 200이다
+    // 나만 보기로 바꾸면 피드와 검색에서 빠지고 좋아요와 댓글을 받지 않는다. 다시 공개하면 받은 좋아요와 댓글이 그대로 보이고, 올린 때의 자리에 나온다
+    // 성공: 200과 바꾼 뒤의 글
+    @PostMapping("/api/posts/{id}/visibility")
+    public ResponseEntity<AppPostDetail> changeVisibility(@PathVariable Long id , @RequestBody AppPostVisibilityForm form ,
+            HttpServletRequest request){
+        Long viewerId = viewerIdOf(appLoginReader.memberOf(request));
+        PostVisibility visibility = PostVisibility.parse(form.visibility());
+        if(visibility == null){
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        postService.changeVisibility(id , visibility , viewerId);
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(postService.getAppDetail(id , viewerId));
     }
 

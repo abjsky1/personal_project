@@ -188,6 +188,10 @@ void main() {
     expect(parts['image']!.bytes, jpeg.bytes);
     // 올리기 열쇠 (JM-131): 서버가 받는 모양 (32글자, 0 ~ 9와 a ~ f)
     expect(parts['uploadKey']!.text, matches(RegExp(r'^[0-9a-f]{32}$')));
+    // 비회원의 글에는 끼니와 먹은 날, 공개가 없다 (JM-143, 회원만 고른다)
+    expect(parts.containsKey('meal'), isFalse);
+    expect(parts.containsKey('eatenOn'), isFalse);
+    expect(parts.containsKey('visibility'), isFalse);
 
     // 상세에서 뒤로 가면 사진 올리기 화면이 아니라 피드다
     await tester.pageBack();
