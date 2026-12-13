@@ -55,6 +55,7 @@ class _MyPostsTabState extends State<MyPostsTab>
   void initState() {
     super.initState();
     _scroll.addListener(_loadMoreIfNeeded);
+    widget.api.changedPost.addListener(_onPostChanged);
     _loadMore();
   }
 
@@ -69,6 +70,7 @@ class _MyPostsTabState extends State<MyPostsTab>
 
   @override
   void dispose() {
+    widget.api.changedPost.removeListener(_onPostChanged);
     _scroll.dispose();
     super.dispose();
   }
@@ -276,7 +278,7 @@ class _MyPostsTabState extends State<MyPostsTab>
     _replace(id, (card) => card.withLikeCount(count));
   }
 
-  // 상세가 받은 글로 카드의 분석 상태, 칼로리, 사진 가림을 맞춘다
+  // 상세가 받은 글로 카드의 분석 상태, 칼로리, 사진 가림을 맞춘다. 끼니와 나만 보기도 (JM-143, 글 화면에서 바꿨을 때)
   // 끝난 카드를 늦게 온 "분석 중"으로 되돌리지 않는다 (그사이 새로 고친 목록이 더 새 값이다, 피드와 같다)
   void _setAnalysis(int id, PostDetail detail) {
     final index = _posts.indexWhere((card) => card.id == id);
@@ -290,6 +292,15 @@ class _MyPostsTabState extends State<MyPostsTab>
       return;
     }
     _replace(id, (card) => card.withAnalysisOf(detail));
+  }
+
+  // 다른 탭(피드)에서 연 글 화면이 끼니나 공개를 바꿨으면 내 글의 카드도 맞춘다 (JM-143, ApiClient.changedPost)
+  // 이 탭이 연 글 화면이 바꿨을 때도 불리지만, 그때는 onLoaded로 이미 맞춰서 같은 값으로 한 번 더 바꿀 뿐이다
+  void _onPostChanged() {
+    final post = widget.api.changedPost.value;
+    if (post != null) {
+      _setAnalysis(post.id, post);
+    }
   }
 
   // 그 번호의 카드를 뺀다: 상세에서 지웠거나, 상세가 받아 보니 없는 글이었다

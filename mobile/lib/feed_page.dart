@@ -76,6 +76,7 @@ class _FeedPageState extends State<FeedPage> {
   void initState() {
     super.initState();
     _scroll.addListener(_loadMoreIfNeeded);
+    widget.api.changedPost.addListener(_onPostChanged);
     _loadMore();
     // 첫 화면을 그린 뒤에 찾는다 (화면을 그리는 중에는 다른 화면을 올릴 수 없다)
     WidgetsBinding.instance.addPostFrameCallback((_) => _recoverLostPhoto());
@@ -100,6 +101,7 @@ class _FeedPageState extends State<FeedPage> {
 
   @override
   void dispose() {
+    widget.api.changedPost.removeListener(_onPostChanged);
     _scroll.dispose();
     _searchText.dispose();
     super.dispose();
@@ -398,6 +400,7 @@ class _FeedPageState extends State<FeedPage> {
   // 받아 둔 글 가운데 그 번호의 카드만 분석 상태와 칼로리, 사진 가림을 상세가 받은 글로 바꾼다 (JM-130)
   // 분석은 "분석 중"에서 끝난 상태로만 간다. 끝난 카드를 늦게 온 "분석 중"으로 되돌리지 않는다
   // (그사이 새로 고친 목록이 더 새 값이다). 그 글이 목록에 없으면 그대로 둔다
+  // 끼니와 나만 보기도 맞춘다 (JM-143): 상세에서 나만 보기로 바꾼 글은 카드를 숨기고(_shownPosts), 다시 공개하면 그 자리에 보인다
   void _setAnalysis(int id, PostDetail post) {
     if (!mounted) {
       return;
@@ -416,22 +419,65 @@ class _FeedPageState extends State<FeedPage> {
     final updated = shown.withAnalysisOf(post);
     if (updated.analysisStatus == shown.analysisStatus &&
         updated.totalKcal == shown.totalKcal &&
-        updated.photoHeld == shown.photoHeld) {
+        updated.photoHeld == shown.photoHeld &&
+        updated.mealLabel == shown.mealLabel &&
+        updated.privatePost == shown.privatePost) {
       return;
     }
     setState(() {
       _posts[index] = updated;
+      // 나만 보기로 바뀌었거나 다시 공개됐다 (JM-143). 검색이나 필터의 "N개"를 하나 줄이거나 늘린다
+      // 나만 보기가 되면 서버의 목록에서도 빠져 뒤의 글이 한 칸씩 당겨진다: 다음에는 마지막으로 받은 쪽부터 다시 받는다 (_removePost와 같다)
+      if (updated.privatePost != shown.privatePost) {
+        if (updated.privatePost && !_ended) {
+          _stepBack = true;
+        }
+        final total = _total;
+        if (total != null) {
+          _total = updated.privatePost
+              ? (total > 0 ? total - 1 : 0)
+              : total + 1;
+        }
+      }
     });
+    // 숨겨서 목록이 짧아져 화면을 다 채우지 못하면 다음 쪽을 받는다 (_removePost와 같다)
+    if (updated.privatePost) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadMoreIfNeeded());
+    }
+  }
+
+  // 다른 탭(내 글)에서 연 글 화면이 끼니나 공개를 바꿨으면 이 피드의 카드도 맞춘다 (JM-143, ApiClient.changedPost)
+  // 이 피드가 연 글 화면이 바꿨을 때도 불리지만, 그때는 onLoaded로 이미 맞춰서 바뀌는 것이 없다
+  // 받아 두지 않은 글이 공개가 됐고 받아 둔 첫 글보다 새 글이면 1쪽부터 다시 받는다 (JM-143 PR 전 검토):
+  // 나만 보기로 올린 글(올린 뒤 피드를 다시 받아도 빠진다)을 공개로 바꾸면, 피드의 맨 위에 들어갈 글인데 보이지 않았다.
+  // 받아 둔 글 사이에 들어갈 예전 글은 당겨서 새로 고치면 보인다 (보던 자리를 지키려고 다시 받지 않는다)
+  void _onPostChanged() {
+    final post = widget.api.changedPost.value;
+    if (post == null || !mounted) {
+      return;
+    }
+    if (_posts.any((card) => card.id == post.id)) {
+      _setAnalysis(post.id, post);
+    } else if (!post.privatePost &&
+        (_posts.isEmpty || post.id > _posts.first.id)) {
+      _refresh();
+    }
   }
 
   // 받아 둔 글 가운데 그 번호의 카드를 뺀다 (JM-135): 상세에서 지웠거나, 상세가 받아 보니 없는 글이거나 지운 글이었다
   // 검색이나 필터의 "N개"도 하나 줄인다. 그 글이 목록에 없으면 번호만 적어 둔다 (받는 중인 목록에 섞여 와도 넣지 않게)
+  // 나만 보기로 숨긴 카드면 그대로 둔다 (JM-143 PR 전 검토): 숨길 때 "N개"에서 이미 뺐고, 서버의 목록에서도 빠져 있어 당겨질 글이 없다.
+  // 받아 보니 없는 글(404)인 까닭이 지워서가 아니라 로그인이 끝나 손님으로 읽은 내 나만 보기 글일 수도 있다. 번호를 적어 두면(_goneIds)
+  // 다시 로그인해 공개로 바꿔도 앱을 다시 켤 때까지 이 피드에 넣지 않는다. 숨긴 카드로 두면 공개가 될 때 그 자리에 다시 보인다
   void _removePost(int id) {
     if (!mounted) {
       return;
     }
-    _goneIds.add(id);
     final index = _posts.indexWhere((post) => post.id == id);
+    if (index >= 0 && _posts[index].privatePost) {
+      return;
+    }
+    _goneIds.add(id);
     if (index < 0) {
       return;
     }
@@ -573,10 +619,21 @@ class _FeedPageState extends State<FeedPage> {
     );
   }
 
+  // 보일 카드: 받아 둔 글 가운데 나만 보기가 아닌 것 (JM-143)
+  // 피드는 나만 보기 글을 받지 않는다. 상세에서 나만 보기로 바꾼 글은 카드를 지우지 않고 숨겨 두었다가, 다시 공개하면 그 자리에 보인다
+  // (피드는 글 번호의 차례라, 다시 공개한 글은 서버의 피드에서도 같은 자리다)
+  List<FeedPost> get _shownPosts {
+    return [
+      for (final post in _posts)
+        if (!post.privatePost) post,
+    ];
+  }
+
   // 맨 위의 결과 줄 자리, 카드 줄들, 맨 아래 칸(받는 중, 받지 못함, 글 없음, 끝 표시)
   Widget _buildBody() {
+    final posts = _shownPosts;
     // 세 장씩 놓을 때의 줄 수 (올림). 예: 글 7개면 (7 + 2) ~/ 3 = 3줄
-    final rowCount = (_posts.length + 2) ~/ 3;
+    final rowCount = (posts.length + 2) ~/ 3;
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView.builder(
@@ -590,9 +647,9 @@ class _FeedPageState extends State<FeedPage> {
           if (index == 0) {
             return _buildResultArea();
           } else if (index == rowCount + 1) {
-            return _buildFooter();
+            return _buildFooter(posts);
           } else {
-            return _buildRow(index - 1);
+            return _buildRow(index - 1, posts);
           }
         },
       ),
@@ -600,15 +657,15 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   // row번째 줄의 카드 세 장. 마지막 줄이 세 장이 안 되면 빈칸을 남겨 칸 폭을 맞춘다 (웹의 격자와 같다)
-  Widget _buildRow(int row) {
+  Widget _buildRow(int row, List<FeedPost> posts) {
     final cells = <Widget>[];
     for (var column = 0; column < 3; column++) {
       final index = row * 3 + column;
       if (column > 0) {
         cells.add(const SizedBox(width: 8));
       }
-      if (index < _posts.length) {
-        final post = _posts[index];
+      if (index < posts.length) {
+        final post = posts[index];
         cells.add(
           Expanded(
             child: FeedCard(
@@ -629,14 +686,14 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   // 받는 중이면 도는 표시, 받지 못했으면 [다시 시도], 글이 없으면 안내, 끝까지 받았으면 끝 표시
-  Widget _buildFooter() {
-    if (_posts.isEmpty && _error == null && !_ended) {
+  Widget _buildFooter(List<FeedPost> posts) {
+    if (posts.isEmpty && _error == null && !_ended) {
       // 1. 첫 쪽을 받는 중
       return const Padding(
         padding: EdgeInsets.only(top: 120),
         child: Center(child: CircularProgressIndicator()),
       );
-    } else if (_posts.isEmpty && _error != null) {
+    } else if (posts.isEmpty && _error != null) {
       // 2. 첫 쪽을 받지 못함
       return Padding(
         padding: const EdgeInsets.only(top: 80),
@@ -663,7 +720,7 @@ class _FeedPageState extends State<FeedPage> {
           TextButton(onPressed: _retry, child: const Text('다시 시도')),
         ],
       );
-    } else if (_ended && _posts.isEmpty) {
+    } else if (_ended && posts.isEmpty) {
       // 3. 글이 없음: 검색했으면 검색 안내, 필터만 골랐으면 필터 안내 (웹과 같은 글)
       return Padding(
         padding: const EdgeInsets.only(top: 80),

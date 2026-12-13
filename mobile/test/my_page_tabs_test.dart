@@ -414,7 +414,14 @@ void main() {
       expect(find.text('점심  500 kcal', findRichText: true), findsOneWidget);
       expect(find.text('500 kcal'), findsOneWidget);
       expect(find.text('AI'), findsOneWidget);
-      expect(find.textContaining('웹의 글 화면에 있는 "끼니와 날짜"'), findsOneWidget);
+      // 끝 안내는 웹과 같은 글이다 (JM-143부터 앱의 글 화면에도 "끼니와 날짜"가 있다)
+      expect(
+        find.text(
+          '끼니와 먹은 날은 글 화면의 "끼니와 날짜"에서 고쳐요. 여럿이 함께 먹은 상은 올릴 때 "AI가 낸 후보를 보고 내가 확정할게요"를 골라 내 몫의 양으로 확정해 주세요.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('웹의 글 화면'), findsNothing);
       semantics.dispose();
     });
 

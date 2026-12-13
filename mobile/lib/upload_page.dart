@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'api_client.dart';
 import 'comment_forms.dart';
 import 'common_widgets.dart';
+import 'meal_fields.dart';
 import 'models.dart';
 import 'photo_picker.dart';
 import 'styles.dart';
@@ -15,7 +16,8 @@ import 'styles.dart';
 // 그때 넣은 비밀번호를 상세에 넘긴다: 방금 올린 글은 비밀번호를 다시 묻지 않고 확정할 수 있다 (JM-135, 웹의 confirmTrusted)
 // 마이페이지에서 로그인했으면(JM-136) 닉네임과 비밀번호 칸 대신 "닉네임 님의 글로 올려요"를 보이고 회원의 글로 올린다 (웹과 같다)
 // 회원의 글은 비밀번호가 없다. 상세가 로그인으로 내 글인지 알아 비밀번호 없이 고치게 한다
-// 끼니와 먹은 날은 아직 이 화면에서 고르지 않는다: 서버가 올린 때로 정하고, 회원은 웹의 글 화면에서 고친다 (웹은 이 화면에서 고른다)
+// 회원은 끼니와 먹은 날, 누가 볼까요(모두에게 공개, 나만 보기)도 고른다 (JM-143, 웹의 회원 글쓰기와 같은 칸과 문구)
+// 끼니와 먹은 날은 화면을 열 때의 한국 시각으로 미리 골라 두고, 사진을 고르면 사진을 찍은 시각으로 다시 고른다 (웹의 script와 같다)
 class UploadPage extends StatefulWidget {
   const UploadPage({
     super.key,
@@ -63,6 +65,17 @@ class _UploadPageState extends State<UploadPage> {
   String _confirmMode = 'AUTO';
   // 위치와 촬영 시각 제공 동의 (처음에는 동의하지 않음, 웹과 같다)
   bool _consent = false;
+  // 끼니와 먹은 날 (JM-143, 회원만 보낸다). 화면을 열 때의 한국 시각으로 미리 골라 둔다 (웹 글쓰기와 같다)
+  late String _meal;
+  late DateTime _eatenOn;
+  // 화면을 열 때 고른 끼니와 날짜. 사진을 바꿨는데 새 사진에서 찍은 시각을 못 읽으면 이 값으로 되돌린다 (앞 사진의 시각이 남지 않게, 웹과 같다)
+  late MealDay _firstMealDay;
+  // 끼니 칸 아래의 안내. 사진의 찍은 시각으로 골랐으면 "사진을 찍은 때(12월 9일 12:31)로 골라 뒀어요. ..."
+  String _mealHint = uploadMealHintText;
+  // 회원이 끼니나 날짜를 직접 바꿨는지. 바꿨으면 사진을 골라도 건드리지 않는다 (웹의 mealTouched)
+  bool _mealTouched = false;
+  // 나만 보기를 골랐는지 (처음에는 모두에게 공개, 웹과 같다)
+  bool _private = false;
   // 칸마다의 문구 (칸 이름 image, nickname, password, memo → 문구들). 서버가 준 것과, 보내기 전에 앱이 본 사진 크기
   Map<String, List<String>> _fieldErrors = {};
   // 칸과 상관없는 실패 문구 (예: 너무 자주 올림, 답을 받지 못함). 없으면 null
@@ -77,21 +90,34 @@ class _UploadPageState extends State<UploadPage> {
   // 사진 한도 (서버의 spring.servlet.multipart.max-file-size와 같다)
   static const int maxPhotoBytes = 10 * 1024 * 1024;
   // 문구를 보일 칸의 이름, 위에서부터 (서버의 PostCreateForm 칸 가운데 이 화면에 있는 것)
+  // 닉네임과 비밀번호는 비회원에게만, 끼니와 먹은 날과 공개는 회원에게만 있다 (_firstField)
   static const List<String> _shownFields = [
     'image',
     'nickname',
     'password',
+    'meal',
+    'eatenOn',
+    'visibility',
     'memo',
     'confirmMode',
     'locationConsent',
   ];
   // 사진 칸 아래의 크기 문구 (웹이 보내기 전에 띄우는 알림과 같은 글)
   static const String _tooLargeText = '사진은 10MB까지 올릴 수 있어요.';
+  // 회원에게만 있는 칸 (JM-143)
+  static const List<String> _memberFields = ['meal', 'eatenOn', 'visibility'];
 
   @override
   void initState() {
     super.initState();
-    _photo = widget.initialPhoto;
+    _firstMealDay = mealDayNow();
+    _meal = _firstMealDay.meal;
+    _eatenOn = _firstMealDay.day;
+    final photo = widget.initialPhoto;
+    _photo = photo;
+    if (photo != null) {
+      _pickMealFrom(photo);
+    }
   }
 
   @override
@@ -120,6 +146,7 @@ class _UploadPageState extends State<UploadPage> {
         _maybeSaved = false;
         _maybeSavedPasswords.clear();
         _fieldErrors = Map.of(_fieldErrors)..remove('image');
+        _pickMealFrom(photo);
       });
     } catch (error) {
       if (!mounted) {
@@ -134,6 +161,57 @@ class _UploadPageState extends State<UploadPage> {
     } finally {
       _picking = false;
     }
+  }
+
+  // 사진을 찍은 시각으로 끼니와 먹은 날을 다시 고른다 (JM-143, 웹 글쓰기의 script와 같다. setState 안에서 부른다)
+  // 회원이 끼니나 날짜를 직접 바꿨으면 그대로 둔다. 찍은 시각이 없거나 고를 수 없는 날(1년보다 전, 오늘보다 뒤)이면
+  // 화면을 열 때의 값과 안내로 되돌린다. 시각은 이 휴대폰에서만 읽고 서버로 보내지 않는다 (고른 끼니와 날만 간다)
+  void _pickMealFrom(PickedPhoto photo) {
+    if (_mealTouched) {
+      return;
+    }
+    final takenAt = photoTakenAt(photo.bytes);
+    final picked = takenAt == null
+        ? null
+        : mealDayFromTakenAt(takenAt, koreaToday());
+    if (takenAt != null && picked != null) {
+      _meal = picked.meal;
+      _eatenOn = picked.day;
+      _mealHint = takenAtHintText(takenAt);
+    } else {
+      _meal = _firstMealDay.meal;
+      _eatenOn = _firstMealDay.day;
+      _mealHint = uploadMealHintText;
+    }
+  }
+
+  // 끼니를 바꿨다 (회원이 직접). 이제 사진을 골라도 끼니와 날짜를 건드리지 않는다
+  void _changeMeal(String meal) {
+    if (meal == _meal) {
+      return;
+    }
+    setState(() {
+      _meal = meal;
+      _mealTouched = true;
+    });
+  }
+
+  // 먹은 날 칸을 눌렀다: 날짜 고르기 창을 열고, 다른 날을 골랐으면 바꾼다 (회원이 직접 바꾼 것이 된다)
+  // 자판은 칸의 초점을 직접 풀어 내린다 (글 화면의 _closeKeyboard와 같다). FocusScope.of(context).unfocus()는
+  // 화면이 기억한 칸을 지우지 않아, 창이 닫히면 메모 칸에 초점이 돌아와 자판이 다시 올라온다 (JM-143 PR 전 검토)
+  Future<void> _changeDay() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final picked = await pickMealDay(context, _eatenOn);
+    if (!mounted || picked == null || _sending) {
+      return;
+    }
+    if (mealDayText(picked) == mealDayText(_eatenOn)) {
+      return;
+    }
+    setState(() {
+      _eatenOn = picked;
+      _mealTouched = true;
+    });
   }
 
   // [올리기]: 보내는 동안 단추를 막는다. 올라가면 이 화면을 그 글의 상세로 바꾼다
@@ -165,6 +243,7 @@ class _UploadPageState extends State<UploadPage> {
       _fieldErrors = {};
       _failure = null;
     });
+    // 회원이면 끼니와 먹은 날, 공개도 보낸다 (JM-143). 비회원의 글은 보내지 않는다 (서버도 보지 않는다)
     final upload = PostUpload(
       photo: photo,
       nickname: member ? null : _nickname.text,
@@ -173,6 +252,9 @@ class _UploadPageState extends State<UploadPage> {
       locationConsent: _consent,
       uploadKey: uploadKey,
       confirmMode: _confirmMode,
+      meal: member ? _meal : null,
+      eatenOn: member ? mealDayText(_eatenOn) : null,
+      visibility: member ? (_private ? 'PRIVATE' : 'PUBLIC') : null,
     );
     try {
       final id = await widget.api.uploadPost(upload);
@@ -244,10 +326,14 @@ class _UploadPageState extends State<UploadPage> {
 
   // 문구가 있는 첫 칸의 이름 (위에서부터. 화면에 있는 칸에 문구가 없으면 null)
   // 로그인했으면 닉네임과 비밀번호 칸이 없다 (JM-136). 서버가 그 칸의 문구를 주면(로그인을 모르는 서버) 단추 아래에 알린다 (JM-136 검토)
+  // 로그인하지 않았으면 끼니와 먹은 날과 공개 칸이 없다 (JM-143)
   String? _firstField(Map<String, List<String>> errors) {
     final member = widget.api.session.loggedIn;
     for (final field in _shownFields) {
       if (member && (field == 'nickname' || field == 'password')) {
+        continue;
+      }
+      if (!member && _memberFields.contains(field)) {
         continue;
       }
       if (errors[field]?.isNotEmpty ?? false) {
@@ -291,10 +377,12 @@ class _UploadPageState extends State<UploadPage> {
                   ),
                   const Hint('칼로리 분석을 위해 위치 정보를 지운 사진을 Google(Gemini)로 보내요.'),
                   FieldErrors(_fieldErrors['image'], key: keyOf('image')),
-                  // 2와 3. 로그인했으면 "닉네임 님의 글로 올려요" (웹의 .post-as, JM-136), 아니면 닉네임과 비밀번호
-                  if (member != null)
-                    _PostAs(nickname: member.nickname)
-                  else ...[
+                  // 2와 3. 로그인했으면 "닉네임 님의 글로 올려요" (웹의 .post-as, JM-136)와 끼니, 먹은 날, 누가 볼까요 (JM-143)
+                  //       아니면 닉네임과 비밀번호
+                  if (member != null) ...[
+                    _PostAs(nickname: member.nickname),
+                    ..._memberChoices(keyOf),
+                  ] else ...[
                     // 2. 닉네임
                     const FormLabel('닉네임'),
                     CommentInputField(
@@ -387,6 +475,36 @@ class _UploadPageState extends State<UploadPage> {
     );
   }
 
+  // 회원의 끼니, 먹은 날, 누가 볼까요 (JM-143, 웹 글쓰기의 회원 칸과 같은 차례와 문구)
+  // 끼니: 다섯 가운데 하나. 먹은 날: 누르면 날짜 고르기 창. 그 아래 안내(사진으로 골랐으면 찍은 때), 누가 볼까요와 안내
+  // 앞서 보낸 것이 올라갔을 수도 있으면(_maybeSaved) 셋을 바꿀 수 없게 막고 까닭을 알린다 (JM-143 PR 전 검토):
+  // 다시 누르면 같은 열쇠라, 이미 올라갔으면 서버는 새로 보낸 값을 버리고 그 글을 준다 (JM-131). 그사이 나만 보기로 바꿨으면
+  // 나만 보기로 올린 줄 알지만 글은 공개로 남는다. 사진을 새로 고르면 열쇠가 새로 생겨 다시 고를 수 있다
+  List<Widget> _memberChoices(Key? Function(String? field) keyOf) {
+    final locked = _sending || _maybeSaved;
+    return [
+      if (_maybeSaved) const Hint(uploadChoicesKeptText),
+      const FormLabel('끼니'),
+      MealChoice(value: _meal, onChanged: locked ? null : _changeMeal),
+      FieldErrors(_fieldErrors['meal'], key: keyOf('meal')),
+      const FormLabel('먹은 날'),
+      MealDayBox(day: _eatenOn, onTap: locked ? null : _changeDay),
+      Hint(_mealHint),
+      FieldErrors(_fieldErrors['eatenOn'], key: keyOf('eatenOn')),
+      const FormLabel('누가 볼까요'),
+      VisibilityChoice(
+        private: _private,
+        onChanged: locked
+            ? null
+            : (private) => setState(() {
+                _private = private;
+              }),
+      ),
+      const Hint(uploadPrivateHintText),
+      FieldErrors(_fieldErrors['visibility'], key: keyOf('visibility')),
+    ];
+  }
+
   // 고른 사진(있으면)과 그 아래에 [사진 찍기] [앨범에서 고르기]
   // 웹은 사진 칸 하나를 누르면 휴대폰이 "사진 찍기 / 앨범에서 고르기"를 묻는다. 앱은 둘을 단추로 바로 보인다
   Widget _photoField() {
@@ -440,6 +558,10 @@ bool uploadMaybeSaved(Object error) {
   }
 }
 
+// 앞서 보낸 올리기가 올라갔을 수도 있을 때 회원의 끼니, 먹은 날, 공개 위에 보이는 안내 (JM-143 PR 전 검토)
+const String uploadChoicesKeptText =
+    '앞서 보낸 글이 올라갔을 수 있어서 끼니와 먹은 날, 공개는 지금 바꿀 수 없어요. 글이 열리면 글 화면에서 바꿔 주세요.';
+
 // 올리지 못했을 때 단추 아래에 보일 문구 (칸 검사와 사진 크기가 아닌 실패)
 // 너무 자주 올렸으면(429) 서버의 문구를 그대로 (웹의 에러 화면과 같은 문구: 잠시 뒤에, 또는 내일 다시)
 // 회원으로 올렸는데 로그인이 끝났으면(401 LOGIN_EXPIRED, JM-136) 이 화면에 맞는 문구. 이번 것은 저장되지 않았다
@@ -465,7 +587,8 @@ String uploadFailureText(Object error, {bool earlierMaybeSaved = false}) {
   }
 }
 
-// 로그인한 회원의 글쓴이 줄 (JM-136, 웹의 .post-as: 위 16, 닉네임을 굵게) 과 끼니 안내
+// 로그인한 회원의 글쓴이 줄 (JM-136, 웹의 .post-as: 위 16, 닉네임을 굵게)
+// 그 아래에 있던 끼니 안내("끼니와 먹은 날은 올리는 때로 정해져요...")는 뺐다: 이제 이 화면에서 고른다 (JM-143)
 class _PostAs extends StatelessWidget {
   const _PostAs({required this.nickname});
 
@@ -473,26 +596,20 @@ class _PostAs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 16),
-          child: Text.rich(
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Text.rich(
+        TextSpan(
+          children: [
             TextSpan(
-              children: [
-                TextSpan(
-                  text: nickname,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const TextSpan(text: ' 님의 글로 올려요'),
-              ],
+              text: nickname,
+              style: const TextStyle(fontWeight: FontWeight.w700),
             ),
-            style: const TextStyle(fontSize: 16, color: AppColors.text),
-          ),
+            const TextSpan(text: ' 님의 글로 올려요'),
+          ],
         ),
-        const Hint('끼니와 먹은 날은 올리는 때로 정해져요. 웹의 글 화면에서 고칠 수 있어요.'),
-      ],
+        style: const TextStyle(fontSize: 16, color: AppColors.text),
+      ),
     );
   }
 }

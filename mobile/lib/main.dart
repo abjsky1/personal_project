@@ -41,6 +41,11 @@ class JjikmukApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: '찍먹',
+      // 플러터가 그리는 글(날짜 고르기 창, 뒤로 단추의 이름, 글 복사 메뉴)을 한국어로 (JM-143: 먹은 날 고르기 창)
+      // 휴대폰의 언어와 상관없이 한국어로 둔다 (앱의 글은 모두 한국어다)
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: const [Locale('ko')],
+      locale: const Locale('ko'),
       // 웹처럼 흰 바탕에 초록을 쓴다. 위 막대도 흰색, 아래에 옅은 선 (웹의 머리 아래 선)
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(

@@ -25,6 +25,9 @@ import backend.post.model.entity.Post;
 // mealLabel: 끼니 이름 ("저녁", JM-140). 회원의 글에만 있고 비회원의 글은 null이다 (웹 상세의 닉네임 줄에 있는 끼니와 같은 값)
 // privatePost: 나만 보기 글인지 (JM-140). 글쓴 회원에게만 오는 값이다 (남에게는 404). 웹 상세처럼 앱도 이 글에는 좋아요와 댓글을 두지 않는다
 //   (서버도 나만 보기 글의 좋아요, 댓글, 앱 조회 기록에 404로 답한다)
+// meal, eatenOn: 끼니의 이름표("LUNCH")와 먹은 날("2026-12-09") (JM-143). 앱의 "끼니와 날짜" 칸이 처음에 골라 둘 값이다.
+//   글쓴 회원(mine)에게만 온다. 남과 비회원의 글에는 null이다 (먹은 날은 내 기록에만 쓰는 값이다. 웹도 이 칸은 글쓴 회원에게만 그린다)
+//   끼니를 채우기 전의 예전 회원 글도 null이다 (웹처럼 아무것도 골라 두지 않는다)
 // analysis: 분석 결과. 분석 기록이 없는 옛날 글은 null
 // 보내지 않는 값 (기획서 19.2): 비밀번호 해시, 위치(글과 다른 표에 있다), 사진의 촬영 시각, 분석의 내부 값(모델, 토큰, 걸린 시간, 오류 내용)
 public record AppPostDetail(
@@ -40,6 +43,8 @@ public record AppPostDetail(
         boolean mine ,
         String mealLabel ,
         boolean privatePost ,
+        String meal ,
+        String eatenOn ,
         Analysis analysis) {
 
     // 분석 결과: 웹 상세 화면과 같은 값이다 (FoodAnalysisService.getView)
@@ -99,6 +104,8 @@ public record AppPostDetail(
                 mine ,
                 post.getMeal() == null ? null : post.getMeal().getLabel() ,
                 post.isPrivate() ,
+                mine && post.getMeal() != null ? post.getMeal().name() : null ,
+                mine && post.getEatenOn() != null ? post.getEatenOn().toString() : null ,
                 analysis == null ? null : Analysis.of(analysis , post.hasPassword() || mine));
     }
 }

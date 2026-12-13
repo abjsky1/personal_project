@@ -4,6 +4,7 @@ import 'api_client.dart';
 import 'comment_forms.dart';
 import 'common_widgets.dart';
 import 'formats.dart';
+import 'meal_fields.dart';
 import 'models.dart';
 import 'styles.dart';
 
@@ -12,6 +13,7 @@ import 'styles.dart';
 // - 분석 칸 아래의 "후보에서 고르거나 직접 적어서 확정하기" (.analysis-confirm): 음식마다 후보를 고르거나 이름을 직접 적고 양을 고친다
 // 비밀번호로 고치는 글(비회원의 글)과, 이 앱에 로그인한 회원 자신의 글(JM-136, 내 글)에 나온다
 // 내 글이면 비밀번호 칸이 없다 (웹에서 로그인한 글쓴이가 보는 칸과 같다. 서버는 로그인 값으로 글쓴이인지 본다)
+// 내 글에는 "끼니와 날짜", "공개 바꾸기"도 있다 (JM-143, 웹 글 화면에서 글쓴 회원만 보는 칸)
 // 칸에 쓴 것과 보내는 중인지는 아래의 MemoDraft, ConfirmDraft(그리고 댓글과 같은 DeleteDraft)가 들고 있고, 글 상세가 지킨다
 // 보내고 받는 일은 글 상세(PostDetailPage)가 맡는다
 
@@ -24,8 +26,8 @@ const String passwordRequiredText = '비밀번호를 입력해 주세요.';
 const String invalidConfirmText =
     '확정할 수 없는 값이에요. 양은 1g부터 5,000g까지, 직접 적는 이름은 30자까지 적고, 음식은 하나 이상 남겨 주세요.';
 
-// 메모 아래에서 펼칠 수 있는 칸
-enum PostAction { memo, delete }
+// 메모 아래에서 펼칠 수 있는 칸 (끼니와 날짜, 공개 바꾸기는 내 글에만, JM-143)
+enum PostAction { memo, delete, meal, visibility }
 
 // 내 글을 로그인으로 고치려는데 그럴 수 없게 됐다는 답인지 (JM-136)
 // 로그인이 끝남(401 LOGIN_EXPIRED: 웹에서 다른 기기 모두 로그아웃, 비밀번호 바꿈, 30일 지남), 내 글이 아님(403 NOT_POST_OWNER)
@@ -64,6 +66,51 @@ class MemoDraft {
     memo.dispose();
     password.dispose();
   }
+}
+
+// 끼니와 날짜 칸의 입력과 상태 (JM-143)
+class MealDraft {
+  // 고른 끼니("LUNCH")와 먹은 날. 끼니를 채우기 전의 예전 글은 null이라 아무것도 골라져 있지 않다 (웹과 같다)
+  String? meal;
+  DateTime? day;
+  // 지금의 끼니와 날짜를 칸에 채웠는지 (MemoDraft.filled와 같다: 접었다 다시 펼쳐도 고르던 것은 그대로 둔다)
+  bool filled = false;
+  // 서버가 준 칸마다의 문구 (칸 이름 meal, eatenOn → 문구들)
+  Map<String, List<String>> fieldErrors = {};
+  // 칸과 상관없는 실패 문구 (보내지 못함). 없으면 null
+  String? failure;
+  // 보내고 답을 기다리는 중인지
+  bool sending = false;
+  // 문구를 그린 자리 (MemoDraft.messageKey와 같다)
+  final GlobalKey messageKey = GlobalKey();
+
+  // 칸 아래에 보일 문구들: 끼니, 먹은 날, 그 밖의 실패 차례로
+  List<String> get messages {
+    return [...?fieldErrors['meal'], ...?fieldErrors['eatenOn'], ?failure];
+  }
+
+  // 보내기 전에 지난 문구를 지운다
+  void clearMessages() {
+    fieldErrors = {};
+    failure = null;
+  }
+
+  // 글의 지금 끼니와 날짜를 채운다 (처음 펼칠 때)
+  void fill(PostDetail post) {
+    meal = post.meal;
+    day = parseMealDay(post.eatenOn);
+    filled = true;
+  }
+}
+
+// 공개 바꾸기 칸의 상태 (JM-143)
+class VisibilityDraft {
+  // 바꾸지 못했을 때의 문구. 없으면 null
+  String? failure;
+  // 보내고 답을 기다리는 중인지
+  bool sending = false;
+  // 문구를 그린 자리
+  final GlobalKey messageKey = GlobalKey();
 }
 
 // 확정 칸의 입력과 상태: 음식마다의 줄과 비밀번호
@@ -212,6 +259,24 @@ String memoFailureText(Object error) {
   }
 }
 
+// 끼니와 날짜, 공개를 바꾸지 못했을 때의 문구 (JM-143. 칸 검사가 아닌 실패)
+// 답을 받지 못했으면 다시 눌러도 된다 (같은 값을 두 번 보내도 결과는 같다)
+String mealFailureText(Object error) {
+  if (error is! ApiException) {
+    return '답을 받지 못했어요. 잠시 뒤에 다시 저장해 주세요.';
+  } else {
+    return '끼니와 날짜를 고치지 못했어요. 잠시 뒤에 다시 시도해 주세요.';
+  }
+}
+
+String visibilityFailureText(Object error) {
+  if (error is! ApiException) {
+    return '답을 받지 못했어요. 잠시 뒤에 다시 눌러 주세요.';
+  } else {
+    return '공개를 바꾸지 못했어요. 잠시 뒤에 다시 시도해 주세요.';
+  }
+}
+
 // 글을 지우지 못했을 때의 문구. 비밀번호가 틀리면 서버의 문구를 그대로
 // 답을 받지 못했으면 글 상세가 글을 다시 받아 본다 (지워졌으면 "없는 글이거나 지운 글이에요." 화면이 된다)
 String postDeleteFailureText(Object error) {
@@ -274,8 +339,9 @@ Future<bool> askBeforeSending(BuildContext context, String question) async {
 }
 
 // 메모 아래의 "메모 수정", "글 삭제" (웹의 .post-actions: 댓글의 "답글", "삭제"와 같은 모양)
-// 둘 다 접혀 있으면 한 줄에 (사이 12), 하나를 펼치면 웹처럼 각자 한 줄을 쓰고 펼친 칸이 그 아래에 온다
-// 하나를 펼치면 다른 하나는 접힌다 (웹의 같은 name을 단 details와 같다)
+// 내 글이면 그 뒤에 "끼니와 날짜 (점심, 12월 9일)", "공개 바꾸기"도 있다 (JM-143. mealForm, visibilityForm이 있을 때)
+// 접힌 것들은 한 줄에 이어 놓고 (사이 12, 넘치면 다음 줄), 펼친 것은 웹처럼 혼자 한 줄을 쓰고 펼친 칸이 그 아래에 온다
+// 하나를 펼치면 다른 것은 접힌다 (웹의 같은 name을 단 details와 같다)
 class PostActions extends StatelessWidget {
   const PostActions({
     super.key,
@@ -283,6 +349,9 @@ class PostActions extends StatelessWidget {
     required this.onToggle,
     required this.memoForm,
     required this.deleteForm,
+    this.mealText,
+    this.mealForm,
+    this.visibilityForm,
   });
 
   // 펼친 칸 (접혀 있으면 null)
@@ -290,30 +359,178 @@ class PostActions extends StatelessWidget {
   final ValueChanged<PostAction> onToggle;
   final Widget memoForm;
   final Widget deleteForm;
+  // "끼니와 날짜" 글자 (괄호 안에 지금의 끼니와 날짜. mealToggleText)
+  final String? mealText;
+  // 끼니와 날짜 칸, 공개 바꾸기 칸 (내 글에만. 없으면 그 글자도 없다)
+  final Widget? mealForm;
+  final Widget? visibilityForm;
 
   @override
   Widget build(BuildContext context) {
-    final memoToggle = ActionToggle(
-      text: '메모 수정',
-      open: open == PostAction.memo,
-      onTap: () => onToggle(PostAction.memo),
-    );
-    final deleteToggle = ActionToggle(
-      text: '글 삭제',
-      open: open == PostAction.delete,
-      onTap: () => onToggle(PostAction.delete),
-    );
-    if (open == null) {
-      return Wrap(spacing: 12, children: [memoToggle, deleteToggle]);
+    final meal = mealForm;
+    final visibility = visibilityForm;
+    final actions = <(PostAction, String, Widget)>[
+      (PostAction.memo, '메모 수정', memoForm),
+      (PostAction.delete, '글 삭제', deleteForm),
+      if (meal != null) (PostAction.meal, mealText ?? '끼니와 날짜', meal),
+      if (visibility != null) (PostAction.visibility, '공개 바꾸기', visibility),
+    ];
+    final children = <Widget>[];
+    var closed = <Widget>[];
+    // 모아 둔 접힌 글자들을 한 줄(넘치면 다음 줄)로 놓는다
+    void addClosed() {
+      if (closed.isNotEmpty) {
+        children.add(Wrap(spacing: 12, children: closed));
+        closed = [];
+      }
+    }
+
+    for (final (action, text, form) in actions) {
+      final toggle = ActionToggle(
+        text: text,
+        open: open == action,
+        onTap: () => onToggle(action),
+      );
+      if (open == action) {
+        addClosed();
+        children.add(Align(alignment: Alignment.centerLeft, child: toggle));
+        children.add(form);
+      } else {
+        closed.add(toggle);
+      }
+    }
+    addClosed();
+    if (children.length == 1) {
+      return children.first;
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Align(alignment: Alignment.centerLeft, child: memoToggle),
-        if (open == PostAction.memo) memoForm,
-        Align(alignment: Alignment.centerLeft, child: deleteToggle),
-        if (open == PostAction.delete) deleteForm,
-      ],
+      children: children,
+    );
+  }
+}
+
+// "끼니와 날짜"의 글자 (JM-143, 웹과 같다): 먹은 날이 있으면 괄호 안에 끼니와 날짜 ("끼니와 날짜 (점심, 12월 9일)")
+// 끼니를 채우기 전의 예전 글은 괄호가 없다
+String mealToggleText(PostDetail post) {
+  final day = parseMealDay(post.eatenOn);
+  if (day == null) {
+    return '끼니와 날짜';
+  }
+  var label = '';
+  for (final (meal, name) in mealChoices) {
+    if (meal == post.meal) {
+      label = name;
+    }
+  }
+  return '끼니와 날짜 ($label, ${day.month}월 ${day.day}일)';
+}
+
+// 끼니와 날짜 칸 (JM-143, 웹의 .post-meal-form): 끼니 다섯을 한 줄에 이어 놓고(넘치면 다음 줄),
+// 그 아래 한 줄에 먹은 날 칸과 작은 [저장], 그 아래 안내와 문구 (웹의 칸 사이 8)
+// 먹은 날 칸을 누르면 날짜 고르기 창 (1년 전부터 오늘까지. 1년이 지난 글은 그 글의 날짜부터, 웹과 같다)
+// onSubmit이 null이면(보내는 중) 단추를 누를 수 없고, 단추는 "저장하는 중…"이 된다
+class MealEditForm extends StatelessWidget {
+  const MealEditForm({
+    super.key,
+    required this.draft,
+    required this.onMeal,
+    required this.onDay,
+    this.onSubmit,
+  });
+
+  final MealDraft draft;
+  final ValueChanged<String> onMeal;
+  final VoidCallback onDay;
+  final VoidCallback? onSubmit;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MealChoice(
+            value: draft.meal,
+            onChanged: draft.sending ? null : onMeal,
+          ),
+          const SizedBox(height: 8),
+          // 한 줄에 놓고, 자리가 모자라면 [저장]을 다음 줄로 내린다 (JM-143 PR 전 검토: 폭 360의 휴대폰에서 글자를 1.5배로
+          // 키우면 Row가 108만큼 넘쳐 [저장하는 중…]이 잘렸다). 날짜 칸은 안에서 Align으로 줄의 폭을 다 차지하려 해서
+          // IntrinsicWidth로 글자 폭만큼만 쓰게 한다 (Row 안에서와 같은 크기)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              IntrinsicWidth(
+                child: MealDayBox(
+                  day: draft.day,
+                  onTap: draft.sending ? null : onDay,
+                ),
+              ),
+              SmallButton(
+                text: draft.sending ? '저장하는 중…' : '저장',
+                color: AppColors.green,
+                onPressed: onSubmit,
+              ),
+            ],
+          ),
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Hint(mealHintText),
+          ),
+          FieldErrors(draft.messages, key: draft.messageKey),
+        ],
+      ),
+    );
+  }
+}
+
+// 공개 바꾸기 칸 (JM-143, 웹의 .post-visibility-form): 작은 초록 단추 하나와 그 아래 안내
+// 나만 보기 글이면 [모두에게 공개하기], 공개 글이면 [나만 보기로 바꾸기]. 웹처럼 다시 묻지 않는다 (언제든 되돌릴 수 있다)
+// onSubmit이 null이면(보내는 중) 단추를 누를 수 없고, 단추는 "바꾸는 중…"이 된다
+class VisibilityForm extends StatelessWidget {
+  const VisibilityForm({
+    super.key,
+    required this.draft,
+    required this.privatePost,
+    this.onSubmit,
+  });
+
+  final VisibilityDraft draft;
+  final bool privatePost;
+  final VoidCallback? onSubmit;
+
+  @override
+  Widget build(BuildContext context) {
+    final failure = draft.failure;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SmallButton(
+              text: draft.sending
+                  ? '바꾸는 중…'
+                  : (privatePost ? '모두에게 공개하기' : '나만 보기로 바꾸기'),
+              color: AppColors.green,
+              onPressed: onSubmit,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Hint(privatePost ? toPublicHintText : toPrivateHintText),
+          ),
+          FieldErrors(
+            failure == null ? null : [failure],
+            key: draft.messageKey,
+          ),
+        ],
+      ),
     );
   }
 }

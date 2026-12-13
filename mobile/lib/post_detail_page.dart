@@ -8,6 +8,7 @@ import 'comment_section.dart';
 import 'common_widgets.dart';
 import 'formats.dart';
 import 'liked_posts.dart';
+import 'meal_fields.dart';
 import 'models.dart';
 import 'post_edit_forms.dart';
 import 'styles.dart';
@@ -18,6 +19,7 @@ import 'styles.dart';
 // 분석 중인 글이면 웹처럼 2초마다 분석이 끝났는지 묻고, 끝나면 글을 다시 받아 결과를 보인다 (JM-130)
 // 비회원의 글에는 웹처럼 메모 수정, 글 삭제, 확정하기 칸이 있다 (JM-135, post_edit_forms.dart)
 // 마이페이지에서 로그인한 회원 자신의 글(서버가 준 mine)에도 있고, 그때는 비밀번호를 묻지 않는다 (JM-136, 웹의 글쓴 회원과 같다)
+// 내 글에는 "끼니와 날짜", "공개 바꾸기"도 있다 (JM-143, 웹의 글쓴 회원과 같다)
 class PostDetailPage extends StatefulWidget {
   const PostDetailPage({
     super.key,
@@ -101,12 +103,14 @@ class _PostDetailPageState extends State<PostDetailPage> {
   // 60초를 물어도 끝나지 않았는지. 분석 칸의 안내가 "오래 걸리고 있어요"로 바뀐다
   bool _waitedTooLong = false;
 
-  // 메모 아래에서 펼친 칸 (JM-135, 메모 수정이나 글 삭제). 접혀 있으면 null
+  // 메모 아래에서 펼친 칸 (JM-135, 메모 수정이나 글 삭제. 내 글이면 끼니와 날짜, 공개 바꾸기도, JM-143). 접혀 있으면 null
   PostAction? _openAction;
-  // 메모 수정, 글 삭제, 확정 칸에 쓴 것과 상태 (JM-135)
+  // 메모 수정, 글 삭제, 확정 칸에 쓴 것과 상태 (JM-135), 끼니와 날짜, 공개 바꾸기 칸의 상태 (JM-143)
   // 글을 다시 받거나(당겨서 새로 고침, 분석이 끝남) 칸이 화면 밖으로 나가도 쓰던 것을 잃지 않게 이 화면이 들고 있다
   final MemoDraft _memoDraft = MemoDraft();
   final DeleteDraft _deleteDraft = DeleteDraft();
+  final MealDraft _mealDraft = MealDraft();
+  final VisibilityDraft _visibilityDraft = VisibilityDraft();
   // 확정 칸이 없는 글(확정할 수 없거나 이미 확정한 글, 비밀번호로 고치지 않는 글)은 null
   ConfirmDraft? _confirmDraft;
   // 이 화면이 마지막으로 본 로그인 값 (JM-136 검토). 바뀌면 글과 댓글을 다시 받는다 (_onLoginChanged)
@@ -612,7 +616,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
   }
 
   // "메모 수정", "글 삭제"를 누르면 그 칸을 펼치거나 접는다. 하나를 펼치면 다른 하나는 접힌다 (JM-135, 웹과 같다)
-  // 메모 수정 칸을 처음 펼칠 때(저장한 뒤로는 다시 처음) 지금의 메모를 채운다
+  // 메모 수정 칸을 처음 펼칠 때(저장한 뒤로는 다시 처음) 지금의 메모를 채운다. 끼니와 날짜 칸도 같다 (JM-143)
   void _toggleAction(PostAction action) {
     setState(() {
       if (_openAction == action) {
@@ -624,7 +628,159 @@ class _PostDetailPageState extends State<PostDetailPage> {
         _memoDraft.memo.text = _post?.memo ?? '';
         _memoDraft.filled = true;
       }
+      final post = _post;
+      if (action == PostAction.meal && !_mealDraft.filled && post != null) {
+        _mealDraft.fill(post);
+      }
     });
+  }
+
+  // 끼니와 날짜 칸의 끼니를 골랐다 (JM-143)
+  void _pickMeal(String meal) {
+    setState(() {
+      _mealDraft.meal = meal;
+    });
+  }
+
+  // 끼니와 날짜 칸의 먹은 날을 눌렀다: 날짜 고르기 창을 열고, 골랐으면 바꾼다 (JM-143)
+  // 1년이 지난 글은 창이 저장된 날짜부터 열린다 (saved, 웹의 min과 같다)
+  Future<void> _pickMealDay() async {
+    _closeKeyboard();
+    final picked = await pickMealDay(
+      context,
+      _mealDraft.day,
+      saved: parseMealDay(_post?.eatenOn),
+    );
+    if (!mounted || picked == null || _mealDraft.sending) {
+      return;
+    }
+    setState(() {
+      _mealDraft.day = picked;
+    });
+  }
+
+  // 끼니와 날짜를 고친다 (JM-143, 웹 글 화면의 "끼니와 날짜"와 같다). 고치면 서버가 준 글로 바꾸고 칸을 접는다
+  // 고치지 못하면 칸 아래에 까닭을 보인다: 칸 검사(고르지 않음, 고를 수 없는 날, 서버가 웹과 같은 문구로), 보내지 못함
+  // 그사이 지운 글이면 안내 화면으로, 로그인이 끝났거나 내 글이 아니게 됐으면 _notMineAnymore (메모 수정과 같다)
+  Future<void> _saveMeal() async {
+    final draft = _mealDraft;
+    if (draft.sending) {
+      return;
+    }
+    final day = draft.day;
+    setState(() {
+      draft.sending = true;
+      draft.clearMessages();
+    });
+    final sentToken = widget.api.session.token;
+    final PostDetail post;
+    try {
+      post = await widget.api.changeMeal(
+        widget.postId,
+        draft.meal,
+        day == null ? null : mealDayText(day),
+      );
+    } catch (error) {
+      draft.sending = false;
+      if (error is ApiException && error.code == 'POST_NOT_FOUND') {
+        _gone();
+        return;
+      }
+      if (error is ApiException && lostOwnership(error)) {
+        await _notMineAnymore(error);
+        return;
+      }
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        if (error is ApiException && error.fieldErrors.isNotEmpty) {
+          draft.fieldErrors = error.fieldErrors;
+        } else {
+          draft.failure = mealFailureText(error);
+        }
+      });
+      _showMessage(draft.messageKey);
+      return;
+    }
+    // 고쳤다: 서버가 준 글로 바꾸고 칸을 접는다. 다음에 펼치면 고친 끼니와 날짜를 채운다
+    // 이 화면을 연 목록의 카드도 끼니를 맞춘다 (onLoaded). 다른 탭의 목록은 changedPost를 듣고 맞춘다
+    // 받는 중이던 글의 답은 버린다 (_skipOlderLoads)
+    draft.sending = false;
+    _skipOlderLoads(sentToken);
+    widget.onLoaded?.call(post);
+    widget.api.changedPost.value = post;
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      draft.filled = false;
+      _openAction = null;
+      _setPost(post);
+    });
+  }
+
+  // 공개를 바꾼다 (JM-143, 웹 글 화면의 "공개 바꾸기"와 같다): 공개 글은 나만 보기로, 나만 보기 글은 공개로
+  // 바꾸면 서버가 준 글로 바꾸고 칸을 접는다. 피드는 나만 보기가 된 카드를 숨기고, 내 글의 카드는 "나만 보기"를 달거나 뗀다 (onLoaded)
+  // 공개가 됐으면 좋아요 단추와 댓글이 나온다: 나만 보기였던 동안 받지 못한 댓글을 새로 받는다
+  Future<void> _changeVisibility() async {
+    final draft = _visibilityDraft;
+    final shown = _post;
+    if (draft.sending || shown == null) {
+      return;
+    }
+    setState(() {
+      draft.sending = true;
+      draft.failure = null;
+    });
+    final sentToken = widget.api.session.token;
+    final PostDetail post;
+    try {
+      post = await widget.api.changeVisibility(
+        widget.postId,
+        private: !shown.privatePost,
+      );
+    } catch (error) {
+      draft.sending = false;
+      if (error is ApiException && error.code == 'POST_NOT_FOUND') {
+        _gone();
+        return;
+      }
+      if (error is ApiException && lostOwnership(error)) {
+        await _notMineAnymore(error);
+        return;
+      }
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        draft.failure = visibilityFailureText(error);
+      });
+      _showMessage(draft.messageKey);
+      return;
+    }
+    // 이 화면을 연 목록(onLoaded)과 다른 탭의 목록(changedPost)이 카드를 맞춘다
+    // 받는 중이던 글의 답은 버린다 (_skipOlderLoads): 늦게 온 바꾸기 전의 글이 나만 보기를 공개로 되돌려 그리고,
+    // 피드에 숨긴 카드를 다시 보인다
+    draft.sending = false;
+    _skipOlderLoads(sentToken);
+    widget.onLoaded?.call(post);
+    widget.api.changedPost.value = post;
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _openAction = null;
+      _setPost(post);
+      // 공개가 됐으면 댓글을 새로 받는다. 나만 보기였던 동안의 받기 실패(서버가 404로 답한다)는 지운다:
+      // 두지 않으면 받는 동안 "댓글을 불러오지 못했어요."가 보인다 (JM-143 PR 전 검토. 받는 동안은 도는 표시)
+      if (!post.privatePost) {
+        _commentsFailed = false;
+      }
+    });
+    if (!post.privatePost) {
+      _loadComments();
+    }
   }
 
   // 메모를 고친다 (JM-135). 고치면 서버가 준 글로 바꾸고 칸을 접는다 (웹은 상세 화면을 다시 연다)
@@ -653,6 +809,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
       draft.sending = true;
       draft.clearMessages();
     });
+    final sentToken = widget.api.session.token;
     final PostDetail post;
     try {
       post = await widget.api.updateMemo(
@@ -686,7 +843,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
       return;
     }
     // 3. 고쳤다: 서버가 준 글로 바꾸고 칸을 접는다. 비밀번호는 지우고, 다음에 펼치면 고친 메모를 채운다
+    //    받는 중이던 글의 답은 버린다 (_skipOlderLoads. JM-143 PR 전 검토에서 끼니, 공개와 함께 고침)
     draft.sending = false;
+    _skipOlderLoads(sentToken);
     widget.onLoaded?.call(post);
     if (!mounted) {
       return;
@@ -933,6 +1092,17 @@ class _PostDetailPageState extends State<PostDetailPage> {
     await _load();
   }
 
+  // 메모, 끼니, 공개를 고친 답을 받았다 (JM-143 PR 전 검토): 받는 중이던 글의 답은 버린다 (_loads를 올리면 _load가 버린다)
+  // 고치기 전에 보낸 읽기(당겨서 새로 고침, 분석이 끝나 다시 받기)의 답이 늦게 오면 고친 것을 되돌려 그린다. 고친 답이 그보다 새 글이다
+  // 다만 보내는 사이에 로그인이 바뀌었으면(앱으로 돌아와 끝난 것을 앎) 버린 것 가운데 로그인에 맞춰 다시 받던 글(_onLoginChanged)이
+  // 있다. 고친 답은 보낼 때의 로그인으로 읽은 글이라 내 글의 고치는 칸이 남으므로, 지금 로그인으로 다시 받는다
+  void _skipOlderLoads(String? sentToken) {
+    _loads++;
+    if (mounted && widget.api.session.token != sentToken) {
+      _load();
+    }
+  }
+
   // 자판을 내린다 (JM-135). 묻는 창이 닫히면 플러터는 이 화면이 마지막으로 기억한 칸에 초점을 되돌려 자판이 다시 올라온다
   // (아이폰의 숫자 자판에는 닫는 단추도 없다). 칸의 초점을 칸에서 직접 풀면 화면이 기억한 칸도 지워진다
   void _closeKeyboard() {
@@ -1106,7 +1276,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
               ),
             ),
           // 3-1. "메모 수정", "글 삭제" (JM-135). 비밀번호로 고치는 글(비회원의 글)과 내 글(JM-136)에만
-          //      내 글이면 비밀번호 칸이 없다 (mine, withPassword)
+          //      내 글이면 비밀번호 칸이 없다 (mine, withPassword). 내 글이면 "끼니와 날짜", "공개 바꾸기"도 (JM-143)
           if (post.passwordPost || post.mine)
             PostActions(
               key: const ValueKey('post-actions'),
@@ -1123,6 +1293,24 @@ class _PostDetailPageState extends State<PostDetailPage> {
                 buttonText: _deleteDraft.sending ? '삭제하는 중…' : '삭제',
                 withPassword: !post.mine,
               ),
+              mealText: post.mine ? mealToggleText(post) : null,
+              mealForm: post.mine
+                  ? MealEditForm(
+                      draft: _mealDraft,
+                      onMeal: _pickMeal,
+                      onDay: _pickMealDay,
+                      onSubmit: _mealDraft.sending ? null : _saveMeal,
+                    )
+                  : null,
+              visibilityForm: post.mine
+                  ? VisibilityForm(
+                      draft: _visibilityDraft,
+                      privatePost: post.privatePost,
+                      onSubmit: _visibilityDraft.sending
+                          ? null
+                          : _changeVisibility,
+                    )
+                  : null,
             ),
           // 4. AI 분석 결과 (분석 기록이 없는 옛날 글은 없다). 확정할 수 있는 글이면 그 아래에 확정 칸 (JM-135)
           if (analysis != null)

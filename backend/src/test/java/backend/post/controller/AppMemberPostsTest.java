@@ -8,11 +8,14 @@ import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -53,16 +56,19 @@ import backend.member.model.entity.Member;
 import backend.member.model.repository.MemberRepository;
 import backend.member.service.LoginService;
 import backend.member.service.MemberTokens;
+import backend.post.model.entity.Meal;
 import backend.post.model.entity.Post;
 import backend.post.model.entity.PostStatus;
 import backend.post.model.entity.PostVisibility;
 import backend.post.model.repository.PostRepository;
+import backend.post.model.vo.MealDay;
 import backend.userevent.model.vo.Requester;
 import jakarta.persistence.EntityManager;
 import jakarta.servlet.http.Cookie;
 import tools.jackson.databind.json.JsonMapper;
 
 // 앱에 로그인한 회원의 글 (JM-136): 회원으로 올리기, 자기 글의 메모 수정과 확정과 삭제, 글 상세의 "내 글"
+// 끼니와 먹은 날, 나만 보기를 골라 올리기와 자기 글의 끼니와 날짜, 공개 바꾸기 (JM-143)
 // 앱은 로그인 값을 머리글 Authorization: Bearer로 싣는다 (AppLoginReader). 웹에서 로그인한 회원과 같은 규칙인지 본다:
 // - 회원의 글은 닉네임과 비밀번호 없이 올리고, 고치고 지우는 것은 그 회원의 로그인으로만 (비밀번호를 보지 않는다)
 // - 남의 회원 글은 403 NOT_POST_OWNER, 비회원의 글은 로그인했어도 글 비밀번호가 맞아야 한다
@@ -143,7 +149,7 @@ class AppMemberPostsTest {
         assertThat(post.hasPassword()).isFalse();
         assertThat(post.getMemo()).isEqualTo("앱에서 회원으로");
         assertThat(post.getVisibility()).isEqualTo(PostVisibility.PUBLIC);
-        // 앱은 끼니와 먹은 날을 아직 보내지 않는다: 서버가 올린 때로 정한다 (웹 글 화면에서 고칠 수 있다)
+        // 끼니와 먹은 날을 보내지 않으면 (JM-143 전의 앱) 서버가 올린 때로 정한다
         assertThat(post.getMeal()).isNotNull();
         assertThat(post.getEatenOn()).isNotNull();
 
@@ -181,6 +187,8 @@ class AppMemberPostsTest {
         expired(send(post , "memo" , "{\"memo\":\"바꾸면 안 됨\"}" , token));
         expired(send(post , "confirm" , confirmAllFirst() , token));
         expired(send(post , "delete" , "{}" , token));
+        expired(send(post , "meal" , "{\"meal\":\"DINNER\",\"eatenOn\":\"" + MealDay.today() + "\"}" , token));
+        expired(send(post , "visibility" , "{\"visibility\":\"PRIVATE\"}" , token));
         // 모양이 틀린 값도 같다
         expired(send(post , "memo" , "{\"memo\":\"바꾸면 안 됨\"}" , "not-a-token"));
 
@@ -188,6 +196,7 @@ class AppMemberPostsTest {
         Post after = reload(post);
         assertThat(after.getMemo()).isNull();
         assertThat(after.getStatus()).isEqualTo(PostStatus.ACTIVE);
+        assertThat(after.getVisibility()).isEqualTo(PostVisibility.PUBLIC);
         assertThat(foodAnalysisRepository.findById(post.getId()).orElseThrow().getConfirmedAt()).isNull();
     }
 
@@ -427,6 +436,178 @@ class AppMemberPostsTest {
         Post post = reload(postRepository.findById(((Number) first.read("$.id")).longValue()).orElseThrow());
         assertThat(post.getMemberId()).isEqualTo(member.getId());
         assertThat(post.getNickname()).isEqualTo("앱회원십칠");
+    }
+
+    // 앱이 고른 끼니와 먹은 날, 나만 보기로 올린다 (JM-143. 웹의 회원 글쓰기와 같은 칸이라 서버는 그대로다)
+    // 글쓴 회원의 상세에는 끼니의 이름표(meal)와 먹은 날(eatenOn)이 온다 (앱의 "끼니와 날짜" 칸이 처음에 골라 둘 값). 남에게는 null이다
+    @Test
+    void 앱이_고른_끼니와_먹은_날과_나만_보기로_올리고_글쓴이만_그_값을_받는다() throws Exception{
+        Member owner = save("jmapost18" , "앱회원십팔");
+        Member other = save("jmapost19" , "앱회원십구");
+        String ownerToken = loginService.start(owner.getId() , true , APP);
+        // 서버가 올린 때로 고르는 값(오늘이나 어제, 그 시각의 끼니)과 다르게 보낸다: 같으면 보낸 값을 버려도 통과한다 (JM-143 PR 전 검토)
+        // 간식(15시 ~ 17시)이 골라질 때와 1분 뒤면 아침을 보낸다 (아침은 간식과 붙어 있지 않다)
+        LocalDate threeDaysAgo = MealDay.today().minusDays(3);
+        Instant now = Instant.now();
+        Meal chosen = MealDay.guess(now).meal() == Meal.SNACK || MealDay.guess(now.plusSeconds(60)).meal() == Meal.SNACK
+                ? Meal.BREAKFAST : Meal.SNACK;
+
+        mockMvc.perform(bearer(multipart("/api/posts").file(photo).param("meal" , chosen.name()).param("eatenOn" , threeDaysAgo.toString())
+                .param("visibility" , "PRIVATE") , ownerToken)).andExpect(status().isCreated());
+        Post post = latestPost();
+        assertThat(post.getMeal()).isEqualTo(chosen);
+        assertThat(post.getEatenOn()).isEqualTo(threeDaysAgo);
+        assertThat(post.getVisibility()).isEqualTo(PostVisibility.PRIVATE);
+        mockMvc.perform(bearer(get("/api/posts/" + post.getId()) , ownerToken)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.meal").value(chosen.name())).andExpect(jsonPath("$.mealLabel").value(chosen.getLabel()))
+                .andExpect(jsonPath("$.eatenOn").value(threeDaysAgo.toString())).andExpect(jsonPath("$.privatePost").value(true));
+
+        // 공개 글이면 남도 끼니를 보지만(mealLabel) 끼니의 이름표와 먹은 날은 받지 않는다 (로그인한 남, 로그인하지 않은 앱)
+        mockMvc.perform(bearer(multipart("/api/posts").file(photo).param("meal" , "LUNCH").param("eatenOn" , threeDaysAgo.toString()) , ownerToken))
+                .andExpect(status().isCreated());
+        Post open = latestPost();
+        assertThat(open.getVisibility()).isEqualTo(PostVisibility.PUBLIC);
+        for(ResultActions result : List.of(
+                mockMvc.perform(bearer(get("/api/posts/" + open.getId()) , loginService.start(other.getId() , true , APP))) ,
+                mockMvc.perform(get("/api/posts/" + open.getId())))){
+            DocumentContext detail = json(result.andExpect(status().isOk()));
+            assertThat((String) detail.read("$.mealLabel")).isEqualTo("점심");
+            assertThat((String) detail.read("$.meal")).isNull();
+            assertThat((String) detail.read("$.eatenOn")).isNull();
+        }
+    }
+
+    // 자기 글의 끼니와 날짜, 공개를 바꾼다 (JM-143, 웹 글 화면의 두 칸과 같은 처리). 답은 바꾼 뒤의 글이다
+    @Test
+    void 자기_글의_끼니와_날짜와_공개를_바꾼다() throws Exception{
+        Member member = save("jmapost20" , "앱회원이십");
+        String token = loginService.start(member.getId() , true , APP);
+        Post post = uploadAndAnalyze(token);
+        LocalDate twoDaysAgo = MealDay.today().minusDays(2);
+        // 올린 때 서버가 고른 끼니와 다른 끼니로 바꾼다 (같으면 바꾸지 않아도 통과한다, JM-143 PR 전 검토)
+        Meal target = post.getMeal() == Meal.LATE_NIGHT ? Meal.BREAKFAST : Meal.LATE_NIGHT;
+
+        send(post , "meal" , "{\"meal\":\"" + target + "\",\"eatenOn\":\"" + twoDaysAgo + "\"}" , token)
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.meal").value(target.name())).andExpect(jsonPath("$.mealLabel").value(target.getLabel()))
+                .andExpect(jsonPath("$.eatenOn").value(twoDaysAgo.toString())).andExpect(jsonPath("$.mine").value(true));
+        Post changed = reload(post);
+        assertThat(changed.getMeal()).isEqualTo(target);
+        assertThat(changed.getEatenOn()).isEqualTo(twoDaysAgo);
+
+        send(post , "visibility" , "{\"visibility\":\"PRIVATE\"}" , token)
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.privatePost").value(true));
+        assertThat(reload(post).getVisibility()).isEqualTo(PostVisibility.PRIVATE);
+        mockMvc.perform(get("/api/posts/" + post.getId())).andExpect(status().isNotFound());
+        // 이미 나만 보기면 바꾸지 않고 200
+        send(post , "visibility" , "{\"visibility\":\"PRIVATE\"}" , token).andExpect(status().isOk()).andExpect(jsonPath("$.privatePost").value(true));
+        send(post , "visibility" , "{\"visibility\":\"PUBLIC\"}" , token).andExpect(status().isOk()).andExpect(jsonPath("$.privatePost").value(false));
+        assertThat(reload(post).getVisibility()).isEqualTo(PostVisibility.PUBLIC);
+        mockMvc.perform(get("/api/posts/" + post.getId())).andExpect(status().isOk());
+    }
+
+    // 끼니와 날짜 칸이 비었거나 틀리면 400과 그 칸의 문구다 (웹 글 화면과 같은 문구). 고를 수 없는 날은 먹은 날 칸의 문구
+    // 한 칸만 틀리면 그 칸의 문구만 온다. 고를 수 있는 끝 날(오늘, 365일 전)은 받는다
+    // 1년이 지난 글은 날짜를 그대로 두고 끼니만 고칠 수 있다 (웹과 같다)
+    // 오늘은 처음에 한 번만 읽는다: 읽는 사이에 한국의 밤 12시가 지나면 "내일"이 고를 수 있는 날이 된다 (JM-143 PR 전 검토)
+    @Test
+    void 끼니와_날짜가_틀리면_400과_그_칸의_문구이고_바꾸지_않는다() throws Exception{
+        Member member = save("jmapost21" , "앱회원이십일");
+        String token = loginService.start(member.getId() , true , APP);
+        LocalDate today = MealDay.today();
+        mockMvc.perform(bearer(multipart("/api/posts").file(photo).param("meal" , "LUNCH").param("eatenOn" , today.toString()) , token))
+                .andExpect(status().isCreated());
+        Post post = latestPost();
+        Map<String,String> mealMessage = Map.of("field" , "meal" , "message" , "끼니를 골라 주세요.");
+        Map<String,String> dayMessage = Map.of("field" , "eatenOn" , "message" , "먹은 날을 골라 주세요.");
+
+        assertThat(fieldErrors(json(send(post , "meal" , "{}" , token).andExpect(status().isBadRequest()))))
+                .containsExactly(mealMessage , dayMessage);
+        assertThat(fieldErrors(json(send(post , "meal" , "{\"meal\":\"BRUNCH\",\"eatenOn\":\"2026-02-30\"}" , token).andExpect(status().isBadRequest()))))
+                .containsExactly(mealMessage , dayMessage);
+        // 한 칸만 틀림: 그 칸의 문구만 (끼니는 이름이 똑같아야 한다: 소문자는 없는 끼니)
+        assertThat(fieldErrors(json(send(post , "meal" , "{\"meal\":\"LUNCH\"}" , token).andExpect(status().isBadRequest()))))
+                .containsExactly(dayMessage);
+        assertThat(fieldErrors(json(send(post , "meal" , "{\"meal\":\"lunch\",\"eatenOn\":\"" + today + "\"}" , token)
+                .andExpect(status().isBadRequest())))).containsExactly(mealMessage);
+        for(LocalDate day : List.of(today.plusDays(1) , today.minusDays(MealDay.MAX_DAYS_BACK + 1))){
+            DocumentContext outside = json(send(post , "meal" , "{\"meal\":\"DINNER\",\"eatenOn\":\"" + day + "\"}" , token)
+                    .andExpect(status().isBadRequest()));
+            assertThat(fieldErrors(outside)).containsExactly(Map.of("field" , "eatenOn" , "message" , "먹은 날은 오늘부터 1년 전까지 고를 수 있어요."));
+        }
+        Post after = reload(post);
+        assertThat(after.getMeal()).isEqualTo(Meal.LUNCH);
+        assertThat(after.getEatenOn()).isEqualTo(today);
+
+        // 고를 수 있는 끝 날: 365일 전과 오늘 (한국 날짜. 서버의 시간대나 "먹은 날로 치는 오늘"로 세면 새벽에 오늘을 막는다)
+        LocalDate first = today.minusDays(MealDay.MAX_DAYS_BACK);
+        send(post , "meal" , "{\"meal\":\"DINNER\",\"eatenOn\":\"" + first + "\"}" , token)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.eatenOn").value(first.toString()));
+        assertThat(reload(post).getEatenOn()).isEqualTo(first);
+        send(post , "meal" , "{\"meal\":\"BREAKFAST\",\"eatenOn\":\"" + today + "\"}" , token)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.meal").value("BREAKFAST")).andExpect(jsonPath("$.eatenOn").value(today.toString()));
+        assertThat(reload(post).getEatenOn()).isEqualTo(today);
+
+        // 1년이 지난 글: 그 날짜 그대로면 받고 끼니만 바뀐다
+        LocalDate old = today.minusDays(MealDay.MAX_DAYS_BACK + 30);
+        jdbcTemplate.update("UPDATE posts SET eaten_on = ? WHERE id = ?" , old , post.getId());
+        entityManager.clear();
+        send(post , "meal" , "{\"meal\":\"DINNER\",\"eatenOn\":\"" + old + "\"}" , token)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.meal").value("DINNER")).andExpect(jsonPath("$.eatenOn").value(old.toString()));
+    }
+
+    // 남의 글, 로그인하지 않은 앱, 비회원의 글은 끼니와 공개를 바꿀 수 없다 (403 NOT_POST_OWNER). 남의 나만 보기 글은 없는 글이다 (404)
+    @Test
+    void 남의_글과_비회원의_글은_끼니와_공개를_바꿀_수_없다() throws Exception{
+        Member owner = save("jmapost22" , "앱회원이십이");
+        Member other = save("jmapost23" , "앱회원이십삼");
+        String ownerToken = loginService.start(owner.getId() , true , APP);
+        String otherToken = loginService.start(other.getId() , true , APP);
+        Post post = uploadAndAnalyze(ownerToken);
+        Meal before = post.getMeal();
+        Meal target = before == Meal.DINNER ? Meal.BREAKFAST : Meal.DINNER;
+        String meal = "{\"meal\":\"" + target + "\",\"eatenOn\":\"" + MealDay.today() + "\"}";
+        String toPrivate = "{\"visibility\":\"PRIVATE\"}";
+
+        notOwner(send(post , "meal" , meal , otherToken));
+        notOwner(send(post , "visibility" , toPrivate , otherToken));
+        notOwner(send(post , "meal" , meal , null));
+        notOwner(send(post , "visibility" , toPrivate , null));
+        mockMvc.perform(multipart("/api/posts").file(photo).param("nickname" , "앱비회원").param("password" , GUEST_PASSWORD))
+                .andExpect(status().isCreated());
+        Post guestPost = latestPost();
+        notOwner(send(guestPost , "meal" , meal , ownerToken));
+        notOwner(send(guestPost , "visibility" , toPrivate , ownerToken));
+
+        Post after = reload(post);
+        assertThat(after.getMeal()).isEqualTo(before);
+        assertThat(after.getVisibility()).isEqualTo(PostVisibility.PUBLIC);
+        assertThat(reload(guestPost).getVisibility()).isEqualTo(PostVisibility.PUBLIC);
+
+        // 남의 나만 보기 글은 있는지도 알리지 않는다 (읽기와 같은 404)
+        send(post , "visibility" , toPrivate , ownerToken).andExpect(status().isOk());
+        send(post , "meal" , meal , otherToken).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("POST_NOT_FOUND"));
+        send(post , "visibility" , "{\"visibility\":\"PUBLIC\"}" , otherToken).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("POST_NOT_FOUND"));
+        assertThat(reload(post).getVisibility()).isEqualTo(PostVisibility.PRIVATE);
+    }
+
+    // 공개 칸이 없거나 PUBLIC, PRIVATE가 아닌 이름이면 400 INVALID_REQUEST이고 바꾸지 않는다 (웹의 같은 칸도 400)
+    // 숫자(1, "1")는 enum의 차례로 읽혀 나만 보기가 됐었다 (JM-143 PR 전 검토). 0은 공개라 바뀌지 않아도 200이었다
+    @Test
+    void 공개_칸이_없거나_모르는_이름이면_400이다() throws Exception{
+        Member member = save("jmapost24" , "앱회원이십사");
+        String token = loginService.start(member.getId() , true , APP);
+        Post post = uploadAndAnalyze(token);
+
+        for(String body : List.of("{}" , "{\"visibility\":null}" , "{\"visibility\":\"SECRET\"}" , "{\"visibility\":1}" ,
+                "{\"visibility\":\"1\"}" , "{\"visibility\":0}" , "{\"visibility\":\"private\"}" , "{\"visibility\":true}")){
+            send(post , "visibility" , body , token).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        assertThat(reload(post).getVisibility()).isEqualTo(PostVisibility.PUBLIC);
     }
 
     private Member save(String loginId , String nickname){
