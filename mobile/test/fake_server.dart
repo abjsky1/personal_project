@@ -728,3 +728,96 @@ Map<String, dynamic> macroRowJson(
     'lacking': lacking,
   };
 }
+
+// 마이페이지의 몸 (JM-144, GET /api/me/body). 바꾸고 싶은 값만 이름을 붙여 넘긴다
+// 모양은 서버의 AppBodyPage와 같다 (AppBodyApiTest가 칸 이름을 본다). 기본은 몸 정보도 체성분 측정도 없는 회원이다
+// form은 칸 이름과 저장한 값 (넘기지 않은 칸은 null). 출생 연도 칸의 범위는 2026년의 값이다
+// compHint의 기본은 측정이 없는 회원의 안내다 (측정이 있으면 서버의 AppBodyPage.compHintOf가 고르는 문장이나 null을 넘긴다)
+Map<String, dynamic> myBodyJson({
+  Map<String, dynamic>? target,
+  String? nextHint = '몸 정보를 넣으면 하루 권장량과 견줘 볼 수 있어요.',
+  Map<String, String> form = const {},
+  bool hasBody = false,
+  String? consentedOn,
+  String? weightCompHint,
+  bool hasComps = false,
+  String? compHint = '아직 넣은 측정이 없어요.',
+  String? notice,
+}) {
+  return {
+    'target': target,
+    'nextHint': nextHint,
+    'form': {
+      for (final name in [
+        'sex',
+        'birthYear',
+        'heightCm',
+        'weightKg',
+        'workStyle',
+        'exerciseBand',
+        'strengthTraining',
+        'goal',
+      ])
+        name: form[name],
+    },
+    'hasBody': hasBody,
+    'consentedOn': consentedOn,
+    'weightCompHint': weightCompHint,
+    'hasComps': hasComps,
+    'compHint': compHint,
+    'yearFrom': 1906,
+    'yearTo': 2012,
+    'adultAge': 19,
+    'choices': {
+      'sex': [
+        {'value': 'MALE', 'label': '남자'},
+        {'value': 'FEMALE', 'label': '여자'},
+      ],
+      'workStyle': [
+        {'value': 'SITTING', 'label': '하루 대부분 앉아서 지내요'},
+        {'value': 'MOVING', 'label': '하루 대부분 서서 움직이거나 몸을 쓰는 일을 해요'},
+      ],
+      'exerciseBand': [
+        {'value': 'NONE', 'label': '거의 안 해요'},
+        {'value': 'UNDER_150', 'label': '주 150분 미만'},
+        {'value': 'FROM_150_TO_300', 'label': '주 150 ~ 300분'},
+        {'value': 'OVER_300', 'label': '주 300분 넘게'},
+      ],
+      'strengthTraining': [
+        {'value': 'YES', 'label': '네'},
+        {'value': 'NO', 'label': '아니요'},
+      ],
+      'goal': [
+        {'value': 'MAINTAIN', 'label': '건강 유지'},
+        {'value': 'LOSE', 'label': '감량'},
+        {'value': 'MUSCLE', 'label': '근육 늘리기'},
+      ],
+    },
+    'notice': notice,
+  };
+}
+
+// 하루 권장량 (서버의 AppBodyPage.Target). 기본은 AppBodyApiTest의 감량 회원과 같은 문장이다:
+// 40세 남 173.4 cm 68.0 kg, 근력운동 주 2회 이상, 감량 2,000 kcal
+Map<String, dynamic> bodyTargetJson({
+  int kcal = 2000,
+  String? goalLabel = '감량',
+  List<String> lines = const [
+    '단백질 109 g 이상, 탄수화물 130 g 이상',
+    '에너지 비율: 탄수화물 50 ~ 65%, 단백질 10 ~ 22%, 지방 15 ~ 30%',
+  ],
+  List<String> hints = const [
+    '2025 한국인 영양소 섭취기준의 식에 내 나이, 키, 몸무게와 활동(저활동적)을 넣었어요. 섭취기준처럼 100 kcal 단위로 버려요.',
+  ],
+  List<String> goalNotes = const ['감량: 유지 칼로리 2,500 kcal에서 500 kcal 줄였어요.'],
+  Map<String, dynamic>? comp,
+}) {
+  return {
+    'kcal': kcal,
+    'goalLabel': goalLabel,
+    'lines': lines,
+    'hints': hints,
+    'goalNotes': goalNotes,
+    'comp': comp,
+  };
+}

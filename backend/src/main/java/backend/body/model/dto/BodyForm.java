@@ -26,6 +26,16 @@ public class BodyForm {
     public static final int YOUNGEST_AGE = 14;
     public static final int OLDEST_AGE = 120;
 
+    // 몸 화면의 문구: 웹(BodyController)과 앱(AppBodyApiController, JM-144)이 같이 쓴다
+    // 모든 칸을 비우고 저장했을 때 (폼 전체의 문구. 웹은 폼 맨 위에, 앱 API는 FieldErrorResponse의 "form"으로)
+    public static final String BLANK_MESSAGE = "한 칸 이상 넣어 주세요. 몸 정보를 모두 지우려면 아래의 \"몸 정보 지우기\"를 눌러 주세요.";
+    // 처음 저장하는데 동의하지 않았을 때 (동의 칸의 문구)
+    public static final String CONSENT_MESSAGE = "몸 정보를 저장하려면 동의가 필요해요.";
+    // 저장과 지우기의 결과 (웹은 화면 맨 위의 알림, 앱은 답의 notice)
+    public static final String SAVED_NOTICE = "몸 정보를 저장했어요.";
+    public static final String DELETED_NOTICE = "몸 정보를 지웠어요.";
+    public static final String NOTHING_TO_DELETE_NOTICE = "지울 몸 정보가 없어요.";
+
     private String sex;
     private String birthYear;
     private String heightCm;

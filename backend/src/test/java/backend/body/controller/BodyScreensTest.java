@@ -7,11 +7,17 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -22,8 +28,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
 
+import com.jayway.jsonpath.DocumentContext;
+import com.jayway.jsonpath.JsonPath;
+
 import backend.analysis.model.entity.FoodAnalysis;
 import backend.analysis.model.repository.FoodAnalysisRepository;
+import backend.body.model.dto.BodyForm;
 import backend.image.ImageStorage;
 import backend.image.TestImages;
 import backend.member.model.entity.Member;
@@ -35,6 +45,7 @@ import backend.post.model.entity.PostVisibility;
 import backend.post.model.repository.PostRepository;
 import backend.post.model.vo.MealDay;
 import backend.userevent.model.vo.Requester;
+import tools.jackson.databind.json.JsonMapper;
 
 // 몸 정보와 권장량의 화면(JSP)을 실제 Tomcat으로 끝까지 그려 본다 (JM-116, 목표는 JM-117, 체성분은 JM-118)
 // BodyPagesTest는 MockMvc라 JSP를 그리지 않는다. 새 화면과 새 EL 식은 여기서 200과 보이는 글자를 본다 (JM-51에서 정한 방법)
@@ -70,6 +81,9 @@ class BodyScreensTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private JsonMapper jsonMapper;
 
     private final HttpClient client = HttpClient.newHttpClient();
 
@@ -214,6 +228,198 @@ class BodyScreensTest {
         Response latest = get("/me/body" , login);
         assertThat(latest.body()).contains("몸무게는 12월 1일 체성분 측정의 69.0 kg을 넣었어요. 몸 정보에 넣은 몸무게(68.0 kg)보다 최근이라서예요." ,
                 "권장량에는 더 최근인 12월 1일 체성분 측정의 체중(69.0 kg)을 넣고 있어요").containsPattern("name=\"weightKg\"[^>]*value=\"68\"");
+    }
+
+    // 앱의 몸 탭 API (JM-144)가 보내는 문장은 같은 회원의 웹 몸 화면과 같은 글자, 같은 차례다 (앱은 받은 문장을 그대로 그린다)
+    // 몸 정보가 없을 때, 표의 값, 식의 값(건강 유지, 감량과 근력운동), 체성분 기준 줄(결과지의 기초대사량과 감량)과 측정의 체중,
+    // 몸무게를 비운 몸 정보, 체성분 기준이 하루 800 kcal 이하인 측정, 기준을 구할 칸이 없는 측정, 몸 정보를 지워 권장량이 없는 때를 차례로 만들어 견준다.
+    // 로그인 값 하나를 웹은 쿠키로, 앱은 머리글로 싣는다. 감량과 근력운동은 앱 API로 저장해 실제 서버의 트랜잭션(저장한 뒤 새로 읽기)도 지나게 한다
+    @Test
+    void 앱의_몸_탭이_받는_문장은_같은_회원의_웹_몸_화면과_같은_글자다() throws Exception{
+        Member member = memberRepository.saveAndFlush(new Member("jmbodyscr4" , "jmbodyscr4@example.com" , passwordEncoder.encode("jjikmuk-1234") ,
+                "화면앱몸"));
+        memberId = member.getId();
+        String token = loginService.start(memberId , true , REQUESTER);
+
+        // 몸 정보가 없을 때 (체성분 칸은 "아직 넣은 측정이 없어요.")
+        sameAsWeb(token , appGet(token));
+
+        // 성별과 출생 연도 (40세 여자): 표의 값
+        jdbcTemplate.update("insert into member_bodies (member_id, sex, birth_year, consented_at, updated_at) values (?, 'FEMALE', ?, ?, ?)" ,
+                memberId , MealDay.today().getYear() - 40 , Timestamp.from(Instant.now()) , Timestamp.from(Instant.now()));
+        sameAsWeb(token , appGet(token));
+
+        // 40세 남 173.4 cm 68.0 kg, 앉아서 지내고 운동은 거의 안 함 (비활동적), 건강 유지: 단백질 0.9125 g의 문장
+        jdbcTemplate.update("update member_bodies set sex = 'MALE', height_cm = 173.4, weight_kg = 68.0, work_style = 'SITTING', exercise_band = 'NONE',"
+                + " updated_at = '2026-11-15 00:00:00', weight_updated_at = '2026-11-15 00:00:00' where member_id = ?" , memberId);
+        DocumentContext male = appGet(token);
+        sameAsWeb(token , male);
+
+        // 근력운동 주 2회 이상, 감량: 앱 API로 저장한다 (지금 칸의 값 그대로에 두 칸만 바꿔). 저장의 답이 곧 웹 화면과 같아야 한다
+        Map<String,Object> form = new LinkedHashMap<>(male.<Map<String,Object>>read("$.form"));
+        form.put("strengthTraining" , "YES");
+        form.put("goal" , "LOSE");
+        form.put("consent" , false);
+        HttpResponse<String> saved = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/me/body"))
+                .header("Authorization" , "Bearer " + token)
+                .header("Content-Type" , "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(jsonMapper.writeValueAsString(form)))
+                .build() , HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        assertThat(saved.statusCode()).isEqualTo(200);
+        DocumentContext afterSave = JsonPath.parse(saved.body());
+        assertThat(afterSave.<String>read("$.notice")).isEqualTo(BodyForm.SAVED_NOTICE);
+        assertThat(afterSave.<String>read("$.target.goalLabel")).isEqualTo("감량");
+        assertThat(afterSave.<String>read("$.form.strengthTraining")).isEqualTo("YES");
+        sameAsWeb(token , afterSave);
+
+        // 몸무게를 넣은 뒤에 잰 결과지의 측정 (기초대사량이 있다): 체성분 기준 줄에 결과지의 값과 감량, 권장량에는 측정의 체중
+        jdbcTemplate.update("insert into body_compositions (member_id, measured_at, device_model, weight_kg, skeletal_muscle_kg, body_fat_pct, fat_free_mass_kg,"
+                + " bmr_kcal, source, created_at, updated_at) values (?, ?, 'InBody270S', 69.0, 30.8, 21.0, 54.5, 1580, 'MANUAL', ?, ?)" , memberId ,
+                Timestamp.valueOf(MealDay.today().minusDays(2).atTime(9 , 30)) , Timestamp.from(Instant.now()) , Timestamp.from(Instant.now()));
+        DocumentContext withComp = appGet(token);
+        assertThat(withComp.<Object>read("$.target.comp")).isNotNull();
+        assertThat(withComp.<String>read("$.compHint")).isNull();
+        assertThat(withComp.<String>read("$.weightCompHint")).isNotNull();
+        sameAsWeb(token , withComp);
+
+        // 몸 정보의 몸무게를 비우면 측정의 체중을 쓰는 까닭이 바뀐다
+        jdbcTemplate.update("update member_bodies set weight_kg = null where member_id = ?" , memberId);
+        sameAsWeb(token , appGet(token));
+
+        // 체성분 기준이 하루 800 kcal 이하인 측정 (기초대사량 600): 기준 줄 대신 결과지를 확인해 달라는 안내
+        jdbcTemplate.update("update body_compositions set bmr_kcal = 600, fat_free_mass_kg = null where member_id = ?" , memberId);
+        DocumentContext small = appGet(token);
+        assertThat(small.<Object>read("$.target.comp")).isNull();
+        assertThat(small.<String>read("$.compHint")).contains("800 kcal 이하");
+        sameAsWeb(token , small);
+
+        // 기준을 구할 칸(제지방량, 기초대사량, 체지방률)이 없는 측정: 넣으면 나온다는 안내
+        jdbcTemplate.update("update body_compositions set bmr_kcal = null, body_fat_pct = null where member_id = ?" , memberId);
+        DocumentContext noBase = appGet(token);
+        assertThat(noBase.<String>read("$.compHint")).startsWith("제지방량이나 기초대사량");
+        sameAsWeb(token , noBase);
+
+        // 몸 정보를 지우면 (측정은 남는다) 권장량이 없어 체성분 기준도 함께 나온다는 안내
+        jdbcTemplate.update("delete from member_bodies where member_id = ?" , memberId);
+        DocumentContext noTarget = appGet(token);
+        assertThat(noTarget.<Object>read("$.target")).isNull();
+        assertThat(noTarget.<String>read("$.compHint")).startsWith("위의 하루 권장량이 나오면");
+        sameAsWeb(token , noTarget);
+    }
+
+    // 권장량 상자 맨 아래의 안내 (앱도 같은 글자를 쓴다. 앱이 가진 글자는 mobile/test/my_body_tab_test.dart가 같은 JSP 파일과 견준다)
+    private static final String DISCLAIMER = "건강한 성인의 기준이며, 의료나 영양 상담을 대신하지 않아요. 임신 중이거나 수유 중, 질환으로 식사를 조절하고 있다면 이 값을 쓰지 말아 주세요.";
+
+    // 앱 API의 답(json)을 같은 회원의 웹 몸 화면과 견준다 (JM-144 PR 전 검토에서 한쪽만 보던 것을 엄하게)
+    // 1. 권장량 상자(section.body-target): 웹의 보이는 글자 전체가 앱이 그리는 차례대로 이은 문장과 똑같다 (빠지거나 더하거나 차례가 다르면 실패)
+    // 2. 상자 밖의 문장 (몸무게 칸 아래, 동의한 날, 출생 연도 칸, 체성분 칸의 안내): 웹의 문단(<p>) 하나와 글자가 통째로 같다
+    // 3. 고르는 칸: 칸마다 보내는 값과 이름의 짝이 웹의 라디오 단추와 같은 차례다
+    // 앱이 받은 값으로 만드는 글자(칼로리 줄, 동의한 날, 출생 연도 칸의 안내)는 앱과 같은 모양으로 만들어 견준다
+    private void sameAsWeb(String token , DocumentContext json) throws Exception{
+        HttpResponse<String> response = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/me/body"))
+                .header("Cookie" , "jm_login=" + token)
+                .header("Accept" , "text/html")
+                .header("Accept-Language" , "ko-KR")
+                .GET()
+                .build() , HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        assertThat(response.statusCode()).isEqualTo(200);
+        String html = response.body();
+
+        // 1. 권장량 상자
+        List<String> box = new ArrayList<>();
+        Map<String,Object> target = json.read("$.target");
+        if(target == null){
+            box.add("아직 권장량이 없어요");
+        }
+        else{
+            String goalLabel = json.read("$.target.goalLabel");
+            box.add("하루 " + comma(json.read("$.target.kcal")) + " kcal" + (goalLabel == null ? "" : " " + goalLabel));
+            box.addAll(json.<List<String>>read("$.target.lines"));
+            box.addAll(json.<List<String>>read("$.target.hints"));
+            box.addAll(json.<List<String>>read("$.target.goalNotes"));
+            if(json.read("$.target.comp") != null){
+                box.add("체성분 기준 하루 " + comma(json.read("$.target.comp.kcal")) + " kcal");
+                box.add(json.read("$.target.comp.hint"));
+            }
+        }
+        String nextHint = json.read("$.nextHint");
+        if(nextHint != null){
+            box.add(nextHint);
+        }
+        box.add(DISCLAIMER);
+        String section = between(html , "<section class=\"body-target\"" , "</section>");
+        assertThat(plain(section.substring(section.indexOf('>') + 1))).as("웹의 권장량 상자 전체와 앱의 문장들").isEqualTo(String.join(" " , box));
+
+        // 2. 상자 밖의 문장
+        List<String> paragraphs = new ArrayList<>();
+        Matcher p = Pattern.compile("<p[ >][\\s\\S]*?</p>").matcher(html);
+        while(p.find()){
+            paragraphs.add(plain(p.group()));
+        }
+        List<String> outside = new ArrayList<>();
+        outside.add(json.read("$.weightCompHint"));
+        String consentedOn = json.read("$.consentedOn");
+        outside.add(consentedOn == null ? null : consentedOn + "에 몸 정보에 동의했어요.");
+        outside.add(json.read("$.yearFrom") + " ~ " + json.read("$.yearTo") + ". 섭취기준의 연령 구간을 고르는 데만 써요. 권장량은 " + json.read("$.adultAge")
+                + "세 이상부터 나와요.");
+        outside.add(json.read("$.compHint"));
+        for(String sentence : outside){
+            if(sentence != null){
+                assertThat(paragraphs).as("웹의 문단 하나와 통째로 같아야 할 앱의 문장").contains(sentence);
+            }
+        }
+        // 웹이 몸무게 칸 아래 안내를 보이면 앱도 받는다 (반대쪽: 앱만 빠뜨리지 않았는지)
+        assertThat(paragraphs.stream().anyMatch(text -> text.startsWith("권장량에는 더 최근인"))).isEqualTo(json.read("$.weightCompHint") != null);
+        assertThat(paragraphs.stream().anyMatch(text -> text.endsWith("에 몸 정보에 동의했어요."))).isEqualTo(consentedOn != null);
+
+        // 3. 고르는 칸: 웹의 라디오 단추 (보내는 값과 그 옆의 이름)
+        Map<String,List<String>> radios = new LinkedHashMap<>();
+        Matcher r = Pattern.compile("<input[^>]*type=\"radio\"[^>]*>\\s*([^<]*)</label>").matcher(html);
+        while(r.find()){
+            String input = r.group();
+            String name = attribute(input , "name");
+            radios.computeIfAbsent(name , key -> new ArrayList<>()).add(attribute(input , "value") + " " + r.group(1).trim());
+        }
+        Map<String,List<Map<String,String>>> choices = json.read("$.choices");
+        assertThat(radios.keySet()).containsExactlyElementsOf(choices.keySet());
+        choices.forEach((name , list) -> assertThat(radios.get(name)).as("고르는 칸 " + name)
+                .containsExactlyElementsOf(list.stream().map(choice -> choice.get("value") + " " + choice.get("label")).toList()));
+    }
+
+    // 앱 API의 몸 탭 (머리글의 로그인 값)
+    private DocumentContext appGet(String token) throws Exception{
+        HttpResponse<String> app = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/me/body"))
+                .header("Authorization" , "Bearer " + token)
+                .GET()
+                .build() , HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        assertThat(app.statusCode()).isEqualTo(200);
+        return JsonPath.parse(app.body());
+    }
+
+    // 보이는 글자: 스크립트를 빼고, 태그를 빈칸으로 바꾸고, c:out이 바꾼 글자를 되돌리고, 빈칸을 하나로
+    private static String plain(String html){
+        return html.replaceAll("<script[\\s\\S]*?</script>" , " ").replaceAll("<[^>]+>" , " ").replace("&#034;" , "\"").replace("&#039;" , "'")
+                .replace("&lt;" , "<").replace("&gt;" , ">").replace("&amp;" , "&").replaceAll("\\s+" , " ").trim();
+    }
+
+    // html에서 시작 글자부터 끝 글자 앞까지 (시작 글자는 하나뿐이어야 한다)
+    private static String between(String html , String start , String end){
+        int from = html.indexOf(start);
+        assertThat(from).as(start).isGreaterThanOrEqualTo(0);
+        assertThat(html.indexOf(start , from + 1)).as(start + " 하나뿐").isEqualTo(-1);
+        return html.substring(from , html.indexOf(end , from));
+    }
+
+    // 태그 안의 속성 값 (name="sex" → sex)
+    private static String attribute(String tag , String name){
+        Matcher m = Pattern.compile("\\s" + name + "=\"([^\"]*)\"").matcher(tag);
+        assertThat(m.find()).as(name + " 속성").isTrue();
+        return m.group(1);
+    }
+
+    // 세 자리마다 쉼표 (앱의 formatCount와 같은 글자)
+    private static String comma(Object value){
+        return String.format(Locale.ROOT , "%,d" , ((Number) value).intValue());
     }
 
     private void insertComp(String measuredAt , String device , String weight , String muscle , String fatKg , String fatPct , String fatFree , String water ,

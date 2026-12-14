@@ -186,6 +186,46 @@ class ApiClient {
     return MyDay.fromJson(_readMemberJson(response, token));
   }
 
+  // GET /api/me/body (JM-144). 마이페이지의 몸: 권장량 상자의 문장과 몸 정보 칸의 값 (웹의 몸 탭과 같은 값). 로그인 값은 fetchMyPosts처럼 싣는다
+  Future<MyBody> fetchBody() async {
+    final token = _memberToken();
+    final response = await _client
+        .get(Uri.parse('$baseUrl/api/me/body'), headers: _readHeaders(token))
+        .timeout(_timeout);
+    return MyBody.fromJson(_readMemberJson(response, token));
+  }
+
+  // POST /api/me/body (JM-144, 웹 몸 탭의 [저장]과 같은 규칙). values는 칸에 넣은 그대로, consent는 처음 저장할 때의 동의 칸
+  // 200이면 저장한 뒤의 몸을 돌려준다 (notice "몸 정보를 저장했어요."). 보내지 않은 칸(null)은 비운다 (웹과 같다)
+  // 200이 아니면 ApiException을 던진다: 칸이 틀리면 400과 칸마다의 문구(웹과 같은 문구. 모든 칸이 비었으면 폼 전체의 문구로 칸 이름 "form"),
+  // 처음 저장인데 동의하지 않았으면 400과 consent의 문구, 로그인이 끝났으면 401 LOGIN_EXPIRED (휴대폰의 로그인도 지운다)
+  // 같은 값을 다시 저장해도 한 번 저장한 것과 같다 (답을 받지 못했으면 다시 눌러도 된다)
+  Future<MyBody> saveBody(BodyValues values, {required bool consent}) async {
+    final token = _memberToken();
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/me/body'),
+          headers: _writeHeaders(token),
+          body: jsonEncode(values.toJson(consent: consent)),
+        )
+        .timeout(_timeout);
+    return MyBody.fromJson(_readMemberJson(response, token));
+  }
+
+  // POST /api/me/body/delete (JM-144, 웹의 "몸 정보 지우기"). 본문은 없다. 체성분 측정은 지우지 않는다 (따로 동의했다)
+  // 200이면 지운 뒤의 몸을 돌려준다 (notice "몸 정보를 지웠어요.", 이미 없었으면 "지울 몸 정보가 없어요.")
+  // 200이 아니면 ApiException을 던진다: 로그인이 끝났으면 401 LOGIN_EXPIRED
+  Future<MyBody> deleteBody() async {
+    final token = _memberToken();
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/me/body/delete'),
+          headers: _readHeaders(token),
+        )
+        .timeout(_timeout);
+    return MyBody.fromJson(_readMemberJson(response, token));
+  }
+
   // GET /api/posts/{id}. 없는 글이나 지운 글이면 ApiException(404)을 던진다
   // 로그인했으면 로그인 값을 싣는다 (JM-136): 서버가 내 글인지(mine) 알려 준다
   // 끝난 로그인 값이어도 서버는 401로 막지 않고 로그인하지 않은 것으로 본다 (읽기는 누구나 할 수 있다)

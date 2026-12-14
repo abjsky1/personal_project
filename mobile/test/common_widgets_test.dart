@@ -8,4 +8,12 @@ void main() {
     expect(keepWords('관리자가 사진을').split(' ').length, 2);
     expect(keepWords('관리자가 사진을').replaceAll('\u2060', ''), '관리자가 사진을');
   });
+
+  // 그림 글자(엄지 + 피부색)는 코드 넷(UTF-16)으로 된 글자 하나다. 그 가운데에 넣으면 글자가 깨진다 (JM-144 PR 전 검토)
+  test('keepWords: 그림 글자는 한 글자로 두고 가운데에 넣지 않는다', () {
+    expect(
+      keepWords('좋아\u{1F44D}\u{1F3FD} 최고'),
+      '좋\u2060아\u2060\u{1F44D}\u{1F3FD} 최\u2060고',
+    );
+  });
 }

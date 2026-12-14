@@ -5,7 +5,6 @@ import 'api_client.dart';
 import 'common_widgets.dart';
 import 'formats.dart';
 import 'models.dart';
-import 'my_page.dart';
 import 'my_posts_tab.dart';
 import 'post_detail_page.dart';
 import 'styles.dart';
@@ -14,12 +13,19 @@ import 'styles.dart';
 // 웹의 내 기록(member/my-days.jsp)과 같은 값(서버가 같은 계산으로 보낸다), 같은 차례, 같은 색이다
 // 날짜는 하루씩 앞뒤로 옮긴다. 글을 누르면 글 상세를 열고, 돌아오면 그날을 다시 받는다 (상세에서 확정하거나 지웠을 수 있다)
 class MyDaysTab extends StatefulWidget {
-  const MyDaysTab({super.key, required this.api, required this.active});
+  const MyDaysTab({
+    super.key,
+    required this.api,
+    required this.active,
+    required this.onOpenBody,
+  });
 
   final ApiClient api;
   // 이 탭이 보이는지: 아래 탭 막대의 마이페이지 탭이 보이고, 마이페이지 안에서 내 기록 탭을 골랐을 때 (JM-140 PR 전 검토)
   // 다시 보일 때마다 보던 날을 조용히 다시 받는다 (그사이 올린 글이 들어오고, 내 글에서 지우거나 확정한 글이 맞게)
   final bool active;
+  // 몸 정보 안내 뒤의 링크(몸 정보 넣기, 몸 정보 고치기)를 눌렀을 때: 마이페이지의 몸 탭으로 옮긴다 (JM-144)
+  final VoidCallback onOpenBody;
 
   @override
   State<MyDaysTab> createState() => _MyDaysTabState();
@@ -140,13 +146,10 @@ class _MyDaysTabState extends State<MyDaysTab>
     }
   }
 
-  // 몸 정보는 아직 웹의 마이페이지에서 넣는다: 앱 안의 브라우저로 웹의 몸 탭을 연다
-  Future<void> _openBody() async {
-    final opened = await openWebPage(widget.api.webPage('/me/body'));
-    if (!opened && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('웹 화면을 열지 못했어요.')));
-    }
+  // 몸 정보 안내 뒤의 링크: 마이페이지의 몸 탭으로 옮긴다 (JM-144. 전에는 앱 안의 브라우저로 웹의 몸 탭을 열었다)
+  // 몸 탭에서 저장하거나 지운 뒤 이 탭으로 돌아오면, 다시 보일 때 받기(didUpdateWidget)가 바뀐 권장량을 받는다
+  void _openBody() {
+    widget.onOpenBody();
   }
 
   @override
@@ -319,12 +322,15 @@ class _MyDaysTabState extends State<MyDaysTab>
               text: '${compare.kcalPercent}%',
               style: const TextStyle(color: AppColors.gray),
             ),
+            // WidgetSpan은 안의 화면을 글자 크기 배율만큼 키운다. 딱지 글자가 한 번 더 커지지 않게 배율을 뺀다 (JM-144 PR 전 검토)
             if (status != null)
               WidgetSpan(
                 alignment: PlaceholderAlignment.middle,
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 4),
-                  child: _StatusTag(status),
+                child: MediaQuery.withNoTextScaling(
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 4),
+                    child: _StatusTag(status),
+                  ),
                 ),
               ),
           ],
@@ -423,7 +429,7 @@ class _MyDaysTabState extends State<MyDaysTab>
     ];
   }
 
-  // 몸 정보 안내 한 줄과 웹의 몸 탭으로 가는 링크 (웹의 body-link.jspf). 몸 정보를 다 넣었으면 없다
+  // 몸 정보 안내 한 줄과 마이페이지의 몸 탭으로 가는 링크 (웹의 body-link.jspf, JM-144). 몸 정보를 다 넣었으면 없다
   Widget _bodyLink(MyDay day) {
     final hint = day.bodyHint;
     if (hint == null) {

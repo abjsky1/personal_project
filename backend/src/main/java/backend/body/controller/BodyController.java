@@ -64,15 +64,15 @@ public class BodyController {
         }
         BodyValues values = form.check(bindingResult , MealDay.today().getYear());
         if(!bindingResult.hasErrors() && values.isBlank()){
-            bindingResult.reject("blank" , "한 칸 이상 넣어 주세요. 몸 정보를 모두 지우려면 아래의 \"몸 정보 지우기\"를 눌러 주세요.");
+            bindingResult.reject("blank" , BodyForm.BLANK_MESSAGE);
         }
         if(!bindingResult.hasErrors()){
             switch(bodyService.save(me.id() , values , form.isConsent())){
                 case SAVED -> {
-                    redirectAttributes.addFlashAttribute("bodyNotice" , "몸 정보를 저장했어요.");
+                    redirectAttributes.addFlashAttribute("bodyNotice" , BodyForm.SAVED_NOTICE);
                     return "redirect:/me/body";
                 }
-                case NEED_CONSENT -> bindingResult.rejectValue("consent" , "required" , "몸 정보를 저장하려면 동의가 필요해요.");
+                case NEED_CONSENT -> bindingResult.rejectValue("consent" , "required" , BodyForm.CONSENT_MESSAGE);
                 // 그사이 탈퇴한 회원: 이 브라우저의 로그인도 끝났다
                 case GONE -> {
                     return "redirect:/login";
@@ -91,7 +91,7 @@ public class BodyController {
             return "redirect:/login";
         }
         boolean deleted = bodyService.delete(me.id());
-        redirectAttributes.addFlashAttribute("bodyNotice" , deleted ? "몸 정보를 지웠어요." : "지울 몸 정보가 없어요.");
+        redirectAttributes.addFlashAttribute("bodyNotice" , deleted ? BodyForm.DELETED_NOTICE : BodyForm.NOTHING_TO_DELETE_NOTICE);
         return "redirect:/me/body";
     }
 

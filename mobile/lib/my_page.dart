@@ -6,11 +6,12 @@ import 'api_client.dart';
 import 'comment_forms.dart';
 import 'common_widgets.dart';
 import 'login_session.dart';
+import 'my_body_tab.dart';
 import 'my_days_tab.dart';
 import 'my_posts_tab.dart';
 import 'styles.dart';
 
-// 마이페이지 탭 (JM-136). 로그인하지 않았으면 로그인 칸, 로그인했으면 탭 셋: 내 글 | 내 기록 | 계정 (JM-140)
+// 마이페이지 탭 (JM-136). 로그인하지 않았으면 로그인 칸, 로그인했으면 탭 넷: 내 글 | 내 기록 | 몸 | 계정 (JM-140, 몸은 JM-144)
 // 로그인 칸은 웹의 로그인 화면(member/login.jsp)과 같은 칸, 같은 문구, 같은 차례다.
 // 앱의 로그인은 늘 30일 이어져서 웹의 "로그인 유지 (30일)" 칸 대신 안내 한 줄을 둔다
 // 회원가입, 아이디 찾기, 비밀번호 찾기는 앱 안의 브라우저로 웹 화면을 연다 (앱 안의 가입과 찾기는 뒤의 조각)
@@ -52,9 +53,28 @@ class MyPage extends StatelessWidget {
   }
 }
 
-// 로그인한 회원의 마이페이지 (JM-140): 위 막대 아래에 탭 셋. 웹 마이페이지의 탭(내 글 | 내 기록 | 몸 | 계정)과 같은 차례다
-// 몸은 아직 웹에서 본다 (계정 탭의 안내, 내 기록의 몸 정보 링크). 탭은 눌러서도, 옆으로 밀어서도 바꾼다
+// 로그인한 회원의 마이페이지 (JM-140): 위 막대 아래에 탭 넷. 웹 마이페이지의 탭(내 글 | 내 기록 | 몸 | 계정)과 같은 차례다
+// 몸 탭은 JM-144에서 앱에 들어왔다 (전에는 내 기록의 몸 정보 링크가 앱 안의 브라우저로 웹의 몸 탭을 열었다). 탭은 눌러서도, 옆으로 밀어서도 바꾼다
 // 고른 탭은 초록 굵은 글자에 초록 밑줄, 나머지는 회색 (웹의 .me-tabs). 위 막대 아래의 옅은 선은 탭 아래로 내려온다
+// 마이페이지 위의 탭 막대: 글자는 휴대폰의 글자 크기를 따르되 1.3배까지만 커진다 (아래 탭 막대 HomePage._tabBar, BarButton과 같다)
+// AppBar의 bottom은 높이를 아는 화면(PreferredSizeWidget)이라야 해서 TabBar의 높이를 그대로 알린다
+class _MemberTabBar extends StatelessWidget implements PreferredSizeWidget {
+  const _MemberTabBar(this.tabBar);
+
+  final TabBar tabBar;
+
+  @override
+  Size get preferredSize => tabBar.preferredSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: tabBar,
+    );
+  }
+}
+
 class _MemberTabs extends StatelessWidget {
   const _MemberTabs({
     required this.api,
@@ -70,23 +90,29 @@ class _MemberTabs extends StatelessWidget {
   Widget build(BuildContext context) {
     // DefaultTabController: 아래의 탭 막대(TabBar)와 탭 화면(TabBarView)이 함께 쓰는 "지금 고른 탭"을 들고 있다
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('마이페이지'),
-          bottom: const TabBar(
-            labelColor: AppColors.green,
-            unselectedLabelColor: AppColors.gray,
-            indicatorColor: AppColors.green,
-            indicatorWeight: 2,
-            dividerColor: Colors.transparent,
-            labelStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            unselectedLabelStyle: TextStyle(fontSize: 16),
-            tabs: [
-              Tab(text: '내 글'),
-              Tab(text: '내 기록'),
-              Tab(text: '계정'),
-            ],
+          bottom: const _MemberTabBar(
+            TabBar(
+              // 탭이 넷이라 탭마다의 폭이 좁다: 글자 양옆 여백을 기본 16에서 8로 줄이고, 글자는 1.3배까지만 커진다 (_MemberTabBar)
+              // 360 폭 휴대폰에서 글자를 1.3배로 키워도 "내 기록"이 흐려지지 않는다 (JM-144 PR 전 검토)
+              labelPadding: EdgeInsets.symmetric(horizontal: 8),
+              labelColor: AppColors.green,
+              unselectedLabelColor: AppColors.gray,
+              indicatorColor: AppColors.green,
+              indicatorWeight: 2,
+              dividerColor: Colors.transparent,
+              labelStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              unselectedLabelStyle: TextStyle(fontSize: 16),
+              tabs: [
+                Tab(text: '내 글'),
+                Tab(text: '내 기록'),
+                Tab(text: '몸'),
+                Tab(text: '계정'),
+              ],
+            ),
           ),
         ),
         // 탭마다 active는 "마이페이지 탭이 보이고 그 탭을 골랐는지"다 (JM-140 PR 전 검토)
@@ -105,10 +131,19 @@ class _MemberTabs extends StatelessWidget {
                   builder: (context, child) =>
                       MyPostsTab(api: api, active: active && tabs.index == 0),
                 ),
+                // 내 기록의 몸 정보 링크는 몸 탭으로 옮긴다 (JM-144)
+                ListenableBuilder(
+                  listenable: tabs,
+                  builder: (context, child) => MyDaysTab(
+                    api: api,
+                    active: active && tabs.index == 1,
+                    onOpenBody: () => tabs.animateTo(2),
+                  ),
+                ),
                 ListenableBuilder(
                   listenable: tabs,
                   builder: (context, child) =>
-                      MyDaysTab(api: api, active: active && tabs.index == 1),
+                      MyBodyTab(api: api, active: active && tabs.index == 2),
                 ),
                 ListView(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
@@ -331,7 +366,7 @@ class _MemberViewState extends State<_MemberView> {
         ),
         // 2. 이 앱에서 회원으로 할 수 있는 것
         const Hint('이 앱에서는 닉네임과 비밀번호 없이 글을 올리고, 내 글은 비밀번호 없이 고치거나 지울 수 있어요.'),
-        const Hint('몸 정보와 계정 설정은 아직 웹의 마이페이지에서 할 수 있어요.'),
+        const Hint('체성분과 계정 설정은 아직 웹의 마이페이지에서 할 수 있어요.'),
         // 3. [로그아웃] (웹의 .plain-button: 흰 바탕, 옅은 테두리, 가득 채움)
         Padding(
           padding: const EdgeInsets.only(top: 24),
