@@ -71,6 +71,8 @@ class AppColors {
   static const Color warnText = Color(0xFFB3261E);
   // 오늘이라 갈 수 없는 "다음 날 →"
   static const Color navEnd = Color(0xFFCCCCCC);
+  // 몸의 권장량 상자에서 칼로리 옆의 목표 알약 바탕 (웹의 .body-goal, JM-144. 글자는 realText)
+  static const Color goalBack = Color(0xFFE3EFE4);
 }
 
 // 숫자마다 폭이 같은 글꼴 모양 (웹의 font-variant-numeric: tabular-nums)

@@ -496,6 +496,8 @@ class ActionToggle extends StatelessWidget {
 // password: 쓴 글자를 가린다. lines: 여러 줄 칸의 줄 수 (웹의 rows. 칸 크기는 그대로이고 넘치면 칸 안에서 내린다)
 // onSubmitted: 한 줄 칸에서 키보드의 완료를 누르면 부른다 (삭제 칸). 없으면 키보드의 다음으로 다음 칸에 간다
 // number: 숫자만 쓰는 칸 (확정 칸의 양, JM-135). 숫자 자판을 띄우고 숫자 밖의 글자는 들어가지 않는다 (웹의 type="number")
+// decimal: 소수를 쓰는 칸 (몸의 키와 몸무게, JM-144). 소수점이 있는 숫자 자판을 띄우고 숫자와 점 밖의 글자는 들어가지 않는다 (웹의 inputmode="decimal")
+//   소수점을 쉼표로 보이는 자판(언어 설정에 따라)에서 쓴 쉼표는 점으로 바꾼다. 맞는 값인지는 서버가 웹과 같은 규칙으로 본다
 // hint: 칸 안의 흐린 글자를 이름과 다르게 쓸 때 (확정 칸의 "음식 이름 (예: 마라샹궈)", JM-135. 이름은 "음식 1의 이름")
 // 한 줄 칸은 웹(약 40)보다 조금 높은 48로 둔다. 손가락으로 누르는 자리의 기준이다 (글자는 가운데 높이)
 class CommentInputField extends StatelessWidget {
@@ -509,6 +511,7 @@ class CommentInputField extends StatelessWidget {
     this.lines = 1,
     this.onSubmitted,
     this.number = false,
+    this.decimal = false,
     this.hint,
     this.autofill,
     this.latinOnly = false,
@@ -522,6 +525,7 @@ class CommentInputField extends StatelessWidget {
   final int lines;
   final VoidCallback? onSubmitted;
   final bool number;
+  final bool decimal;
   final String? hint;
   // 휴대폰의 비밀번호 저장과 자동 채우기에 알릴 칸의 뜻 (JM-136, 마이페이지의 로그인 칸만: 아이디, 비밀번호)
   // 넣지 않으면 쓰지 않는다 (댓글과 글의 비밀번호는 사이트 계정이 아니라 그때마다 정하는 값)
@@ -561,11 +565,15 @@ class CommentInputField extends StatelessWidget {
             ? TextInputType.multiline
             : number
             ? TextInputType.number
+            : decimal
+            ? const TextInputType.numberWithOptions(decimal: true)
             : latinOnly
             ? TextInputType.visiblePassword
             : TextInputType.text,
         inputFormatters: number
             ? [FilteringTextInputFormatter.digitsOnly]
+            : decimal
+            ? _decimalOnly
             : null,
         textInputAction: lines > 1
             ? TextInputAction.newline
@@ -573,9 +581,9 @@ class CommentInputField extends StatelessWidget {
             ? TextInputAction.done
             : TextInputAction.next,
         onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
-        // 아이폰의 숫자 자판에는 닫는 단추가 없어서, 칸 밖을 누르면 자판을 내린다 (JM-135, 확정 칸의 양)
+        // 아이폰의 숫자 자판에는 닫는 단추가 없어서, 칸 밖을 누르면 자판을 내린다 (JM-135, 확정 칸의 양. 소수 칸도 같다)
         // 다른 글자 칸을 누를 때는 부르지 않는다 (글자 칸들은 한 무리라 그 칸으로 초점만 옮긴다)
-        onTapOutside: number
+        onTapOutside: number || decimal
             ? (_) => FocusManager.instance.primaryFocus?.unfocus()
             : null,
         style: const TextStyle(fontSize: 16, color: AppColors.text),
@@ -597,6 +605,14 @@ class CommentInputField extends StatelessWidget {
     );
   }
 }
+
+// 소수 칸(decimal)에 들어갈 수 있는 글자: 숫자와 점. 쉼표는 점으로 바꾸고(같은 길이라 커서 자리는 그대로), 다른 글자는 빼고 넣는다
+// 붙여 넣은 "170 cm"는 170이 된다 (JM-144 PR 전 검토: 전에는 다른 글자가 하나라도 섞이면 붙여 넣은 것을 통째로 버렸다)
+// FilteringTextInputFormatter는 글자를 빼도 커서 자리를 맞춘다
+final List<TextInputFormatter> _decimalOnly = [
+  FilteringTextInputFormatter.deny(',', replacementString: '.'),
+  FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+];
 
 // 칸 아래의 빨간 문구들 (웹의 .error: 위 4, 16, #c62828). 문구가 없으면 아무것도 그리지 않는다
 // liveRegion: 문구가 생기면 화면 읽기 프로그램(VoiceOver, TalkBack)이 바로 읽는다 (웹은 화면을 다시 열어 처음부터 읽는다)

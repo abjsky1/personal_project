@@ -6,9 +6,13 @@ import 'styles.dart';
 
 // 한국어 글이 단어 가운데에서 줄이 바뀌지 않게, 글자 사이에 "여기서 줄을 바꾸지 말라"는 보이지 않는 글자(U+2060)를 넣는다
 // 웹의 word-break: keep-all과 같은 일이다. 웹이 keep-all을 쓰는 곳에 쓴다:
-// 좁은 칸에 들어가는 가린 사진의 안내, 공지의 제목과 본문 (웹의 .notice-title, .notice-body 등, JM-134)
+// 좁은 칸에 들어가는 가린 사진의 안내, 공지의 제목과 본문 (웹의 .notice-title, .notice-body 등, JM-134), 마이페이지의 몸 탭 (JM-144)
+// 낱말은 사람이 보는 글자 하나씩(characters) 나눈다: 그림 글자(이모지)처럼 여러 코드로 된 글자 가운데에 넣으면 글자가 깨진다 (JM-144 PR 전 검토)
 String keepWords(String text) {
-  return text.split(' ').map((word) => word.split('').join('\u2060')).join(' ');
+  return text
+      .split(' ')
+      .map((word) => word.characters.join('\u2060'))
+      .join(' ');
 }
 
 // 정사각형 칸을 채우도록 잘라 보여 준다 (웹의 object-fit: cover). 받는 동안과 받지 못했을 때는 회색 바탕만 남는다

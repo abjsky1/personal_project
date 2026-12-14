@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:jjikmuk/api_client.dart';
@@ -15,7 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_server.dart';
 
-// 가짜 서버로 앱의 내 글과 내 기록을 본다 (JM-140): API, 마이페이지의 탭 셋, 카드의 끼니와 나만 보기, 나만 보기 글의 상세
+// 가짜 서버로 앱의 내 글과 내 기록을 본다 (JM-140): API, 마이페이지의 탭 넷 (몸은 JM-144), 카드의 끼니와 나만 보기, 나만 보기 글의 상세
 void main() {
   // 서버가 주는 로그인 값의 모양 (64글자의 16진수). 지어낸 값이다
   final token = 'a' * 64;
@@ -261,6 +262,42 @@ void main() {
 
   group('마이페이지의 탭', () {
     testWidgets(
+      '탭 넷은 내 글, 내 기록, 몸, 계정 차례이고, 글자를 크게 해도 탭 이름이 흐려지지 않는다 (1.3배까지, 양옆 여백 8)',
+      (tester) async {
+        final (:server, :api) = loggedIn();
+        await showMyPage(tester, api);
+        // 400 폭 휴대폰에 글자 크기 2배. 시험의 글꼴은 글자와 빈칸이 모두 글자 크기만큼 넓어서 "내 기록"이 휴대폰보다 넓다
+        // (휴대폰의 글꼴이면 360 폭에서도 1.3배가 들어간다)
+        tester.view.physicalSize = const Size(400, 800);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+
+        final labels = ['내 글', '내 기록', '몸', '계정'];
+        var left = -1.0;
+        for (final label in labels) {
+          final finder = find.descendant(
+            of: find.byType(TabBar),
+            matching: find.text(label),
+          );
+          final paragraph = tester.renderObject<RenderParagraph>(finder);
+          expect(paragraph.debugHasOverflowShader, isFalse, reason: label);
+          expect(
+            paragraph.textScaler.scale(16),
+            closeTo(16 * 1.3, 0.01),
+            reason: label,
+          );
+          expect(
+            tester.getTopLeft(finder).dx,
+            greaterThan(left),
+            reason: label,
+          );
+          left = tester.getTopLeft(finder).dx;
+        }
+      },
+    );
+
+    testWidgets(
       '내 글: 나만 보기 글도 피드와 같은 카드로. 사진 왼쪽 아래에 나만 보기와 끼니, 비회원의 글에는 띠가 없다',
       (tester) async {
         final (:server, :api) = loggedIn();
@@ -281,6 +318,7 @@ void main() {
         for (final text in [
           '내 글',
           '내 기록',
+          '몸',
           '계정',
           '찍먹러12',
           '나만 보기',
@@ -347,6 +385,48 @@ void main() {
       expect(find.text('내 기록'), findsNothing);
       expect(find.byType(SnackBar), findsNothing);
     });
+
+    testWidgets(
+      '내 기록: 칼로리 줄의 딱지는 글자를 크게 해도 한 번만 커진다 (WidgetSpan이 키운 것을 또 키우지 않는다, JM-144 PR 전 검토)',
+      (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final (:server, :api) = loggedIn();
+        server.answerJson(postsKey, feedPageJson([]));
+        server.answerJson(
+          daysKey,
+          myDayJson(
+            totalKcal: 2000,
+            countedCount: 1,
+            meals: [
+              myMealJson('점심', 2000, [
+                myItemJson(31, kcal: 2000, shownBy: 'AI'),
+              ]),
+            ],
+            compare: dayCompareJson(
+              eaten: 2000,
+              percent: 100,
+              bar: 100,
+              status: '알맞아요',
+              kcalLine: null,
+              lackLine: null,
+            ),
+            targetName: '감량 목표',
+            bodyHint: null,
+            hasBody: true,
+          ),
+        );
+        await showMyPage(tester, api);
+        await tester.tap(find.text('내 기록'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('알맞아요'), findsOneWidget);
+        expect(
+          tester.renderObject<RenderParagraph>(find.text('알맞아요')).textScaler,
+          TextScaler.noScaling,
+        );
+      },
+    );
 
     testWidgets('내 기록: 몸 정보가 있으면 오늘을 권장량과 견준다 (웹의 내 기록과 같은 줄)', (tester) async {
       // 화면 읽기 프로그램이 읽는 글(막대의 "권장량의 N%")을 테스트에서도 만들게 한다
@@ -563,15 +643,8 @@ void main() {
     });
 
     testWidgets(
-      '내 기록: 기록이 없는 날은 하루 권장량 한 줄과 몸 정보 링크. 링크는 앱 안의 브라우저로 웹의 몸 탭을 연다',
+      '내 기록: 기록이 없는 날은 하루 권장량 한 줄과 몸 정보 링크. 링크는 마이페이지의 몸 탭으로 옮긴다 (JM-144)',
       (tester) async {
-        final opened = <Uri>[];
-        final original = openWebPage;
-        openWebPage = (uri) async {
-          opened.add(uri);
-          return true;
-        };
-        addTearDown(() => openWebPage = original);
         final (:server, :api) = loggedIn();
         server.answerJson(postsKey, feedPageJson([]));
         server.answerJson(
@@ -610,9 +683,13 @@ void main() {
         // 기록이 없는 날에는 합계 상자가 없다
         expect(find.textContaining('비율은 탄단지를'), findsNothing);
 
+        // 몸 탭으로 옮겨 몸을 받는다 (전에는 앱 안의 브라우저로 웹의 몸 탭을 열었다)
+        server.answerJson('GET /api/me/body', myBodyJson());
         await tester.tapOnText(find.textRange.ofSubstring('몸 정보 고치기'));
         await tester.pumpAndSettle();
-        expect(opened, [Uri.parse('https://test/me/body')]);
+        expect(server.received.last, 'GET /api/me/body');
+        expect(find.text('무엇을 바라나요'), findsOneWidget);
+        expect(find.text('하루 권장량 2,000 kcal, 체성분 기준 2,321 kcal'), findsNothing);
       },
     );
 

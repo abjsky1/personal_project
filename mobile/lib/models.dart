@@ -1265,3 +1265,221 @@ class CompLine {
     );
   }
 }
+
+// GET /api/me/body의 답: 마이페이지의 몸 (JM-144). 웹의 몸 탭(member/my-body.jsp)의 권장량 상자와 몸 정보 칸에 보이는 값이다
+// 권장량 상자의 문장은 서버가 웹 화면과 같은 글자로 만들어 보내고 앱은 그대로 그린다 (문구를 고쳐도 앱을 새로 내지 않아도 된다)
+// 저장하거나 지운 뒤의 답(POST /api/me/body, /api/me/body/delete)도 같은 모양이고, notice에 웹과 같은 알림이 온다
+class MyBody {
+  MyBody({
+    required this.target,
+    required this.nextHint,
+    required this.form,
+    required this.hasBody,
+    required this.consentedOn,
+    required this.weightCompHint,
+    required this.hasComps,
+    required this.compHint,
+    required this.yearFrom,
+    required this.yearTo,
+    required this.adultAge,
+    required this.choices,
+    required this.notice,
+  });
+
+  // 지금의 하루 권장량. 몸 정보가 모자라거나 19세 아래면 null ("아직 권장량이 없어요")
+  final BodyTarget? target;
+  // 무엇을 넣으면 권장량이 나오거나 더 맞춰지는지 한 줄 (상자 안의 초록 굵은 글). 다 넣었으면 null
+  final String? nextHint;
+  // 칸에 넣을 저장한 값 (넣지 않은 칸은 null)
+  final BodyValues form;
+  // 저장한 몸 정보가 있는지. 없으면 처음 저장이라 동의 칸을, 있으면 동의한 날과 "몸 정보 지우기"를 보인다
+  final bool hasBody;
+  // 몸 정보에 동의한 날 ("2026년 12월 10일"). 몸 정보가 없으면 null
+  final String? consentedOn;
+  // 권장량에 더 최근인 체성분 측정의 체중을 넣고 있을 때 몸무게 칸 아래의 안내. 아니면 null
+  final String? weightCompHint;
+  // 체성분 측정이 있는지 ("몸 정보 지우기"의 안내에 체성분은 따로 지운다는 말을 붙인다)
+  final bool hasComps;
+  // 체성분 칸의 안내 (웹 체성분 칸의 측정 목록 아래 문장과 같은 글자와 조건: 측정이 없다, 권장량이 나오면 함께 보인다,
+  // 넣을 칸이 없다, 하루 800 kcal 이하라서 보이지 않는다). 상자에 체성분 기준 줄이 있으면 null
+  final String? compHint;
+  // 출생 연도 칸 아래 안내의 숫자: 넣을 수 있는 해 (yearFrom ~ yearTo)와 권장량이 나오는 나이
+  final int yearFrom;
+  final int yearTo;
+  final int adultAge;
+  // 고르는 칸의 값과 이름 (웹 화면과 같은 차례)
+  final BodyChoices choices;
+  // 저장하거나 지운 뒤의 알림 ("몸 정보를 저장했어요."). 그냥 받을 때는 null
+  final String? notice;
+
+  factory MyBody.fromJson(Map<String, dynamic> json) {
+    final target = json['target'] as Map<String, dynamic>?;
+    return MyBody(
+      target: target == null ? null : BodyTarget.fromJson(target),
+      nextHint: json['nextHint'] as String?,
+      form: BodyValues.fromJson(json['form'] as Map<String, dynamic>),
+      hasBody: json['hasBody'] as bool,
+      consentedOn: json['consentedOn'] as String?,
+      weightCompHint: json['weightCompHint'] as String?,
+      hasComps: json['hasComps'] as bool,
+      compHint: json['compHint'] as String?,
+      yearFrom: (json['yearFrom'] as num).toInt(),
+      yearTo: (json['yearTo'] as num).toInt(),
+      adultAge: (json['adultAge'] as num).toInt(),
+      choices: BodyChoices.fromJson(json['choices'] as Map<String, dynamic>),
+      notice: json['notice'] as String?,
+    );
+  }
+}
+
+// 하루 권장량 (몸의 권장량 상자): 칼로리, 칼로리 옆의 목표 이름(건강 유지면 null), 점을 찍은 줄 둘 (단백질과 탄수화물, 에너지 비율),
+// 어떻게 구했는지의 안내, 목표를 어떻게 넣었는지의 초록 줄, 체성분 기준 둘째 줄 (측정이 없으면 null)
+class BodyTarget {
+  BodyTarget({
+    required this.kcal,
+    required this.goalLabel,
+    required this.lines,
+    required this.hints,
+    required this.goalNotes,
+    required this.comp,
+  });
+
+  final int kcal;
+  final String? goalLabel;
+  final List<String> lines;
+  final List<String> hints;
+  final List<String> goalNotes;
+  final BodyCompTarget? comp;
+
+  factory BodyTarget.fromJson(Map<String, dynamic> json) {
+    final comp = json['comp'] as Map<String, dynamic>?;
+    return BodyTarget(
+      kcal: (json['kcal'] as num).toInt(),
+      goalLabel: json['goalLabel'] as String?,
+      lines: _strings(json['lines']),
+      hints: _strings(json['hints']),
+      goalNotes: _strings(json['goalNotes']),
+      comp: comp == null ? null : BodyCompTarget.fromJson(comp),
+    );
+  }
+}
+
+// 체성분 기준 하루 칼로리와 그 안내 (어느 측정의 기초대사량에 활동의 PAL을 곱했는지)
+class BodyCompTarget {
+  BodyCompTarget({required this.kcal, required this.hint});
+
+  final int kcal;
+  final String hint;
+
+  factory BodyCompTarget.fromJson(Map<String, dynamic> json) {
+    return BodyCompTarget(
+      kcal: (json['kcal'] as num).toInt(),
+      hint: json['hint'] as String,
+    );
+  }
+}
+
+// 몸 정보 칸의 값 (서버의 BodyForm과 같은 이름). 받을 때는 저장한 값, 보낼 때는 칸에 넣은 값이다
+// 고르는 칸(sex 등)은 고른 것의 값("MALE"), 글자 칸은 쓴 그대로. 고르지 않았거나 받은 값이 없으면 null
+class BodyValues {
+  const BodyValues({
+    this.sex,
+    this.birthYear,
+    this.heightCm,
+    this.weightKg,
+    this.workStyle,
+    this.exerciseBand,
+    this.strengthTraining,
+    this.goal,
+  });
+
+  final String? sex;
+  final String? birthYear;
+  final String? heightCm;
+  final String? weightKg;
+  final String? workStyle;
+  final String? exerciseBand;
+  final String? strengthTraining;
+  final String? goal;
+
+  factory BodyValues.fromJson(Map<String, dynamic> json) {
+    return BodyValues(
+      sex: json['sex'] as String?,
+      birthYear: json['birthYear'] as String?,
+      heightCm: json['heightCm'] as String?,
+      weightKg: json['weightKg'] as String?,
+      workStyle: json['workStyle'] as String?,
+      exerciseBand: json['exerciseBand'] as String?,
+      strengthTraining: json['strengthTraining'] as String?,
+      goal: json['goal'] as String?,
+    );
+  }
+
+  // 저장할 때 보내는 JSON. consent: 처음 저장할 때의 동의 칸 (몸 정보가 있으면 서버가 보지 않는다)
+  Map<String, Object?> toJson({required bool consent}) {
+    return {
+      'sex': sex,
+      'birthYear': birthYear,
+      'heightCm': heightCm,
+      'weightKg': weightKg,
+      'workStyle': workStyle,
+      'exerciseBand': exerciseBand,
+      'strengthTraining': strengthTraining,
+      'goal': goal,
+      'consent': consent,
+    };
+  }
+}
+
+// 고르는 칸 하나의 값과 이름 (예: "MALE", "남자")
+class BodyChoice {
+  BodyChoice({required this.value, required this.label});
+
+  final String value;
+  final String label;
+
+  factory BodyChoice.fromJson(Map<String, dynamic> json) {
+    return BodyChoice(
+      value: json['value'] as String,
+      label: json['label'] as String,
+    );
+  }
+}
+
+// 몸 정보의 고르는 칸들: 성별, 하루를 어떻게 보내나요, 빠르게 걷기 이상의 운동, 근력운동, 목표
+class BodyChoices {
+  BodyChoices({
+    required this.sex,
+    required this.workStyle,
+    required this.exerciseBand,
+    required this.strengthTraining,
+    required this.goal,
+  });
+
+  final List<BodyChoice> sex;
+  final List<BodyChoice> workStyle;
+  final List<BodyChoice> exerciseBand;
+  final List<BodyChoice> strengthTraining;
+  final List<BodyChoice> goal;
+
+  factory BodyChoices.fromJson(Map<String, dynamic> json) {
+    List<BodyChoice> listOf(String name) {
+      return (json[name] as List<dynamic>)
+          .map((choice) => BodyChoice.fromJson(choice as Map<String, dynamic>))
+          .toList();
+    }
+
+    return BodyChoices(
+      sex: listOf('sex'),
+      workStyle: listOf('workStyle'),
+      exerciseBand: listOf('exerciseBand'),
+      strengthTraining: listOf('strengthTraining'),
+      goal: listOf('goal'),
+    );
+  }
+}
+
+// 글자 목록 (JSON의 배열)
+List<String> _strings(Object? list) {
+  return (list as List<dynamic>).map((item) => item as String).toList();
+}

@@ -580,7 +580,7 @@ void main() {
         expect(fieldText(tester, 0), 'jmapp');
         expect(fieldText(tester, 1), isEmpty);
 
-        // 3. 맞음: 탭 셋(내 글, 내 기록, 계정)이 나오고 내 글부터 보인다. 계정 탭에 닉네임 님과 [로그아웃] (JM-140)
+        // 3. 맞음: 탭 넷(내 글, 내 기록, 몸, 계정)이 나오고 내 글부터 보인다. 계정 탭에 닉네임 님과 [로그아웃] (JM-140, 몸은 JM-144)
         server.answerJson(loginKey, {'token': tokenA, 'nickname': '회원시험'});
         await tester.enterText(field(1), 'jjikmuk-1234');
         await tester.testTextInput.receiveAction(TextInputAction.done);
