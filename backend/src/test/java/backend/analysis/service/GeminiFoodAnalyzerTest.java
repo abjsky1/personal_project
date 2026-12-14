@@ -3,6 +3,10 @@ package backend.analysis.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -64,7 +68,7 @@ class GeminiFoodAnalyzerTest {
                 .andExpect(jsonPath("$.generationConfig.responseSchema.required[0]").value("isFood"))
                 .andRespond(withSuccess(geminiResponse(result) , MediaType.APPLICATION_JSON));
 
-        FoodAnalyzerResponse response = analyzer.analyze(jpeg);
+        FoodAnalyzerResponse response = analyzer.analyze(List.of(jpeg));
 
         server.verify();
         assertThat(response.result().isFood()).isTrue();
@@ -76,6 +80,66 @@ class GeminiFoodAnalyzerTest {
         assertThat(response.outputTokens()).isEqualTo(100);
     }
 
+    // 사진 여러 장 (JM-56): 한 번의 호출에 지시문 다음으로 올린 차례대로 붙이고, 지시문 뒤에 여러 장의 규칙을 둔다
+    // (뒤에 두어 한 장 기준의 isFood 규칙 대신 따르게 한다. 풍경, 그림처럼 음식과 관계없는 사진이 한 장이라도 섞이면 음식이 아니다)
+    @Test
+    void 사진이_여러_장이면_한_번의_호출에_차례대로_붙이고_지시문_뒤에_여러_장의_규칙을_둔다(){
+        String result = """
+                {"isFood":true,
+                 "items":[{"name":"김치찌개","amountG":400,"kcal":320,"carbsG":12,"proteinG":22,"fatG":20}],
+                 "confidence":"MEDIUM","comment":"두 장을 함께 봄"}
+                """;
+        server.expect(requestTo(URL))
+                .andExpect(jsonPath("$.contents[0].parts").value(hasSize(3)))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(startsWith("당신은 영양 분석 도우미입니다.")))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(containsString("위의 isFood 규칙 대신 아래 규칙을 따르고")))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(containsString("다음 사진이 한 장이라도 섞여 있으면 isFood=false입니다")))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(containsString("이런 사진에 보이는 음식은 items에 넣지 않습니다.")))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(endsWith("한 번만 셉니다. 서로 다른 음식이면 각각 셉니다.\n")))
+                .andExpect(jsonPath("$.contents[0].parts[1].inline_data.data").value("AQID"))
+                // {4, 5, 6}을 Base64로 바꾼 값
+                .andExpect(jsonPath("$.contents[0].parts[2].inline_data.data").value("BAUG"))
+                .andRespond(withSuccess(geminiResponse(result) , MediaType.APPLICATION_JSON));
+
+        FoodAnalyzerResponse response = analyzer.analyze(List.of(jpeg , new byte[] {4 , 5 , 6}));
+
+        server.verify();
+        assertThat(response.result().items()).hasSize(1);
+    }
+
+    @Test
+    void 사진이_한_장이면_지시문이_예전과_같다(){
+        String result = """
+                {"isFood":false,"items":[],"confidence":"LOW","comment":"음식 아님"}
+                """;
+        server.expect(requestTo(URL))
+                .andExpect(jsonPath("$.contents[0].parts").value(hasSize(2)))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(startsWith("당신은 영양 분석 도우미입니다.")))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(not(containsString("사진이 여러 장"))))
+                .andRespond(withSuccess(geminiResponse(result) , MediaType.APPLICATION_JSON));
+
+        analyzer.analyze(List.of(jpeg));
+
+        server.verify();
+    }
+
+    @Test
+    void 직접_적기도_사진이_여러_장이면_모두_보내고_isFood_규칙은_붙이지_않는다(){
+        String result = """
+                {"items":[{"isFood":true,"matchesPhoto":true,"kcalPer100g":120,"carbsPer100g":10,"proteinPer100g":5,"fatPer100g":6}]}
+                """;
+        server.expect(requestTo(URL))
+                .andExpect(jsonPath("$.contents[0].parts").value(hasSize(3)))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(startsWith("사진이 여러 장입니다.")))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(not(containsString("메뉴판"))))
+                .andExpect(jsonPath("$.contents[0].parts[0].text").value(containsString("사용자가 적은 음식:\n1. 마라샹궈\n")))
+                .andRespond(withSuccess(geminiResponse(result) , MediaType.APPLICATION_JSON));
+
+        analyzer.estimateTyped(List.of(jpeg , new byte[] {4 , 5 , 6}) , List.of("마라샹궈"));
+
+        server.verify();
+    }
+
     @Test
     void 키가_없으면_Gemini를_부르지_않고_실패한다(){
         // server.expect를 하나도 안 적었으므로, 요청을 보내면 가짜 서버가 에러를 낸다.
@@ -83,7 +147,7 @@ class GeminiFoodAnalyzerTest {
         MockRestServiceServer noCallServer = MockRestServiceServer.bindTo(builder).build();
         GeminiFoodAnalyzer noKey = new GeminiFoodAnalyzer(builder.build() , jsonMapper , "" , "test-model");
 
-        assertThatThrownBy(() -> noKey.analyze(jpeg))
+        assertThatThrownBy(() -> noKey.analyze(List.of(jpeg)))
                 .isInstanceOf(FoodAnalysisException.class)
                 .hasMessage("NO_API_KEY");
         noCallServer.verify();
@@ -93,7 +157,7 @@ class GeminiFoodAnalyzerTest {
     void Gemini가_에러로_답하면_상태_코드를_이유로_실패한다(){
         server.expect(requestTo(URL)).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
 
-        assertThatThrownBy(() -> analyzer.analyze(jpeg))
+        assertThatThrownBy(() -> analyzer.analyze(List.of(jpeg)))
                 .isInstanceOf(FoodAnalysisException.class)
                 .hasMessage("HTTP_429");
     }
@@ -102,7 +166,7 @@ class GeminiFoodAnalyzerTest {
     void 시간이_초과되면_NETWORK로_실패한다(){
         server.expect(requestTo(URL)).andRespond(withException(new SocketTimeoutException("timeout")));
 
-        assertThatThrownBy(() -> analyzer.analyze(jpeg))
+        assertThatThrownBy(() -> analyzer.analyze(List.of(jpeg)))
                 .isInstanceOf(FoodAnalysisException.class)
                 .hasMessage("NETWORK");
     }
@@ -114,7 +178,7 @@ class GeminiFoodAnalyzerTest {
                 """;
         server.expect(requestTo(URL)).andRespond(withSuccess(blocked , MediaType.APPLICATION_JSON));
 
-        assertThatThrownBy(() -> analyzer.analyze(jpeg))
+        assertThatThrownBy(() -> analyzer.analyze(List.of(jpeg)))
                 .isInstanceOf(FoodAnalysisException.class)
                 .hasMessage("EMPTY_RESPONSE");
     }
@@ -124,7 +188,7 @@ class GeminiFoodAnalyzerTest {
         server.expect(requestTo(URL))
                 .andRespond(withSuccess(geminiResponse("김치찌개는 약 320kcal입니다") , MediaType.APPLICATION_JSON));
 
-        assertThatThrownBy(() -> analyzer.analyze(jpeg))
+        assertThatThrownBy(() -> analyzer.analyze(List.of(jpeg)))
                 .isInstanceOf(FoodAnalysisException.class)
                 .hasMessage("BAD_RESPONSE");
     }
@@ -153,7 +217,7 @@ class GeminiFoodAnalyzerTest {
                 .andExpect(jsonPath("$.generationConfig.responseSchema.properties.items.items.properties.candidates.items.required[1]").value("kcalPer100g"))
                 .andRespond(withSuccess(geminiResponse(result) , MediaType.APPLICATION_JSON));
 
-        FoodCandidatesResponse response = analyzer.analyzeCandidates(jpeg);
+        FoodCandidatesResponse response = analyzer.analyzeCandidates(List.of(jpeg));
 
         server.verify();
         assertThat(response.result().isFood()).isTrue();
@@ -185,7 +249,7 @@ class GeminiFoodAnalyzerTest {
                 .andExpect(jsonPath("$.generationConfig.responseSchema.properties.items.items.required[0]").value("isFood"))
                 .andRespond(withSuccess(geminiResponse(result) , MediaType.APPLICATION_JSON));
 
-        TypedEstimatesResponse response = analyzer.estimateTyped(jpeg , List.of("마라샹궈" , "자동차"));
+        TypedEstimatesResponse response = analyzer.estimateTyped(List.of(jpeg) , List.of("마라샹궈" , "자동차"));
 
         server.verify();
         assertThat(response.result().items()).hasSize(2);
@@ -219,7 +283,7 @@ class GeminiFoodAnalyzerTest {
                 .andExpect(jsonPath("$.generationConfig.responseSchema.properties.tags.properties.temperature.enum[2]").value("NEUTRAL"))
                 .andRespond(withSuccess(geminiResponse(result) , MediaType.APPLICATION_JSON));
 
-        FoodAnalyzerResponse response = analyzer.analyze(jpeg);
+        FoodAnalyzerResponse response = analyzer.analyze(List.of(jpeg));
 
         server.verify();
         assertThat(response.result().tags().toTags()).containsExactly(
@@ -238,7 +302,7 @@ class GeminiFoodAnalyzerTest {
                 .andExpect(jsonPath("$.generationConfig.responseSchema.properties.tags.properties.ingredients.items.enum[1]").value("SEAFOOD"))
                 .andRespond(withSuccess(geminiResponse(result) , MediaType.APPLICATION_JSON));
 
-        FoodCandidatesResponse response = analyzer.analyzeCandidates(jpeg);
+        FoodCandidatesResponse response = analyzer.analyzeCandidates(List.of(jpeg));
 
         assertThat(response.result().tags().kind()).isEqualTo("MEAL");
         assertThat(response.result().firstAnswer().tags().toTags()).contains(FoodTag.KOREAN , FoodTag.SPICY);
@@ -271,7 +335,7 @@ class GeminiFoodAnalyzerTest {
         server.expect(requestTo(URL)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
 
         // FoodAnalysisService는 이 이유(HTTP_로 시작)를 보고 "답을 받지 못했다"고 판단해 직접 적기 한 번을 돌려준다
-        assertThatThrownBy(() -> analyzer.estimateTyped(jpeg , List.of("마라샹궈")))
+        assertThatThrownBy(() -> analyzer.estimateTyped(List.of(jpeg) , List.of("마라샹궈")))
                 .isInstanceOf(FoodAnalysisException.class)
                 .hasMessage("HTTP_503");
     }

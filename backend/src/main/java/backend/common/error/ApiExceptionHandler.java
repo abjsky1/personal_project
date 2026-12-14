@@ -73,7 +73,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     // 요청이 잘못된 것이므로 400이다. 웹 화면은 PageExceptionHandler가 같은 예외를 400으로 답한다 (JM-107)
     // 앱 API 가운데 form을 묶는 곳은 글 올리기(PostApiController.create)뿐이다. 이 처리가 없을 때는 4번으로 가서 500과 ERROR(에러 알림 메일)였다
     // 로그는 WARN 한 줄. 예외 문구에는 보낸 칸 이름이 그대로 들어 있어서 예외의 종류만 남긴다
-    // (사진 칸 이름에 붙은 image[0]은 이 예외를 이은 NullValueInNestedPathException이라 함께 여기로 온다)
+    // (사진 칸은 JM-56부터 목록이라 image[0]은 첫 장으로 들어간다. Spring이 늘려 주는 목록 길이(256)를 넘는 image[300]은 이 예외로 온다)
     @ExceptionHandler(InvalidPropertyException.class)
     public ResponseEntity<ErrorResponse> handleInvalidProperty(InvalidPropertyException e){
         log.warn("Invalid form field name: {}" , e.getClass().getSimpleName());

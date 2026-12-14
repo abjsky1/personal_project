@@ -5,6 +5,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 
 import backend.analysis.model.entity.AnalysisStatus;
 import backend.analysis.model.entity.FoodAnalysis;
@@ -28,6 +30,8 @@ import backend.post.model.entity.Post;
 // passwordPost: 글 비밀번호로 고치고 지우는 글인지 (비회원의 글, JM-115). 회원의 글과, 탈퇴로 회원 번호가 비워진 글은 false라 비밀번호 칸을 보이지 않는다
 // meal: 끼니 (JM-51, 공개). 피드 카드와 글 화면에 작게 보인다. 비회원의 글은 null
 // eatenOn: 먹은 날 (JM-51). 글쓴 회원만 본다: 글 화면의 끼니와 날짜 고치기 칸에만 쓴다 (남에게 보이는 화면에 적지 않는다)
+// photoUrls: 글의 사진 모두의 큰 사진 주소, 올린 차례대로 (JM-56, 한 글에 4장까지). 첫 장은 imageUrl과 같다.
+//   글 화면은 여러 장이면 넘겨 보기로 보여 주고, 피드 카드는 장수(photoCount)만 작게 적는다. 사진이 한 장인 글(예전 글 모두)은 한 장짜리 목록
 public record PostSummary(
         Long id ,
         String nickname ,
@@ -48,7 +52,8 @@ public record PostSummary(
         boolean privatePost ,
         boolean passwordPost ,
         Meal meal ,
-        LocalDate eatenOn) {
+        LocalDate eatenOn ,
+        List<String> photoUrls) {
 
     private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
 
@@ -62,7 +67,18 @@ public record PostSummary(
     private static final DateTimeFormatter OLDER_FORMAT = DateTimeFormatter.ofPattern("yy.MM.dd").withZone(KOREA);
 
     // Post 엔티티를 화면용 PostSummary로 바꾼다. analysis: 그 글의 분석 기록 (없으면 null), commentCount: 댓글 수
+    // 둘째 장부터의 사진을 읽지 않는 곳(관리자 보관함)은 첫 장만 넣는다
     public static PostSummary from(Post post , FoodAnalysis analysis , long commentCount){
+        return from(post , analysis , commentCount , List.of());
+    }
+
+    // extraImageKeys: 둘째 장부터의 사진 이름, 차례대로 (JM-56, PostPhoto). 한 장인 글이면 빈 목록
+    public static PostSummary from(Post post , FoodAnalysis analysis , long commentCount , List<String> extraImageKeys){
+        List<String> photoUrls = new ArrayList<>();
+        photoUrls.add("/images/" + post.getImageKey());
+        for(String extraImageKey : extraImageKeys){
+            photoUrls.add("/images/" + extraImageKey);
+        }
         return new PostSummary(
                 post.getId() ,
                 post.getNickname() ,
@@ -85,7 +101,13 @@ public record PostSummary(
                 post.isPrivate() ,
                 post.hasPassword() ,
                 post.getMeal() ,
-                post.getEatenOn());
+                post.getEatenOn() ,
+                List.copyOf(photoUrls));
+    }
+
+    // 사진 수 (JSP에서 ${post.photoCount}). 피드 카드의 "+2" 같은 표시와 글 화면의 "1 / 3"에 쓴다
+    public int photoCount(){
+        return photoUrls.size();
     }
 
     // 회원의 글인지 (JSP에서 ${post.memberPost}). 이름을 record의 칸처럼 짓는다: JSP는 record에서 isXxx()를 찾지 않는다

@@ -1,5 +1,6 @@
 package backend.post.controller;
 
+import java.util.List;
 import java.util.Set;
 
 import org.springframework.validation.BindingResult;
@@ -7,6 +8,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
+import backend.post.model.entity.PostPhoto;
 
 // 글쓰기의 사진 칸(image) 검사. 웹 글쓰기 폼(PostController.create)과 앱의 글 올리기 API(PostApiController.create)가 함께 쓴다 (JM-130)
 // 사진을 골랐는지와, 사진 검사(ImageProcessor)에 걸린 이유를 사진 칸의 문구로 단다.
@@ -26,13 +28,17 @@ final class PostImageField {
     private PostImageField(){
     }
 
-    // 사진을 고르지 않았으면 사진 칸에 문구를 단다.
+    // 사진을 고르지 않았거나 너무 많이 골랐으면 사진 칸에 문구를 단다.
     // 사진을 골랐는지는 @NotBlank 같은 규칙으로 검사하기 어려워서 직접 본다.
     // 사진 형식(진짜 JPEG, PNG인지)은 파일 내용을 봐야 알 수 있어서 ImageProcessor가 본다.
-    static void rejectIfMissing(MultipartFile image , BindingResult bindingResult){
-        if(image == null || image.isEmpty()){
+    // photos: 고른 사진들 (빈 파일을 뺀 것, PostCreateForm.photos). 한 글에 4장까지 (JM-56, PostPhoto.MAX_PER_POST)
+    static void rejectIfMissing(List<MultipartFile> photos , BindingResult bindingResult){
+        if(photos.isEmpty()){
             // rejectValue(칸 이름, 에러 종류, 메시지): 그 칸 아래에 보여 줄 메시지를 추가한다.
             bindingResult.rejectValue(FIELD , "required" , "사진을 골라 주세요.");
+        }
+        else if(photos.size() > PostPhoto.MAX_PER_POST){
+            bindingResult.rejectValue(FIELD , "tooMany" , "사진은 " + PostPhoto.MAX_PER_POST + "장까지 올릴 수 있어요.");
         }
     }
 

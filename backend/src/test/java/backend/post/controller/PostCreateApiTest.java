@@ -266,9 +266,10 @@ class PostCreateApiTest {
         // 웹 글쓰기는 400이다 (PageExceptionHandler, JM-107). 이 주소만 500과 ERROR(운영에서는 에러 알림 메일)였다
         MockMultipartHttpServletRequestBuilder textField = upload(photo , "앱러" , PASSWORD);
         textField.param("nickname[0]" , "a");
-        // 사진 칸 이름에 붙은 것 (image[0]). 같은 예외를 이은 다른 예외(NullValueInNestedPathException)가 난다
+        // 사진 칸 이름에 붙은 것. 사진 칸은 JM-56부터 목록이라 image[0]은 첫 장으로 들어가고(201),
+        // Spring이 늘려 주는 목록 길이(256)를 넘는 번호에서 같은 예외가 난다
         MockMultipartHttpServletRequestBuilder fileField = upload(null , "앱러" , PASSWORD);
-        fileField.file(new MockMultipartFile("image[0]" , "food.jpg" , "image/jpeg" , TestImages.jpeg(300 , 200)));
+        fileField.file(new MockMultipartFile("image[300]" , "food.jpg" , "image/jpeg" , TestImages.jpeg(300 , 200)));
 
         for(MockMultipartHttpServletRequestBuilder request : List.of(textField , fileField)){
             mockMvc.perform(request)

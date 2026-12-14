@@ -24,6 +24,7 @@
 			<span>좋아요 ${post.likeCount}</span>
 			<span>댓글 ${post.commentCount}</span>
 		</p>
+		<%@ include file="/WEB-INF/views/admin/extra-photos.jspf" %>
 		<p class="admin-meta">
 			<%@ include file="/WEB-INF/views/admin/post-ai.jspf" %>
 			<c:if test="${not empty post.memo}"><span class="admin-memo"><c:out value="${post.memo}" /></span></c:if>
@@ -32,7 +33,7 @@
 	<div class="admin-actions">
 		<c:if test="${post.photoHeld}">
 			<form method="post" action="/admin/posts/${post.id}/approve" class="admin-approve"
-				onsubmit="return confirm('${post.id}번 글의 사진을 피드에 올릴까요?');">
+				onsubmit="return confirm('${post.id}번 글의 사진<c:if test="${post.photoCount > 1}"> ${post.photoCount}장</c:if>을 피드에 올릴까요?');">
 				<input type="hidden" name="_csrf" value="${csrf}">
 				<input type="hidden" name="page" value="${feed.nav.page}">
 				<button type="submit">올리기</button>

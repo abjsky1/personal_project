@@ -54,6 +54,8 @@ import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.image.ImageStorage;
 import backend.post.model.entity.Post;
+import backend.post.model.entity.PostPhoto;
+import backend.post.model.repository.PostPhotoRepository;
 import tools.jackson.databind.json.JsonMapper;
 
 // 분석 결과에 따라 무엇이 저장되는지 확인하는 테스트
@@ -69,13 +71,15 @@ class FoodAnalysisServiceTest {
     private final FoodAnalysisRepository repository = mock(FoodAnalysisRepository.class);
     private final FoodAnalyzer analyzer = mock(FoodAnalyzer.class);
     private final ImageStorage storage = mock(ImageStorage.class);
+    // 둘째 장부터의 사진 (JM-56). 따로 정하지 않으면 빈 목록을 돌려준다 (사진이 한 장인 글)
+    private final PostPhotoRepository photos = mock(PostPhotoRepository.class);
     private final byte[] jpeg = {1, 2, 3};
 
     private final PostTagService tagService = mock(PostTagService.class);
     // 체성분 결과지 읽기 수 (JM-119): 가짜는 0을 돌려준다
     private final BodySheetReadRepository sheetReads = mock(BodySheetReadRepository.class);
 
-    private final FoodAnalysisService service = new FoodAnalysisService(repository , analyzer , storage , JsonMapper.builder().build() , tagService , sheetReads , DAILY_LIMIT);
+    private final FoodAnalysisService service = new FoodAnalysisService(repository , analyzer , storage , photos , JsonMapper.builder().build() , tagService , sheetReads , DAILY_LIMIT);
 
     private FoodAnalysis analysis;
 
@@ -126,7 +130,7 @@ class FoodAnalysisServiceTest {
 
         service.analyze(POST_ID , IMAGE_KEY);
 
-        verify(analyzer , times(1)).analyze(jpeg);
+        verify(analyzer , times(1)).analyze(List.of(jpeg));
         verify(repository , never()).save(any());
         verify(repository , never()).markFailedIfClaimed(any() , any() , anyLong() , any() , any());
     }
@@ -208,7 +212,7 @@ class FoodAnalysisServiceTest {
 
     @Test
     void AI_호출이_실패하면_이유와_함께_FAILED로_저장한다(){
-        when(analyzer.analyze(jpeg)).thenThrow(new FoodAnalysisException("HTTP_503"));
+        when(analyzer.analyze(List.of(jpeg))).thenThrow(new FoodAnalysisException("HTTP_503"));
 
         service.analyze(POST_ID , IMAGE_KEY);
 
@@ -244,6 +248,38 @@ class FoodAnalysisServiceTest {
         assertThatFailed("EMPTY_ITEMS");
     }
 
+    // ---- 사진 여러 장 (JM-56) ----
+
+    @Test
+    void 사진이_여러_장인_글은_모든_장을_올린_차례대로_AI_호출_한_번에_보낸다(){
+        byte[] second = {4 , 5 , 6};
+        byte[] third = {7 , 8 , 9};
+        when(photos.findByPostIdOrderBySeq(POST_ID)).thenReturn(List.of(new PostPhoto(POST_ID , 2 , "second.jpg") ,
+                new PostPhoto(POST_ID , 3 , "third.jpg")));
+        when(storage.load("second.jpg")).thenReturn(Optional.of(second));
+        when(storage.load("third.jpg")).thenReturn(Optional.of(third));
+        when(analyzer.analyze(List.of(jpeg , second , third)))
+                .thenReturn(new FoodAnalyzerResponse(new FoodAnalysisResult(false , List.of() , "LOW" , "음식 아님") , "test-model" , 3300 , 100));
+
+        service.analyze(POST_ID , IMAGE_KEY);
+
+        // 한 끼 답 하나: AI는 한 번만 부르고, 하루 상한에도 한 건이다 (분석 기록 한 줄)
+        verify(analyzer , times(1)).analyze(any());
+        verify(analyzer).analyze(List.of(jpeg , second , third));
+        verify(repository).save(analysis);
+    }
+
+    @Test
+    void 둘째_장부터의_사진이_하나라도_없으면_FAILED로_저장한다(){
+        when(photos.findByPostIdOrderBySeq(POST_ID)).thenReturn(List.of(new PostPhoto(POST_ID , 2 , "gone.jpg")));
+        when(storage.load("gone.jpg")).thenReturn(Optional.empty());
+
+        service.analyze(POST_ID , IMAGE_KEY);
+
+        verify(analyzer , never()).analyze(any());
+        assertThatFailed("IMAGE_NOT_FOUND");
+    }
+
     @Test
     void 사진을_찾지_못하면_FAILED로_저장한다(){
         when(storage.load(IMAGE_KEY)).thenReturn(Optional.empty());
@@ -255,7 +291,7 @@ class FoodAnalysisServiceTest {
 
     @Test
     void 예상하지_못한_오류도_PENDING으로_남기지_않고_FAILED로_저장한다(){
-        when(analyzer.analyze(jpeg)).thenThrow(new IllegalStateException("boom"));
+        when(analyzer.analyze(List.of(jpeg))).thenThrow(new IllegalStateException("boom"));
 
         service.analyze(POST_ID , IMAGE_KEY);
 
@@ -283,7 +319,7 @@ class FoodAnalysisServiceTest {
 
         service.analyze(POST_ID , IMAGE_KEY);
 
-        verify(analyzer).analyze(jpeg);
+        verify(analyzer).analyze(List.of(jpeg));
     }
 
     @Test
@@ -365,7 +401,7 @@ class FoodAnalysisServiceTest {
     }
 
     private void aiAnswers(FoodAnalysisResult result){
-        when(analyzer.analyze(jpeg)).thenReturn(new FoodAnalyzerResponse(result , "test-model" , 1300 , 100));
+        when(analyzer.analyze(List.of(jpeg))).thenReturn(new FoodAnalyzerResponse(result , "test-model" , 1300 , 100));
     }
 
     // 실패는 엔티티를 저장하지 않고 UPDATE 한 번(markFailedIfClaimed)으로 적는다 (JM-110). 맡을 때 적은 시각으로만 바뀐다
@@ -408,7 +444,7 @@ class FoodAnalysisServiceTest {
 
         service.analyze(POST_ID , IMAGE_KEY);
 
-        verify(analyzer).analyzeCandidates(jpeg);
+        verify(analyzer).analyzeCandidates(List.of(jpeg));
         verify(repository , never()).save(any());
         verify(repository , never()).markFailedIfClaimed(any() , any() , anyLong() , any() , any());
     }
@@ -600,7 +636,7 @@ class FoodAnalysisServiceTest {
         assertThat(saved.carbs()).isEqualByComparingTo("92.0");
         assertThat(saved.items()).contains("TYPED" , "마라샹궈" , "\"matchesPhoto\":true" , "CANDIDATE" , "공기밥");
         // AI에게는 사진과, 직접 적은 이름만 보낸다 (후보에서 고른 음식은 보내지 않는다)
-        verify(analyzer).estimateTyped(jpeg , List.of("마라샹궈"));
+        verify(analyzer).estimateTyped(List.of(jpeg) , List.of("마라샹궈"));
         // 부르기 전에 "직접 적기 한 번"을 차지하고, 답을 받으면 토큰 수를 적는다
         verify(repository).claimTyped(eq(POST_ID) , any());
         verify(repository).recordTypedCall(eq(POST_ID) , eq(1500) , eq(40) , anyLong());
@@ -617,7 +653,7 @@ class FoodAnalysisServiceTest {
         service.confirm(POST_ID , IMAGE_KEY , List.of("typed" , "typed") , List.of("300" , "200") , List.of("  마라\t샹궈\n" , "현미밥"));
 
         // 두 음식을 적어도 AI는 한 번만 부른다 (이름 둘을 한 번에 물어본다)
-        verify(analyzer).estimateTyped(jpeg , List.of("마라 샹궈" , "현미밥"));
+        verify(analyzer).estimateTyped(List.of(jpeg) , List.of("마라 샹궈" , "현미밥"));
         // 450 + 현미밥 100g당 150kcal × 200g = 300
         Saved saved = savedConfirmation(false);
         assertThat(saved.kcal()).isEqualByComparingTo("750.0");
@@ -905,7 +941,7 @@ class FoodAnalysisServiceTest {
     }
 
     private void aiOffers(FoodCandidates candidates){
-        when(analyzer.analyzeCandidates(jpeg)).thenReturn(new FoodCandidatesResponse(candidates , "test-model" , 1400 , 300));
+        when(analyzer.analyzeCandidates(List.of(jpeg))).thenReturn(new FoodCandidatesResponse(candidates , "test-model" , 1400 , 300));
     }
 
     // 음식 둘(찌개 400g, 밥 210g)에 후보 셋씩. 100g당 칼로리, 탄수화물, 단백질, 지방
@@ -947,7 +983,7 @@ class FoodAnalysisServiceTest {
 
     // names를 물으면 AI가 estimates로 답하게 한다
     private void aiEstimates(List<String> names , TypedEstimate... estimates){
-        when(analyzer.estimateTyped(jpeg , names))
+        when(analyzer.estimateTyped(List.of(jpeg) , names))
                 .thenReturn(new TypedEstimatesResponse(new TypedEstimates(List.of(estimates)) , "test-model" , 1500 , 40));
     }
 

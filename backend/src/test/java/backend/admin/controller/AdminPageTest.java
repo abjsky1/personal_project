@@ -56,7 +56,9 @@ import backend.post.model.dto.ArchivedPost;
 import backend.post.model.dto.FeedPage;
 import backend.post.model.dto.PostSummary;
 import backend.post.model.entity.Post;
+import backend.post.model.entity.PostPhoto;
 import backend.post.model.entity.PostStatus;
+import backend.post.model.repository.PostPhotoRepository;
 import backend.post.model.repository.PostRepository;
 import backend.stats.model.dto.AdminStatsResponse;
 import backend.visit.web.PageFlowInterceptor;
@@ -108,6 +110,9 @@ class AdminPageTest {
 
     @Autowired
     private PostTagRepository postTagRepository;
+
+    @Autowired
+    private PostPhotoRepository postPhotoRepository;
 
     @Autowired
     private EntityManager entityManager;
@@ -336,6 +341,39 @@ class AdminPageTest {
         assertThat(page.getModelAndView().getModel().get("csrf")).isEqualTo(session.getAttribute("admin.csrf"));
     }
 
+    // 사진 여러 장 (JM-56): 관리자 글 목록, 검토할 사진, 보관함도 둘째 장부터의 사진 주소를 넘긴다 (화면은 admin/extra-photos.jspf가 작은 사진으로 그린다)
+    // 운영자가 가린 글의 첫 장만 보고 올리지 않게 (PR 전 검토)
+    @Test
+    void 관리자_글_목록과_검토할_사진과_보관함도_둘째_장부터의_사진_주소를_넘긴다() throws Exception{
+        MockHttpSession session = loggedIn("10.2.0.32");
+        Post active = savePost("여러장관리");
+        postPhotoRepository.save(new PostPhoto(active.getId() , 2 , "active-2.jpg"));
+        Post held = savePost("여러장관리");
+        postPhotoRepository.save(new PostPhoto(held.getId() , 2 , "held-2.jpg"));
+        postPhotoRepository.save(new PostPhoto(held.getId() , 3 , "held-3.jpg"));
+        foodAnalysisRepository.save(notFood(held));
+        Post deleted = savePost("여러장관리");
+        postPhotoRepository.save(new PostPhoto(deleted.getId() , 2 , "deleted-2.jpg"));
+        deleted.deleteByAuthor();
+        postRepository.flush();
+        flushAndClear();
+
+        MvcResult list = mockMvc.perform(get("/admin/posts").session(session)).andExpect(status().isOk()).andReturn();
+        FeedPage feed = (FeedPage) list.getModelAndView().getModel().get("feed");
+        PostSummary row = feed.posts().stream().filter(summary -> summary.id().equals(active.getId())).findFirst().orElseThrow();
+        assertThat(row.photoUrls()).containsExactly("/images/" + active.getImageKey() , "/images/active-2.jpg");
+        @SuppressWarnings("unchecked")
+        List<PostSummary> review = (List<PostSummary>) list.getModelAndView().getModel().get("held");
+        PostSummary heldRow = review.stream().filter(summary -> summary.id().equals(held.getId())).findFirst().orElseThrow();
+        assertThat(heldRow.photoCount()).isEqualTo(3);
+        assertThat(heldRow.photoUrls()).containsExactly("/images/" + held.getImageKey() , "/images/held-2.jpg" , "/images/held-3.jpg");
+
+        MvcResult page = mockMvc.perform(get("/admin/archive").session(session)).andExpect(status().isOk()).andReturn();
+        ArchivePage archive = (ArchivePage) page.getModelAndView().getModel().get("archive");
+        ArchivedPost item = archive.posts().stream().filter(archived -> archived.summary().id().equals(deleted.getId())).findFirst().orElseThrow();
+        assertThat(item.summary().photoUrls()).containsExactly("/images/" + deleted.getImageKey() , "/images/deleted-2.jpg");
+    }
+
     @Test
     void 로그인하지_않으면_보관함도_로그인_화면으로_보낸다() throws Exception{
         mockMvc.perform(get("/admin/archive")).andExpect(redirectedUrl("/admin/login"));
@@ -426,6 +464,7 @@ class AdminPageTest {
     }
 
     // 완전 삭제: 지운 글(여기서는 작성자가 지운 글)을 사진 파일 셋과 댓글, 답글, 태그, 위치, AI 기록까지 지운다. CSRF 값이 있어야 한다
+    // 둘째 장부터의 사진(JM-56)도 줄과 파일을 함께 지운다
     @Test
     void 완전_삭제는_사진_파일과_댓글_태그_위치_AI_기록까지_지운다_CSRF_값이_없으면_막힌다() throws Exception{
         MockHttpSession session = loggedIn("10.2.0.34");
@@ -433,8 +472,10 @@ class AdminPageTest {
         String imageKey = imageStorage.saveJpeg(TestImages.jpeg(30 , 30));
         String thumbnailKey = imageStorage.saveJpeg(TestImages.jpeg(20 , 20));
         String smallKey = imageStorage.saveJpeg(TestImages.jpeg(10 , 10));
+        String secondKey = imageStorage.saveJpeg(TestImages.jpeg(40 , 30));
         Post post = postRepository.save(new Post("완전삭제시험" , passwordEncoder.encode("1234") , "메모" , imageKey , thumbnailKey , null));
         post.addSmallThumbnail(smallKey);
+        postPhotoRepository.save(new PostPhoto(post.getId() , 2 , secondKey));
         foodAnalysisRepository.save(notFood(post));
         postLocationRepository.save(new PostLocation(post , GeoPoint.of(37.566535 , 126.977969) , Instant.now()));
         Comment comment = commentRepository.save(new Comment(post.getId() , "댓글러" , passwordEncoder.encode("1234") , "댓글"));
@@ -463,6 +504,8 @@ class AdminPageTest {
         assertThat(imageStorage.load(imageKey)).isEmpty();
         assertThat(imageStorage.load(thumbnailKey)).isEmpty();
         assertThat(imageStorage.load(smallKey)).isEmpty();
+        assertThat(postPhotoRepository.findByPostIdOrderBySeq(id)).isEmpty();
+        assertThat(imageStorage.load(secondKey)).isEmpty();
         mockMvc.perform(get("/admin/images/" + imageKey).session(session)).andExpect(status().isNotFound());
 
         // 다시 누르면(이미 없는 글) 알림으로 알려 준다
