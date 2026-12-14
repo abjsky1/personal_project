@@ -36,12 +36,15 @@ RUN set -- /src/build/libs/*.war && [ "$#" -eq 1 ] && mkdir -p /app/war && cd /a
 # 왜: 배포 뒤 회원이 화면을 처음 열면 Tomcat이 그때 JSP를 자바 코드로 바꾸고 컴파일해서 화면마다 0.1 ~ 0.4초(운영은 더)를 더 기다렸다.
 #     실행할 때 Tomcat은 /app/jsp에 같은 이름의 클래스가 있고 그 시각이 JSP 파일과 같으면 컴파일하지 않고 그대로 쓴다
 # org.apache.jasper.JspC: Tomcat에 들어 있는 JSP 컴파일러를 명령으로 실행한다 (실행 중에 컴파일하는 것과 같은 프로그램)
-#   -uriroot: 풀어 둔 war 폴더 / -d: 결과를 둘 폴더 / -compile: 자바 코드에서 클래스까지 만든다 / -failFast: JSP 하나라도 틀리면 바로 멈춘다
+#   -uriroot: 풀어 둔 war 폴더 / -d: 결과를 둘 폴더 / -compile: 자바 코드에서 클래스까지 만든다
+#   -failFast: JSP 하나라도 틀리면 거기서 멈춘다 / -die1: 그때 실패 코드 1로 끝나 빌드를 멈춘다 (없으면 틀려도 성공으로 끝난다)
+#   -smap -mapped: 실행 중에 컴파일할 때와 같게 만든다. -smap은 오류가 난 JSP의 줄 번호를 찾는 정보(SMAP)를 클래스에 넣는다
+#     (없으면 운영에서 화면 오류가 나도 JSP 몇째 줄인지 알 수 없다), -mapped는 HTML을 줄마다 따로 쓴다 (나오는 HTML은 같다)
 # find ... -delete: 클래스를 만들고 남은 자바 코드는 실행에 쓰지 않아 지운다
 # test ...: 컴파일한 JSP 클래스 수가 JSP 파일 수와 같은지 확인한다. 다르면 빌드를 멈춘다
 # TZ=Asia/Seoul: 운영(deploy/compose.yaml의 TZ)과 같은 시간대로 컴파일한다. 컴파일 결과에는 JSTL jar 안 태그 설명 파일(c.tld 등)의 시각이 적히는데,
 #   그 jar는 시각을 시간대 없이 적어 두어서 읽는 시간대마다 값이 다르다 (UTC와 서울이 9시간 차이). 실행할 때 값이 다르면 Tomcat이 다시 컴파일한다
-RUN TZ=Asia/Seoul java -cp "/app/war/WEB-INF/lib/*:/src/build/jspc-libs/*" org.apache.jasper.JspC -uriroot /app/war -d /app/jsp -compile -failFast \
+RUN TZ=Asia/Seoul java -cp "/app/war/WEB-INF/lib/*:/src/build/jspc-libs/*" org.apache.jasper.JspC -uriroot /app/war -d /app/jsp -compile -failFast -die1 -smap -mapped \
     && find /app/jsp -name '*.java' -delete \
     && test "$(find /app/jsp -name '*_jsp.class' | wc -l)" -eq "$(find /app/war -name '*.jsp' | wc -l)"
 
@@ -56,8 +59,8 @@ RUN addgroup -S app && adduser -S app -G app && mkdir uploads && chown app:app u
 ENV TZ=Asia/Seoul
 # 1단계(build)에서 풀어 둔 war 폴더만 가져온다. 파일의 주인은 root 그대로라 app 사용자는 읽기만 한다
 COPY --from=build /app/war war
-# 미리 컴파일한 JSP 클래스를 가져온다. 주인을 app으로 바꾸는 까닭: Tomcat이 이 폴더를 JSP 작업 폴더로 쓰는데 쓸 수 있는 폴더여야 하고,
-#   혹시 미리 컴파일하지 못한 화면이 있으면 실행 중에 이 폴더에 컴파일한다 (COPY는 파일의 시각을 그대로 옮긴다)
+# 미리 컴파일한 JSP 클래스를 가져온다. 주인을 app으로 바꾸는 까닭: Tomcat은 JSP 작업 폴더에 쓸 수 없으면 JSP를 아예 그리지 못한다 (모든 화면 500).
+#   또 미리 컴파일한 클래스가 없거나 맞지 않는 화면은 실행 중에 이 폴더에 컴파일한다 (COPY는 파일의 시각을 그대로 옮긴다)
 COPY --from=build --chown=app:app /app/jsp jsp
 USER app
 # 이 컨테이너가 8080번으로 요청을 받는다는 표시 (실제로 밖에 여는 것은 compose.yaml이 정한다)
