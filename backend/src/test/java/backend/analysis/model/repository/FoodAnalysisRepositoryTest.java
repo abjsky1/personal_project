@@ -149,6 +149,27 @@ class FoodAnalysisRepositoryTest {
     }
 
     @Test
+    void AI가_막은_글은_내가_맡은_PENDING일_때만_NOT_FOOD와_BLOCKED로_적히고_하루_횟수에_센다(){
+        // JM-145: 실패와 같은 UPDATE에 상태만 NOT_FOOD (사진을 가린다)
+        Long id = foodAnalysisRepository.save(new FoodAnalysis(savePost())).getPostId();
+        Instant mine = micros(Instant.now());
+        foodAnalysisRepository.claimAnalysis(id , mine , mine.minus(STALE));
+        Instant since = Instant.now().minusSeconds(60);
+        long before = foodAnalysisRepository.countByCompletedAtGreaterThanEqual(since);
+
+        assertThat(foodAnalysisRepository.markBlockedIfClaimed(id , "BLOCKED" , 100 , Instant.now() , mine.plusSeconds(1))).isZero();
+        assertThat(foodAnalysisRepository.markBlockedIfClaimed(id , "BLOCKED" , 100 , Instant.now() , mine)).isEqualTo(1);
+
+        FoodAnalysis row = foodAnalysisRepository.findById(id).orElseThrow();
+        assertThat(row.getStatus()).isEqualTo(AnalysisStatus.NOT_FOOD);
+        assertThat(row.getErrorMessage()).isEqualTo("BLOCKED");
+        assertThat(row.getAttemptCount()).isEqualTo(1);
+        assertThat(foodAnalysisRepository.countByCompletedAtGreaterThanEqual(since)).isEqualTo(before + 1);
+        // 한 번 끝난 글은 다시 적히지 않는다 (PENDING이 아니다)
+        assertThat(foodAnalysisRepository.markBlockedIfClaimed(id , "BLOCKED" , 100 , Instant.now() , mine)).isZero();
+    }
+
+    @Test
     void 횟수를_다_쓰고_마지막으로_맡은_지_오래된_PENDING만_STUCK으로_끝낸다(){
         Instant now = micros(Instant.now());
         Long exhaustedOld = savePendingWithClaims(FoodAnalysis.MAX_CLAIMS , now.minus(Duration.ofHours(1)));

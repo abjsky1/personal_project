@@ -92,6 +92,7 @@ class FoodAnalysisServiceTest {
         when(repository.claimAnalysis(eq(POST_ID) , any() , any())).thenReturn(1);
         when(repository.existsByPostIdAndStatusAndClaimedAt(eq(POST_ID) , eq(AnalysisStatus.PENDING) , any())).thenReturn(true);
         when(repository.markFailedIfClaimed(eq(POST_ID) , any() , anyLong() , any() , any())).thenReturn(1);
+        when(repository.markBlockedIfClaimed(eq(POST_ID) , any() , anyLong() , any() , any())).thenReturn(1);
     }
 
     // ---- 맡기 (JM-110) ----
@@ -208,6 +209,64 @@ class FoodAnalysisServiceTest {
         assertThat(analysis.getStatus()).isEqualTo(AnalysisStatus.NOT_FOOD);
         assertThat(analysis.getTotalKcal()).isNull();
         verify(repository).save(analysis);
+    }
+
+    // ---- AI가 안전 문제로 답을 막음 (JM-145): 실패로 두면 사진이 그대로 보여서, 음식이 아닌 글처럼 사진을 가린다 ----
+
+    @Test
+    void AI가_안전_문제로_막으면_NOT_FOOD로_적어_사진을_가리고_운영자_메일_줄을_남긴다(CapturedOutput output){
+        when(analyzer.analyze(List.of(jpeg))).thenThrow(new FoodAnalysisException("BLOCKED"));
+
+        service.analyze(POST_ID , IMAGE_KEY);
+
+        // 실패처럼 UPDATE 한 번으로, 아직 내가 맡은 글일 때만 NOT_FOOD와 이유 BLOCKED를 적는다 (AI가 음식이 아니라고 답한 글과 구별)
+        ArgumentCaptor<Instant> claim = ArgumentCaptor.forClass(Instant.class);
+        verify(repository).claimAnalysis(eq(POST_ID) , claim.capture() , any());
+        verify(repository).markBlockedIfClaimed(eq(POST_ID) , eq("BLOCKED") , anyLong() , any() , eq(claim.getValue()));
+        verify(repository , never()).markFailedIfClaimed(any() , any() , anyLong() , any() , any());
+        verify(repository , never()).save(any());
+        // NOT_FOOD는 사진을 가리는 기준(Post.isPhotoHeld)에 걸린다. 운영자가 올리기 전까지
+        assertThat(Post.isPhotoHeld(AnalysisStatus.NOT_FOOD , null)).isTrue();
+        assertThat(output).contains("Post held for review: postId=1");
+    }
+
+    @Test
+    void 내가_보고_확정으로_올린_글도_AI가_막으면_사진을_가린다(){
+        userMode();
+        when(analyzer.analyzeCandidates(List.of(jpeg))).thenThrow(new FoodAnalysisException("BLOCKED"));
+
+        service.analyze(POST_ID , IMAGE_KEY);
+
+        verify(repository).markBlockedIfClaimed(eq(POST_ID) , eq("BLOCKED") , anyLong() , any() , any());
+        verify(repository , never()).markFailedIfClaimed(any() , any() , anyLong() , any() , any());
+    }
+
+    @Test
+    void 사진이_여러_장인_글은_한_장만_막혀도_한_번의_호출이_막혀_글을_가린다(){
+        when(photos.findByPostIdOrderBySeq(POST_ID)).thenReturn(List.of(
+                new PostPhoto(POST_ID , 2 , "second.jpg") , new PostPhoto(POST_ID , 3 , "third.jpg")));
+        byte[] second = {4};
+        byte[] third = {5};
+        when(storage.load("second.jpg")).thenReturn(Optional.of(second));
+        when(storage.load("third.jpg")).thenReturn(Optional.of(third));
+        when(analyzer.analyze(List.of(jpeg , second , third))).thenThrow(new FoodAnalysisException("BLOCKED"));
+
+        service.analyze(POST_ID , IMAGE_KEY);
+
+        verify(analyzer , times(1)).analyze(any());
+        verify(repository).markBlockedIfClaimed(eq(POST_ID) , eq("BLOCKED") , anyLong() , any() , any());
+    }
+
+    @Test
+    void AI가_막은_글도_다른_일꾼이_다시_맡았으면_적히지_않고_메일_줄을_남기지_않는다(CapturedOutput output){
+        when(analyzer.analyze(List.of(jpeg))).thenThrow(new FoodAnalysisException("BLOCKED"));
+        when(repository.markBlockedIfClaimed(eq(POST_ID) , any() , anyLong() , any() , any())).thenReturn(0);
+
+        service.analyze(POST_ID , IMAGE_KEY);
+
+        verify(repository , never()).save(any());
+        verify(repository , never()).markFailedIfClaimed(any() , any() , anyLong() , any() , any());
+        assertThat(output).doesNotContain("Post held for review");
     }
 
     @Test
@@ -761,6 +820,21 @@ class FoodAnalysisServiceTest {
         assertThatConfirmFails(ErrorCode.TYPED_AI_UNAVAILABLE , List.of("typed" , "0") , List.of("300" , "210") , List.of("마라샹궈" , ""));
 
         verify(repository).releaseTyped(POST_ID);
+        verifyNothingConfirmed();
+    }
+
+    @Test
+    void 직접_적은_음식을_AI가_안전_문제로_막으면_직접_적기_한_번은_쓴_것으로_남는다(){
+        // 사진은 글을 올릴 때의 분석을 이미 통과했다. 막힌 것은 적은 이름 탓일 수 있어 돌려주지 않는다 (예전의 EMPTY_RESPONSE와 같은 길, JM-145)
+        analyzedInUserMode();
+        typedCanBeClaimed();
+        when(analyzer.estimateTyped(any() , any())).thenThrow(new FoodAnalysisException("BLOCKED"));
+
+        assertThatConfirmFails(ErrorCode.TYPED_AI_FAILED , List.of("typed" , "0") , List.of("300" , "210") , List.of("마라샹궈" , ""));
+
+        verify(repository , never()).releaseTyped(any());
+        verify(repository).recordTypedLatency(eq(POST_ID) , anyLong());
+        verify(repository , never()).markBlockedIfClaimed(any() , any() , anyLong() , any() , any());
         verifyNothingConfirmed();
     }
 

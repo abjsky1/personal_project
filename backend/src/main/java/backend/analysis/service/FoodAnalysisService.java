@@ -165,7 +165,12 @@ public class FoodAnalysisService {
                 saveResult(postId , analysis , response , System.currentTimeMillis() - startedAt , claim);
             }
         }catch(FoodAnalysisException e){
-            saveFailure(postId , e.getMessage() , startedAt , claim);
+            if(e.isBlocked()){
+                saveBlocked(postId , e.getMessage() , startedAt , claim);
+            }
+            else{
+                saveFailure(postId , e.getMessage() , startedAt , claim);
+            }
         }catch(RuntimeException e){
             // 예상하지 못한 오류(결과 저장의 실패도 여기로 온다). 뒤에서 도는 작업이라 여기서 안 잡으면 사용자 화면 없이 글이 계속 "분석 중"으로 남는다.
             log.error("Unexpected food analysis error: postId={}" , postId , e);
@@ -277,6 +282,21 @@ public class FoodAnalysisService {
         if(analysis.getStatus() == AnalysisStatus.NOT_FOOD){
             log.info("Post held for review: postId={}" , analysis.getPostId());
         }
+    }
+
+    // AI가 안전 문제로 답을 막은 글 (JM-145). 실패로 두면 사진이 그대로 보이므로, 음식이 아닌 글과 같이 사진을 가리고 운영자를 기다린다.
+    // 사진이 여러 장이면 한 장만 막혀도 한 번의 호출이 막히므로 글의 사진 모두를 가린다 (JM-56).
+    // 다시 부르지 않는다: 같은 사진은 다시 보내도 막힐 것이고, 운영자가 보고 올리거나 지운다.
+    // 실패처럼 UPDATE 한 번으로 적는다: 아직 내가 맡은 글인지 보는 것과 적는 것이 한 번에 된다 (PR 전 검토)
+    private void saveBlocked(Long postId , String reason , long startedAt , Instant claim){
+        long latencyMs = System.currentTimeMillis() - startedAt;
+        if(foodAnalysisRepository.markBlockedIfClaimed(postId , reason , latencyMs , Instant.now() , claim) == 0){
+            log.warn("Food analysis blocked by AI, not recorded: claimed again by another worker or already finished: postId={}" , postId);
+            return;
+        }
+        log.warn("Food analysis blocked by AI, photo held: postId={}, latencyMs={}" , postId , latencyMs);
+        // 음식이 아닌 글과 같은 줄이라 운영자에게 메일이 간다 (logFinished, 기획서 16절)
+        log.info("Post held for review: postId={}" , postId);
     }
 
     // 실패를 적는다. 엔티티를 저장하지 않고 UPDATE 한 번으로 (JM-110): 결과 저장이 실패해서 여기로 왔다면 엔티티에 저장할 수 없는 값이 들어 있다.

@@ -134,19 +134,26 @@ public interface FoodAnalysisRepository extends JpaRepository<FoodAnalysis,Long>
 
     // 실패를 적는다: 엔티티를 저장하지 않고 UPDATE 한 번으로. 엔티티에 저장할 수 없는 값이 들어 있어도(결과 저장이 실패한 경우) 실패는 꼭 남고,
     // 끝난 시각(completedAt)도 적혀 하루 분석 횟수에 센다. 아직 내가 맡은 PENDING일 때만 바꾼다 (다른 일꾼이 다시 맡았으면 그쪽을 덮지 않는다)
+    // ended: 끝낼 상태. 실패는 FAILED, AI가 안전 문제로 막은 글은 NOT_FOOD (아래 두 default 메서드)
     @Transactional
     @Modifying(clearAutomatically = true)
     @Query("""
             update FoodAnalysis a
-            set a.status = :failed, a.errorMessage = :reason, a.attemptCount = a.attemptCount + 1, a.latencyMs = :latencyMs, a.completedAt = :now
+            set a.status = :ended, a.errorMessage = :reason, a.attemptCount = a.attemptCount + 1, a.latencyMs = :latencyMs, a.completedAt = :now
             where a.postId = :postId and a.status = :pending and a.claimedAt = :claim
             """)
-    int markFailedIfClaimed(@Param("postId") Long postId , @Param("reason") String reason , @Param("latencyMs") long latencyMs ,
-            @Param("now") Instant now , @Param("claim") Instant claim , @Param("failed") AnalysisStatus failed ,
+    int markEndedIfClaimed(@Param("postId") Long postId , @Param("reason") String reason , @Param("latencyMs") long latencyMs ,
+            @Param("now") Instant now , @Param("claim") Instant claim , @Param("ended") AnalysisStatus ended ,
             @Param("pending") AnalysisStatus pending);
 
     default int markFailedIfClaimed(Long postId , String reason , long latencyMs , Instant now , Instant claim){
-        return markFailedIfClaimed(postId , reason , latencyMs , now , claim , AnalysisStatus.FAILED , AnalysisStatus.PENDING);
+        return markEndedIfClaimed(postId , reason , latencyMs , now , claim , AnalysisStatus.FAILED , AnalysisStatus.PENDING);
+    }
+
+    // AI가 안전 문제로 답을 막은 글을 NOT_FOOD로 끝낸다 (JM-145): 사진을 가리고(Post.isPhotoHeld) 운영자가 검토한다.
+    // 이유 칸에 막은 이유(BLOCKED)를 남겨 AI가 음식이 아니라고 답한 글과 구별한다. 실패와 같이 UPDATE 한 번이라, 맡은 글인지 보는 것과 적는 것 사이에 틈이 없다
+    default int markBlockedIfClaimed(Long postId , String reason , long latencyMs , Instant now , Instant claim){
+        return markEndedIfClaimed(postId , reason , latencyMs , now , claim , AnalysisStatus.NOT_FOOD , AnalysisStatus.PENDING);
     }
 
     // 맡을 수 있는 횟수를 다 쓰고도 PENDING인 글을 실패(STUCK)로 끝낸다. 마지막으로 맡은 지 staleBefore보다 오래된 것만

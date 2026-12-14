@@ -3,6 +3,9 @@ package backend.analysis.service;
 // AI 분석 실패. 메시지는 DB의 error_message에 그대로 저장되는 짧은 이유다. (예: HTTP_429, EMPTY_RESPONSE)
 public class FoodAnalysisException extends RuntimeException {
 
+    // AI가 안전 문제로 답을 막았다는 이유 (JM-145). 아래 isBlocked
+    public static final String BLOCKED = "BLOCKED";
+
     public FoodAnalysisException(String reason){
         super(reason);
     }
@@ -14,5 +17,11 @@ public class FoodAnalysisException extends RuntimeException {
         String reason = getMessage();
         return "NO_API_KEY".equals(reason) || "NETWORK".equals(reason) || "IMAGE_LOAD".equals(reason)
                 || (reason != null && reason.startsWith("HTTP_"));
+    }
+
+    // AI가 안전 문제로 답을 막은 실패인지 (JM-145, GeminiFoodAnalyzer가 BLOCKED를 붙인다).
+    // 글을 올릴 때의 분석은 이것을 실패로 두지 않고 사진을 가린다 (FoodAnalysisService). 실패로 두면 막힌 사진이 그대로 보인다
+    public boolean isBlocked(){
+        return BLOCKED.equals(getMessage());
     }
 }
