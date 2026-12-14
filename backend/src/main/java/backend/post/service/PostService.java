@@ -2,6 +2,7 @@ package backend.post.service;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -17,6 +18,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.multipart.MultipartFile;
 
 import backend.analysis.model.entity.AnalysisStatus;
 import backend.analysis.model.entity.ConfirmMode;
@@ -135,7 +137,11 @@ public class PostService {
         // 사진 검사, 위치 읽기, 회전 보정, EXIF 제거, 크기 줄이기. 사진이 아니거나 너무 크면 BusinessException이 난다.
         // 사진 여러 장 (JM-56): 고른 차례대로 한 장씩 처리한다 (ImageProcessor가 한 번에 한 장만 펼친다).
         // 모두 검사를 지난 뒤에 저장한다: 셋째 장이 사진이 아니면 앞의 두 장도 저장하지 않는다 (쓰이지 않는 파일이 남지 않게)
-        List<ProcessedImage> images = form.photos().stream().map(imageProcessor::process).toList();
+        // 첫 장만 썸네일까지 만들고, 둘째 장부터는 저장하는 큰 사진만 만든다 (processExtra, JM-146)
+        List<ProcessedImage> images = new ArrayList<>();
+        for(MultipartFile photo : form.photos()){
+            images.add(images.isEmpty() ? imageProcessor.process(photo) : imageProcessor.processExtra(photo));
+        }
         ProcessedImage image = images.get(0);
 
         // 첫 장은 큰 사진과 썸네일 둘(600, 400)을 저장하고, 파일 이름(key)을 받는다.
