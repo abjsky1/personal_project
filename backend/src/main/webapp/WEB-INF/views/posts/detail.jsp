@@ -693,10 +693,6 @@
 			return Math.round(track.scrollLeft / track.clientWidth);
 		};
 
-		// 분석이 끝나면 아래 PENDING script가 화면을 다시 불러온다. 그때 보던 사진으로 돌아오게 차례를 이 탭에 기억해 둔다 (PR 전 검토)
-		// sessionStorage: 이 탭에서만 남는 저장소. 막힌 브라우저(사생활 보호 모드 등)에서는 기억하지 않고 넘어간다
-		const memoryKey = 'photo-slide-${post.id}';
-
 		const showCurrent = function(){
 			const index = currentPhoto();
 			now.textContent = index + 1;
@@ -709,27 +705,37 @@
 			}
 			prev.hidden = index === 0;
 			next.hidden = index === count - 1;
-			try{
-				sessionStorage.setItem(memoryKey , index);
-			}
-			catch(e){
-			}
 		};
 
-		// 다시 불러온 화면(location.reload)일 때만 기억한 사진으로 바로 옮긴다. 다른 때는 첫 장부터
-		const navigation = performance.getEntriesByType('navigation')[0];
-		if(navigation && navigation.type === 'reload'){
-			let saved = 0;
-			try{
-				saved = Number(sessionStorage.getItem(memoryKey)) || 0;
+		// 늘 첫 장부터 보인다. 아이폰 사파리에서 올린 직후 마지막 장("4 / 4")에서 열렸다 (운영자 12-14).
+		// 사진이 아직 오지 않아 칸의 크기가 정해지지 않은 사이에 사파리가 마지막 칸에 맞춰 두고, 사진이 오면 그 칸으로 다시 맞춘 것으로 본다
+		// (크롬에서는 첫 장. app.css에서 오기 전의 칸에도 크기를 준다). 그래서 사진이 하나 올 때마다, 사람이 아직 넘기지 않았으면 첫 장으로 되돌린다.
+		// 예전에는 분석이 끝나 화면을 다시 불러올 때 보던 사진을 기억해 그 자리로 갔는데, 그 기억이 마지막 장을 다시 열 수 있어 뺐다
+		let touched = false;
+		const startAtFirst = function(){
+			if(!touched && track.scrollLeft !== 0){
+				track.scrollLeft = 0;
 			}
-			catch(e){
+			showCurrent();
+		};
+		// 사람이 넘기기 시작한 뒤에는 되돌리지 않는다: 손가락(touchstart), 마우스(pointerdown), 휠(wheel), 화살표 단추
+		['touchstart' , 'pointerdown' , 'wheel'].forEach(function(name){
+			track.addEventListener(name , function(){
+				touched = true;
+			} , {passive: true});
+		});
+		// 사진이 온 바로 그때와, 그 뒤 화면을 다시 그리기 직전(requestAnimationFrame)에 한 번 더: 사파리가 칸을 다시 맞추는 때가 어느 쪽이어도 첫 장에 남게
+		const startAtFirstSoon = function(){
+			startAtFirst();
+			requestAnimationFrame(startAtFirst);
+		};
+		Array.from(track.children).forEach(function(img){
+			if(!img.complete){
+				img.addEventListener('load' , startAtFirstSoon);
 			}
-			if(saved > 0 && saved < count){
-				track.scrollLeft = saved * track.clientWidth;
-				showCurrent();
-			}
-		}
+		});
+		window.addEventListener('load' , startAtFirstSoon);
+		startAtFirstSoon();
 
 		// 화살표로 가는 중인 사진의 차례. 부드럽게 넘어가는 동안 또 누르면 지금 자리 대신 여기서 한 장 더 간다
 		// (지금 자리로 세면 빠르게 두 번 눌러도 한 장만 넘어간다). 넘기기가 멈추고 0.2초 뒤에 비운다: 손가락으로 민 뒤에는 그 자리부터 센다
@@ -752,9 +758,11 @@
 			} , 200);
 		});
 		prev.addEventListener('click', function(){
+			touched = true;
 			go(-1);
 		});
 		next.addEventListener('click', function(){
+			touched = true;
 			go(1);
 		});
 	}
