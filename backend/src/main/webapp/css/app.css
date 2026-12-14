@@ -1197,6 +1197,8 @@ fieldset.meal-choice {
 }
 
 .card-tag {
+	/* nowrap: 화면이 좁거나 글자를 키워도 "나만 보기"가 이름표 안에서 두 줄로 갈라지지 않게 (넘치면 이름표가 다음 줄로) */
+	white-space: nowrap;
 	padding: 1px 7px;
 	border-radius: 999px;
 	background: rgba(255, 255, 255, 0.94);

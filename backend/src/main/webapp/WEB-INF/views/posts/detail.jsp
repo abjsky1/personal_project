@@ -718,11 +718,24 @@
 			}
 			showCurrent();
 		};
-		// 사람이 넘기기 시작한 뒤에는 되돌리지 않는다: 손가락(touchstart), 마우스(pointerdown), 휠(wheel), 화살표 단추
-		['touchstart' , 'pointerdown' , 'wheel'].forEach(function(name){
+		// 사람이 넘기기 시작한 뒤에는 되돌리지 않는다. 사진 위에서 화면을 위아래로 올리거나 톡 누르기만 한 것은 넘긴 것으로 치지 않는다 (PR 전 검토):
+		// 손가락이 닿은 동안(fingerDown) 칸이 옆으로 움직였을 때(아래 scroll), 휠을 옆으로 돌렸을 때(deltaX), 칸에서 키를 눌렀을 때, 화살표 단추
+		let fingerDown = false;
+		track.addEventListener('touchstart' , function(){
+			fingerDown = true;
+		} , {passive: true});
+		['touchend' , 'touchcancel'].forEach(function(name){
 			track.addEventListener(name , function(){
-				touched = true;
+				fingerDown = false;
 			} , {passive: true});
+		});
+		track.addEventListener('wheel' , function(event){
+			if(event.deltaX !== 0){
+				touched = true;
+			}
+		} , {passive: true});
+		track.addEventListener('keydown' , function(){
+			touched = true;
 		});
 		// 사진이 온 바로 그때와, 그 뒤 화면을 다시 그리기 직전(requestAnimationFrame)에 한 번 더: 사파리가 칸을 다시 맞추는 때가 어느 쪽이어도 첫 장에 남게
 		const startAtFirstSoon = function(){
@@ -751,6 +764,9 @@
 
 		// scroll: 넘기는 동안 여러 번 불린다. 글자와 화살표만 바꾸므로 가볍다
 		track.addEventListener('scroll', function(){
+			if(fingerDown){
+				touched = true;
+			}
 			showCurrent();
 			clearTimeout(settle);
 			settle = setTimeout(function(){
