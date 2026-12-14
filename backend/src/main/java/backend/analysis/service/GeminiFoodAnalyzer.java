@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -127,6 +128,13 @@ public class GeminiFoodAnalyzer implements FoodAnalyzer {
 
                     사용자가 적은 음식:
                     """;
+
+    // AI가 안전 문제로 답을 멈췄다는 끝난 이유들 (JM-145, Gemini API의 FinishReason). 보낸 것이나 쓰던 답의 내용이 규칙에 걸려 멈춘 것이다.
+    // SAFETY(안전), PROHIBITED_CONTENT(금지된 내용), BLOCKLIST(금지어), SPII(민감한 개인 정보), ESCALATION(상향 규칙에 걸림).
+    // IMAGE_SAFETY, IMAGE_PROHIBITED_CONTENT는 AI가 만든 그림에 붙는 이유라 글만 받는 이 호출에는 오지 않을 값이지만, 오면 막힌 것으로 본다
+    // 안전과 관계없이 멈춘 이유(MAX_TOKENS, RECITATION, LANGUAGE, OTHER 등)는 넣지 않는다: 그 답은 예전처럼 실패로 둔다
+    private static final Set<String> BLOCKED_FINISH_REASONS = Set.of(
+            "SAFETY" , "PROHIBITED_CONTENT" , "BLOCKLIST" , "SPII" , "ESCALATION" , "IMAGE_SAFETY" , "IMAGE_PROHIBITED_CONTENT");
 
     // responseSchema: AI가 이 모양의 JSON으로만 답하게 강제한다. (프롬프트로 부탁하면 앞뒤에 다른 글이 붙을 수 있다)
     // 이름은 FoodAnalysisResult와 똑같이 맞춘다. 만들어서 보내기만 하는 값이라 record 대신 Map으로 쓴다.
@@ -309,12 +317,19 @@ public class GeminiFoodAnalyzer implements FoodAnalyzer {
     // 응답의 바깥 껍데기는 Google이 정한 모양이다. 필요한 값만 꺼내면 돼서 JsonNode로 읽는다.
     // at("/a/0/b"): 경로로 값을 찾는다. 없으면 오류 없이 "빈 값"이 돌아온다.
     private String answerOf(JsonNode root){
+        String finishReason = root.at("/candidates/0/finishReason").asString("");
+        String blockReason = root.at("/promptFeedback/blockReason").asString("");
+        // AI가 안전 문제로 답을 막으면 정상 응답(200)인데 답이 없거나, 쓰다 만 답이 온다 (JM-145).
+        // 보낸 것(사진, 지시문)을 통째로 거부하면 blockReason이 붙고, 답을 쓰다가 멈추면 finishReason이 안전 쪽 이유다.
+        // 쓰다 만 답이 와도 글이 있는지보다 먼저 본다: 그대로 읽으면 모양이 깨져 BAD_RESPONSE가 되어 막힌 것인지 알 수 없다
+        if(!blockReason.isEmpty() || BLOCKED_FINISH_REASONS.contains(finishReason)){
+            log.warn("Gemini blocked the answer: finishReason={}, blockReason={}" , finishReason , blockReason);
+            throw new FoodAnalysisException(FoodAnalysisException.BLOCKED);
+        }
         JsonNode text = root.at("/candidates/0/content/parts/0/text");
-        // AI가 답을 거부하면(안전 필터 등) 정상 응답(200)인데 답이 없다. 이것도 실패로 처리한다.
+        // 안전 문제가 아닌데 답이 없다 (예: 출력 상한 MAX_TOKENS). 실패로 처리한다
         if(!text.isString()){
-            log.warn("Gemini returned no text: finishReason={}, blockReason={}" ,
-                    root.at("/candidates/0/finishReason").asString("") ,
-                    root.at("/promptFeedback/blockReason").asString(""));
+            log.warn("Gemini returned no text: finishReason={}, blockReason={}" , finishReason , blockReason);
             throw new FoodAnalysisException("EMPTY_RESPONSE");
         }
         return text.asString();

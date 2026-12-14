@@ -171,16 +171,81 @@ class GeminiFoodAnalyzerTest {
                 .hasMessage("NETWORK");
     }
 
+    // ---- AI가 안전 문제로 답을 막음 (JM-145) ----
+    // 예전에는 모두 EMPTY_RESPONSE(쓰다 만 답은 BAD_RESPONSE)라서 분석 실패로 끝나고 사진이 그대로 보였다
+
     @Test
-    void 답을_거부해_글자가_없으면_EMPTY_RESPONSE로_실패한다(){
+    void 보낸_사진과_지시문을_통째로_거부하면_BLOCKED로_실패한다(){
+        // blockReason은 어떤 값이든 거부다 (SAFETY, OTHER, PROHIBITED_CONTENT 등)
+        for(String blockReason : List.of("SAFETY" , "OTHER" , "PROHIBITED_CONTENT" , "IMAGE_SAFETY")){
+            server.reset();
+            String blocked = """
+                    {"promptFeedback":{"blockReason":"%s"},"usageMetadata":{"promptTokenCount":1290}}
+                    """.formatted(blockReason);
+            server.expect(requestTo(URL)).andRespond(withSuccess(blocked , MediaType.APPLICATION_JSON));
+
+            assertThatThrownBy(() -> analyzer.analyze(List.of(jpeg)))
+                    .as(blockReason)
+                    .isInstanceOf(FoodAnalysisException.class)
+                    .hasMessage("BLOCKED");
+        }
+    }
+
+    @Test
+    void 답을_쓰다가_안전_문제로_멈추면_BLOCKED로_실패한다(){
+        for(String finishReason : List.of("SAFETY" , "PROHIBITED_CONTENT" , "BLOCKLIST" , "SPII" , "ESCALATION" , "IMAGE_SAFETY" , "IMAGE_PROHIBITED_CONTENT")){
+            server.reset();
+            String stopped = """
+                    {"candidates":[{"finishReason":"%s","index":0}]}
+                    """.formatted(finishReason);
+            server.expect(requestTo(URL)).andRespond(withSuccess(stopped , MediaType.APPLICATION_JSON));
+
+            assertThatThrownBy(() -> analyzer.analyze(List.of(jpeg)))
+                    .as(finishReason)
+                    .isInstanceOf(FoodAnalysisException.class)
+                    .hasMessage("BLOCKED");
+        }
+    }
+
+    @Test
+    void 쓰다_만_답이_와도_안전_문제로_멈췄으면_BAD_RESPONSE가_아니라_BLOCKED로_실패한다(){
+        String cut = """
+                {"candidates":[{"content":{"parts":[{"text":"{\\"isFood\\":tr"}]},"finishReason":"SAFETY","index":0}]}
+                """;
+        server.expect(requestTo(URL)).andRespond(withSuccess(cut , MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> analyzer.analyze(List.of(jpeg)))
+                .isInstanceOf(FoodAnalysisException.class)
+                .hasMessage("BLOCKED");
+    }
+
+    @Test
+    void 후보_분석도_안전_문제로_막히면_BLOCKED로_실패한다(){
         String blocked = """
                 {"promptFeedback":{"blockReason":"SAFETY"}}
                 """;
         server.expect(requestTo(URL)).andRespond(withSuccess(blocked , MediaType.APPLICATION_JSON));
 
-        assertThatThrownBy(() -> analyzer.analyze(List.of(jpeg)))
+        assertThatThrownBy(() -> analyzer.analyzeCandidates(List.of(jpeg , jpeg , jpeg)))
                 .isInstanceOf(FoodAnalysisException.class)
-                .hasMessage("EMPTY_RESPONSE");
+                .hasMessage("BLOCKED");
+    }
+
+    @Test
+    void 안전과_관계없이_글이_없으면_예전처럼_EMPTY_RESPONSE로_실패한다(){
+        // 출력 상한(MAX_TOKENS), 옮겨 쓴 글(RECITATION), 쓰지 않는 말(LANGUAGE), 까닭을 모르는 멈춤(OTHER)은 사진 탓이 아니다
+        for(String finishReason : List.of("MAX_TOKENS" , "RECITATION" , "LANGUAGE" , "OTHER" , "")){
+            server.reset();
+            String empty = finishReason.isEmpty() ? "{}" : """
+                    {"candidates":[{"finishReason":"%s","index":0}]}
+                    """.formatted(finishReason);
+            server.expect(requestTo(URL)).andRespond(withSuccess(empty , MediaType.APPLICATION_JSON));
+
+            assertThatThrownBy(() -> analyzer.analyze(List.of(jpeg)))
+                    .as(finishReason)
+                    .isInstanceOf(FoodAnalysisException.class)
+                    .hasMessage("EMPTY_RESPONSE");
+        }
     }
 
     @Test
