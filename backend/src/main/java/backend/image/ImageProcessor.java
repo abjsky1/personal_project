@@ -104,7 +104,22 @@ public class ImageProcessor {
     // 읽는 동안 한 번은 원본 크기로 펼쳐져 150 MB쯤 든다.
     // 메모리 2GB 서버에서 큰 사진 여러 장을 동시에 펼치면 메모리가 모자라 서버가 멈출 수 있어서 막는다.
     // 보통 사진은 1초 안에 끝나므로 사용자가 적은 지금은 기다림이 거의 없다.
+    // 글의 첫 장: 큰 사진과 썸네일 둘(600, 400)을 만든다
     public synchronized ProcessedImage process(MultipartFile file){
+        return process(file , true);
+    }
+
+    // 글의 둘째 장부터 (JM-146): 큰 사진만 만들고 썸네일 둘은 만들지 않는다 (thumbnail과 smallThumbnail이 null)
+    // 둘째 장부터는 글 화면의 넘겨 보기에만 나오고, 피드 카드는 첫 장의 썸네일을 쓴다 (PostService.create)
+    // 예전에는 둘째 장부터도 썸네일 둘을 만들고 버려서, 사진 처리의 차례(위의 synchronized)를 그만큼 더 붙잡았다
+    // 검사, 위치와 촬영 시각 읽기, 회전 보정, EXIF 지우기는 첫 장과 같다
+    public synchronized ProcessedImage processExtra(MultipartFile file){
+        return process(file , false);
+    }
+
+    // 사진 한 장의 처리. withThumbnails가 false면 썸네일 둘을 만들지 않는다
+    // synchronized인 위의 두 메서드만 부른다 (한 번에 한 장)
+    private ProcessedImage process(MultipartFile file , boolean withThumbnails){
         byte[] original = readBytes(file);
 
         // 1. 파일 내용이 진짜 JPEG, PNG인지 검사한다.
@@ -142,6 +157,9 @@ public class ImageProcessor {
             // 그림(픽셀)만 새 파일로 쓰고 EXIF는 옮겨 적지 않으므로, 이 과정에서 위치 정보 등이 모두 사라진다.
             BufferedImage mainImage = fitWithin(rgb , MAIN_MAX_SIZE).asBufferedImage();
             byte[] main = toJpeg(Thumbnails.of(mainImage).scale(1.0));
+            if(!withThumbnails){
+                return new ProcessedImage(main , null , null , metadata);
+            }
             byte[] thumbnail = toJpeg(squareThumbnail(rgb , THUMBNAIL_SIZE));
             // 작은 썸네일은 이미 1280으로 줄인 그림에서 만든다 (JM-102). 2560 그림에서 만들면 시간이 더 든다
             // (이 PC에서 한 장 처리에 더해지는 시간 54 ms → 19 ms. 예전 글을 채우는 smallThumbnailOf와 같은 방법이다)

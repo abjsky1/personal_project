@@ -61,6 +61,21 @@ class ImageProcessorTest {
         assertThat(result.smallThumbnail().length).isLessThan(result.thumbnail().length);
     }
 
+    // 글의 둘째 장부터 (JM-146): 글 화면의 넘겨 보기에만 나와서 썸네일을 만들지 않는다. 큰 사진은 첫 장과 같게 만든다
+    @Test
+    void 둘째_장부터는_큰_사진만_만들고_썸네일은_만들지_않는다() throws IOException{
+        byte[] photo = TestImages.withGps(TestImages.jpeg(2000 , 1000) , 37.566535 , 126.977969 , "2026:10:29 12:30:00");
+
+        ProcessedImage result = processor.processExtra(upload(photo));
+
+        // 큰 사진은 첫 장과 같다: 긴 변 1280, EXIF 없음. 위치와 촬영 시각도 읽는다 (쓸지는 PostService가 정한다)
+        assertSize(result.main() , 1280 , 640);
+        assertThat(TestImages.containsExif(result.main())).isFalse();
+        assertThat(result.metadata().latitude()).isNotNull();
+        assertThat(result.thumbnail()).isNull();
+        assertThat(result.smallThumbnail()).isNull();
+    }
+
     @Test
     void 작은_사진은_키우지_않는다() throws IOException{
         ProcessedImage result = processor.process(upload(TestImages.jpeg(800 , 600)));

@@ -1,6 +1,9 @@
 package backend.post.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.model;
@@ -22,6 +25,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.data.domain.Sort;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
@@ -30,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.JsonPath;
 
+import backend.image.ImageProcessor;
 import backend.image.TestImages;
 import backend.post.model.dto.FeedPage;
 import backend.post.model.dto.PostSummary;
@@ -42,6 +47,7 @@ import backend.post.model.repository.PostRepository;
 // 웹 글쓰기와 앱의 글 올리기 API는 같은 칸 이름(image)으로 여러 장을 보낸다
 // @Transactional: 테스트마다 DB에 저장한 내용을 되돌린다
 // @TestPropertySource: 올린 사진은 build/test-uploads/에 저장하고, 업로드 횟수 제한은 넉넉하게 푼다 (PostControllerTest와 같다)
+// @MockitoSpyBean: 진짜 사진 처리(ImageProcessor)를 그대로 쓰면서, 어느 처리를 몇 번 불렀는지 엿본다 (JM-146)
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional
@@ -62,6 +68,9 @@ class MultiPhotoTest {
     @Autowired
     private PostPhotoRepository postPhotoRepository;
 
+    @MockitoSpyBean
+    private ImageProcessor imageProcessor;
+
     @Test
     void 사진_세_장을_올리면_첫_장은_글에_둘째_장부터는_차례대로_저장된다() throws Exception{
         // 크기가 서로 다른 사진 셋: 저장된 파일의 폭으로 차례가 지켜졌는지 본다 (큰 사진은 원본 크기 그대로다, 1280보다 작아서)
@@ -76,6 +85,19 @@ class MultiPhotoTest {
         assertThat(extras).extracting(PostPhoto::getSeq).containsExactly(2 , 3);
         assertThat(widthOf(extras.get(0).getImageKey())).isEqualTo(320);
         assertThat(widthOf(extras.get(1).getImageKey())).isEqualTo(340);
+    }
+
+    // 사진 처리는 서버 전체에서 한 번에 한 장이라, 쓰지 않는 썸네일을 만들면 그만큼 다른 사람의 올리기가 늦어진다 (JM-146)
+    // 썸네일은 피드 카드에 쓰는 첫 장만 만든다
+    @Test
+    void 썸네일은_첫_장만_만들고_둘째_장부터는_큰_사진만_만든다() throws Exception{
+        mockMvc.perform(multipart("/posts").file(photo(300 , 200)).file(photo(320 , 200)).file(photo(340 , 200))
+                .param("nickname" , "여러장러")
+                .param("password" , "1234"))
+                .andExpect(status().is3xxRedirection());
+
+        verify(imageProcessor , times(1)).process(any());
+        verify(imageProcessor , times(2)).processExtra(any());
     }
 
     @Test
