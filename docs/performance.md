@@ -250,12 +250,15 @@ filter message like /latencyMs=/
 
 ```
 filter message like /^Photo uploaded:/
-| parse message /format=(?<format>[A-Z]+), bytes=(?<bytes>\d+), size=(?<w>\d+)x(?<h>\d+), orientation=(?<orientation>\d+), readMs=(?<readMs>\d+), resizeMs=(?<resizeMs>\d+), saveMs=(?<saveMs>\d+), savedBytes=(?<saved>\d+)/
+| parse message /photo=(?<nth>\d+)\/\d+, format=(?<format>[A-Z]+), bytes=(?<bytes>\d+), size=(?<w>\d+)x(?<h>\d+), orientation=(?<orientation>\d+), readMs=(?<readMs>\d+), resizeMs=(?<resizeMs>\d+), saveMs=(?<saveMs>\d+), savedBytes=(?<saved>\d+), sinceStart=(?<sinceStart>\d+)/
+| filter sinceStart > 1
 | fields w * h / 1000000 as mp, saved * 100 / bytes as savedPercent
-| stats count(*) as n, pct(bytes, 50) as bytes_p50, pct(bytes, 95) as bytes_p95, pct(mp, 50) as mp_p50, pct(savedPercent, 50) as saved_pct_p50, pct(readMs, 50) as read_p50, pct(resizeMs, 50) as resize_p50, pct(saveMs, 50) as save_p50, pct(saveMs, 95) as save_p95 by format
+| stats count(*) as n, pct(bytes, 50) as bytes_p50, pct(bytes, 95) as bytes_p95, pct(mp, 50) as mp_p50, pct(savedPercent, 50) as saved_pct_p50, pct(readMs, 50) as read_p50, pct(resizeMs, 50) as resize_p50, pct(saveMs, 50) as save_p50, pct(saveMs, 95) as save_p95 by format, nth
 ```
 
-- `photo=1/2`처럼 글의 몇째 장인지도 남는다. 첫 장은 썸네일 둘까지 만들어 저장하므로 `resizeMs`, `saveMs`, `savedBytes`가 둘째 장부터보다 크다
+- `nth`는 글의 몇째 장인지다. 첫 장(1)은 썸네일 둘까지 만들어 저장하므로 `resizeMs`, `saveMs`, `savedBytes`가 둘째 장부터(2 ~ 4)보다 크다. 그래서 나눠 본다
+- `filter sinceStart > 1`: 배포 뒤 첫 장은 자바가 사진 처리 코드를 처음 읽고 데우느라 느리다 (로컬 12MP: 첫 장 읽기 394 ms, 그 뒤 253 ~ 304 ms, PR 전 검토). 배포의 데우기는 화면만 부르고 사진 처리는 부르지 않는다. 첫 장만 보려면 `= 1`로 바꾼다
+- `mp`, `savedPercent`가 비어 나오면 `toNumber(w)`처럼 감싼다 (parse로 꺼낸 값의 셈은 문서에 분명히 적혀 있지 않다)
 - 사진 처리의 차례를 기다린 시간은 들어가지 않는다 (한 번에 한 장, `ImageProcessor`). 기다림까지 보려면 위의 화면별 응답 시간과 견준다
 
 EC2와 RDS 지표는 CloudWatch → 지표 → 모든 지표에서 EC2의 인스턴스별 지표(CPUUtilization, CPUCreditBalance, CPUSurplusCreditsCharged)와 RDS의 DB 인스턴스별 지표(CPUUtilization, FreeableMemory, DatabaseConnections, ReadLatency, WriteLatency, CPUCreditBalance, FreeStorageSpace)를 고르고, 그래프 종류를 **번호**, 옵션의 값을 **시간 범위 값**으로 두면 기간 전체의 평균, 최대, 최소가 숫자 하나씩으로 나온다 (통계는 지표마다 고른다)
