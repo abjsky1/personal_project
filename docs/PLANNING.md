@@ -1451,6 +1451,18 @@ S2-2 실제 확인 (2026-11-02): 개발 서버와 Docker 배포 구성 모두에
   - 암호화와 서명은 자바 기본 기능으로 직접 했다 (RFC 8291 aes128gcm, RFC 8292 VAPID ES256, 라이브러리를 더하지 않음). RFC 8291 부록 A의 예와 같은 본문을 만드는지 시험한다
   - 아이폰: 사파리의 "홈 화면에 추가"로 연 찍먹에서만 받는다. 그래서 웹 앱 정보(`/manifest.json`, `display: standalone`)를 모든 사용자 화면의 머리에 넣었다 (4.2절에서 뺀 PWA 설치를 이만큼 푼다). 홈 화면에서 연 찍먹은 사파리 주소 칸과 뒤로 가기 단추가 없다
   - 열쇠: 서버 `.env`의 `APP_PUSH_VAPID_PUBLIC_KEY`, `APP_PUSH_VAPID_PRIVATE_KEY` (P-256 한 쌍, base64url). 없으면 알림이 꺼지고 설정 화면에 "준비 중"이 보인다. 열쇠가 서로 맞지 않으면 서버는 켜지고 알림만 끄며 ERROR를 남긴다 (운영자 메일)
+  - 열쇠를 넣는 순서 (운영자, 처음 한 번, SSH. 값이 화면에 나오지 않게 서버에서 만들어 `.env`에 바로 적는다):
+    ```
+    cd ~/personal_project/deploy
+    openssl ecparam -name prime256v1 -genkey -noout -out /tmp/vapid.pem
+    echo >> .env
+    echo "APP_PUSH_VAPID_PUBLIC_KEY=$(openssl ec -in /tmp/vapid.pem -pubout -outform DER 2>/dev/null | tail -c 65 | base64 | tr '/+' '_-' | tr -d '=\n')" >> .env
+    echo "APP_PUSH_VAPID_PRIVATE_KEY=$(openssl ec -in /tmp/vapid.pem -outform DER 2>/dev/null | tail -c +8 | head -c 32 | base64 | tr '/+' '_-' | tr -d '=\n')" >> .env
+    rm /tmp/vapid.pem
+    grep -c "^APP_PUSH_VAPID_" .env
+    bash deploy.sh current
+    ```
+    `echo >> .env`는 파일 끝에 줄바꿈이 없을 때 새 줄이 앞 줄에 붙지 않게 빈 줄을 하나 넣는다. 마지막 grep은 2가 나와야 한다. 공개 열쇠는 87자, 비밀 열쇠는 43자다. 열쇠를 바꾸면 이미 켠 기기는 모두 다시 켜야 한다 (구독이 공개 열쇠에 묶여 있다)
   - 탈퇴하면 설정, 기기, 보낸 기록을 DB에서 바로 지운다
 
 ### 20.9 저장할 값 (표 초안)
