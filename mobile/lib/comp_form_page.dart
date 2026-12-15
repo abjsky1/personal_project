@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'api_client.dart';
@@ -13,6 +15,8 @@ import 'styles.dart';
 // 칸마다의 문구, 어긋난 검사의 상자, 노란 칸과 "확인", 비워 두어 서버가 계산한 값. 어긋난 채로 두려면 [이대로 저장]
 // 고치기는 몸 탭의 측정 줄을 누르면 열린다. 받은 측정의 칸과 맞춰 본 결과를 웹의 측정 화면처럼 보이고, 맨 아래에 [측정 지우기]
 // 저장하거나 지우면 서버가 돌려준 몸을 들고 몸 탭으로 돌아간다 (몸 탭이 목록과 알림을 다시 그린다. 웹은 몸 화면을 다시 연다)
+// 결과지 확인 (JM-149): sheet가 있으면 결과지 사진 화면(CompSheetPage)이 AI로 읽은 값을 확인하는 화면이 된다
+// (웹의 body-composition.jsp가 sheet일 때와 같다). 뜻별로 묶은 줄에 읽은 값, 결과지 사진 보기, 결과지의 지난 측정 가져오기, [확인하고 저장]
 // 긴 글은 웹의 회원 화면(.member-page의 word-break: keep-all)처럼 낱말 가운데에서 줄을 바꾸지 않는다 (keepWords)
 class CompFormPage extends StatefulWidget {
   const CompFormPage({
@@ -20,6 +24,8 @@ class CompFormPage extends StatefulWidget {
     required this.api,
     required this.hasComps,
     this.compId,
+    this.sheet,
+    this.sheetPhoto,
   });
 
   final ApiClient api;
@@ -27,6 +33,10 @@ class CompFormPage extends StatefulWidget {
   final bool hasComps;
   // 고치는 측정의 번호 (몸 탭의 줄). 넣기면 null
   final int? compId;
+  // 결과지를 읽은 답 (JM-149). 있으면 결과지 확인 화면이다. 직접 입력과 고치기면 null
+  final AppSheet? sheet;
+  // 회원번호를 가린 결과지 사진 (보낸 JPEG 그대로. [결과지 사진 보기]가 보인다). 없으면 null
+  final Uint8List? sheetPhoto;
 
   @override
   State<CompFormPage> createState() => _CompFormPageState();
@@ -81,6 +91,19 @@ const List<CompFieldSpec> compMoreFields = [
   CompFieldSpec('phaseAngleDeg', '위상각', '°', '예: 5.8'),
 ];
 
+// 결과지 확인 화면의 묶음 (JM-149, 웹의 body-composition.jsp의 sheet: 결과지의 차례 대신 뜻별로 묶고 한 줄에 한 칸씩)
+// 묶음의 제목과 칸 이름들. 맨 위의 측정 묶음(기종, 검사일, 시각)은 따로 그린다
+const List<(String, List<String>)> compSheetGroups = [
+  ('몸무게', ['weightKg', 'bmi']),
+  ('근육', ['skeletalMuscleKg', 'fatFreeMassKg', 'proteinKg']),
+  (
+    '지방',
+    ['bodyFatKg', 'bodyFatPct', 'visceralFatLevel', 'waistCm', 'waistHipRatio'],
+  ),
+  ('몸속 물과 무기질', ['totalBodyWaterL', 'mineralKg']),
+  ('에너지와 점수', ['bmrKcal', 'inbodyScore', 'phaseAngleDeg']),
+];
+
 // 보내는 중인 일: [저장], [이대로 저장], [측정 지우기]. 누른 단추에만 기다리는 글자를 쓴다 (웹의 wait-script.jspf와 같다)
 enum _Sending { save, accept, delete }
 
@@ -96,7 +119,8 @@ class _CompFormPageState extends State<CompFormPage> {
     'deviceModel': TextEditingController(),
   };
   // 검사일 (넣기는 오늘. 웹과 같다)과 검사 시각 (비워 둘 수 있다)
-  DateTime _day = koreaToday();
+  // 결과지 확인은 읽은 날짜로 채우고, AI가 읽지 못했으면 비워 둔다 (웹과 서버의 SheetValues.formOf처럼 회원이 고르게, PR 전 검토)
+  late DateTime? _day = widget.sheet == null ? koreaToday() : null;
   TimeOfDay? _time;
   // 고치는 측정을 받았는지 (넣기는 받을 것이 없어 처음부터 true)와 받다가 난 오류
   late bool _loaded = widget.compId == null;
@@ -123,6 +147,31 @@ class _CompFormPageState extends State<CompFormPage> {
   bool _moreOpen = false;
   // 첫 문구를 그린 자리 (실패하면 이 문구가 보이게 화면을 움직인다)
   final GlobalKey _messageKey = GlobalKey();
+  // 결과지 확인 (JM-149): 결과지에서 온 것. 저장하지 못한 답(400)이 다시 구해 준 것으로 바꾼다 (읽은 값이 사라졌으면 열쇠가 null)
+  late SheetInfo? _sheet = widget.sheet?.info;
+  // "결과지의 지난 측정 N개도 가져오기"를 골랐는지, "어떤 측정인지 보기"를 펼쳤는지
+  bool _takeHistory = false;
+  bool _historyOpen = false;
+
+  // 칸 이름 → 칸 (결과지 확인의 줄이 이름으로 찾는다)
+  static final Map<String, CompFieldSpec> _specs = {
+    for (final spec in [
+      ...compBasicFields,
+      ...compResearchFields,
+      ...compMoreFields,
+    ])
+      spec.name: spec,
+  };
+
+  // 결과지 확인 화면의 칸 이름, 위에서부터 (측정 묶음, 뜻별 묶음, 동의)
+  static final List<String> _sheetShownFields = [
+    'form',
+    'deviceModel',
+    'measuredDate',
+    'measuredTime',
+    for (final group in compSheetGroups) ...group.$2,
+    'consent',
+  ];
 
   // 문구를 보일 칸의 이름, 화면의 위에서부터 (폼 전체의 문구는 폼 맨 위, 동의는 [저장] 바로 위)
   static final List<String> _shownFields = [
@@ -144,6 +193,13 @@ class _CompFormPageState extends State<CompFormPage> {
     super.initState();
     if (widget.compId != null) {
       _load();
+    }
+    // 결과지 확인: 읽은 값과, 서버가 처음부터 검사한 칸의 문구와 맞춰 본 결과 (웹의 확인 화면도 처음부터 보인다)
+    final sheet = widget.sheet;
+    if (sheet != null) {
+      _fillForm(sheet.form);
+      _check = sheet.check;
+      _fieldErrors = sheet.fieldErrors;
     }
   }
 
@@ -189,7 +245,13 @@ class _CompFormPageState extends State<CompFormPage> {
 
   // 받은 측정으로 칸을 채운다
   void _fill(CompDetail comp) {
-    final form = comp.form;
+    _fillForm(comp.form);
+    _check = comp.check;
+    _openGroups();
+  }
+
+  // 칸 이름 → 값으로 칸, 검사일, 검사 시각을 채운다 (고치는 측정, 결과지에서 읽은 값)
+  void _fillForm(Map<String, String?> form) {
     for (final entry in _fields.entries) {
       entry.value.text = form[entry.key] ?? '';
     }
@@ -198,8 +260,6 @@ class _CompFormPageState extends State<CompFormPage> {
       _day = DateTime(day.year, day.month, day.day);
     }
     _time = _timeOf(form['measuredTime']);
-    _check = comp.check;
-    _openGroups();
   }
 
   // 접어 둔 묶음은 넣은 값이나 칸의 문구, 노란 칸이 있으면 펼친다 (서버의 BodyCompController.addOpen과 같은 규칙. 펼친 것은 접지 않는다)
@@ -222,13 +282,21 @@ class _CompFormPageState extends State<CompFormPage> {
   }
 
   // 동의 칸을 보이는지: 측정이 하나도 없을 때 (처음 넣기). 서버가 동의를 물었으면 측정이 있다고 알았어도 보인다
-  bool get _askConsent => !widget.hasComps || _consentAsked;
+  // 결과지 확인은 서버가 답마다 다시 구해 주는 hasComps를 따른다 (웹이 확인 화면을 다시 그릴 때마다 정하는 것과 같다, PR 전 검토)
+  bool get _askConsent {
+    final sheet = _sheet;
+    if (sheet != null) {
+      return !sheet.hasComps;
+    }
+    return !widget.hasComps || _consentAsked;
+  }
 
-  // 보낼 값: 칸 이름 → 칸에 쓴 그대로 (검사일 "2026-12-14", 검사 시각 "07:30"이나 null). 맞는 값인지는 서버가 본다
+  // 보낼 값: 칸 이름 → 칸에 쓴 그대로 (검사일 "2026-12-14"나 비운 칸의 "", 검사 시각 "07:30"이나 null). 맞는 값인지는 서버가 본다
   Map<String, String?> _values() {
+    final day = _day;
     final time = _time;
     return {
-      'measuredDate': compDateText(_day),
+      'measuredDate': day == null ? '' : compDateText(day),
       'measuredTime': time == null ? null : compTimeText(time),
       for (final entry in _fields.entries) entry.key: entry.value.text,
     };
@@ -243,6 +311,7 @@ class _CompFormPageState extends State<CompFormPage> {
     }
     FocusScope.of(context).unfocus();
     final consent = _askConsent && _consent;
+    final history = _historyChecked;
     setState(() {
       _sending = accept ? _Sending.accept : _Sending.save;
       _fieldErrors = {};
@@ -250,12 +319,21 @@ class _CompFormPageState extends State<CompFormPage> {
       _deleteFailure = null;
     });
     try {
-      final body = await widget.api.saveComp(
-        widget.compId,
-        _values(),
-        consent: consent,
-        accept: accept,
-      );
+      final sheet = _sheet;
+      final body = sheet == null
+          ? await widget.api.saveComp(
+              widget.compId,
+              _values(),
+              consent: consent,
+              accept: accept,
+            )
+          : await widget.api.saveSheet(
+              sheet.token,
+              _values(),
+              history: history,
+              consent: consent,
+              accept: accept,
+            );
       if (!mounted) {
         return;
       }
@@ -287,6 +365,14 @@ class _CompFormPageState extends State<CompFormPage> {
               : null;
           if (error.fieldErrors.containsKey('consent')) {
             _consentAsked = true;
+          }
+          // 결과지 확인: 보낸 검사일로 다시 본 신체변화, 읽은 값이 사라졌으면 열쇠 없이 (웹은 확인 화면을 다시 그린다)
+          final sheet = error.body?['sheet'];
+          if (_sheet != null && sheet is Map<String, dynamic>) {
+            _sheet = SheetInfo.fromJson(sheet);
+            // 지난 측정 가져오기는 보낸 그대로 둔다 (웹은 보낸 칸으로 다시 그린다:
+            // 고를 줄이 없어 숨었던 칸은 보내지 않아 풀린 채로 돌아온다, PR 전 검토)
+            _takeHistory = history;
           }
           _openGroups();
         } else {
@@ -349,7 +435,7 @@ class _CompFormPageState extends State<CompFormPage> {
   Future<void> _pickDay() async {
     final today = koreaToday();
     final first = DateTime(2000, 1, 1);
-    var initial = _day;
+    var initial = _day ?? today;
     if (initial.isAfter(today)) {
       initial = today;
     }
@@ -369,6 +455,17 @@ class _CompFormPageState extends State<CompFormPage> {
         _day = DateTime(picked.year, picked.month, picked.day);
       });
     }
+  }
+
+  // 검사일 칸의 글자와 화면 읽기 프로그램이 읽는 값. 비었으면 날짜 자리만 (먹은 날 칸과 같은 모양과 말)
+  String _dayText() {
+    final day = _day;
+    return day == null ? '----. --. --.' : mealDayBoxText(day);
+  }
+
+  String _dayValue() {
+    final day = _day;
+    return day == null ? '고르지 않음' : '${day.year}년 ${day.month}월 ${day.day}일';
   }
 
   // 검사 시각 칸: 휴대폰의 시각 고르기 창. 칸과 목록처럼 24시간으로 보인다 (07:30)
@@ -400,9 +497,9 @@ class _CompFormPageState extends State<CompFormPage> {
     ];
   }
 
-  // 문구가 있는 첫 칸의 이름 (위에서부터. 칸 문구가 없으면 null)
-  static String? _firstField(Map<String, List<String>> errors) {
-    for (final field in _shownFields) {
+  // 문구가 있는 첫 칸의 이름 (위에서부터. 칸 문구가 없으면 null). 결과지 확인은 그 화면의 차례로 본다
+  String? _firstField(Map<String, List<String>> errors) {
+    for (final field in _sheet == null ? _shownFields : _sheetShownFields) {
       if (errors[field]?.isNotEmpty ?? false) {
         return field;
       }
@@ -415,13 +512,44 @@ class _CompFormPageState extends State<CompFormPage> {
     // 저장하거나 지우는 동안은 뒤로 가지 않는다 (JM-147 PR 전 검토. 뒤로 단추, 안드로이드의 뒤로, 아이폰의 밀어서 뒤로 모두):
     // 나가면 받은 몸과 알림이 버려지고, 몸 탭이 바로 다시 받는 목록이 아직 끝나지 않은 저장보다 먼저 읽혀 새 줄이 빠질 수 있다.
     // 나가는 화면이 닫히는 동안 답이 오면 아래의 화면을 닫을 수도 있다. 답은 길어야 15초(ApiClient의 시간 제한) 뒤에 온다
+    final photo = widget.sheetPhoto;
+    // 결과지 사진 보기는 읽은 값이 남아 있을 때만 (웹도 읽은 지 오래되어 지웠으면 사진을 보이지 않는다)
+    final showPhoto = photo != null && _sheet?.token != null;
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(widget.compId == null ? '체성분 직접 입력' : '체성분 측정'),
+          title: Text(
+            widget.sheet != null
+                ? '결과지 확인'
+                : widget.compId == null
+                ? '체성분 직접 입력'
+                : '체성분 측정',
+          ),
         ),
-        body: _page(),
+        body: showPhoto
+            // 폰의 "결과지 사진 보기" (웹의 .sheet-photo-bar)는 칸을 내려 보는 동안에도 위에 붙어 있다
+            ? Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 400),
+                        // 보내는 동안은 누를 수 없다 (PR 전 검토: 저장하는 중에 사진 창을 열면,
+                        // 저장한 뒤 이 화면 대신 사진 창이 닫혀 "저장하는 중…"에 갇혔다)
+                        child: _SheetPhotoBar(
+                          onPressed: _busy
+                              ? null
+                              : () => showSheetPhoto(context, photo),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(child: _page()),
+                ],
+              )
+            : _page(),
       ),
     );
   }
@@ -452,7 +580,7 @@ class _CompFormPageState extends State<CompFormPage> {
                   ignoring: _busy,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: _form(),
+                    children: _sheet == null ? _form() : _sheetForm(),
                   ),
                 ),
                 if (widget.compId != null) _deleteSection(),
@@ -488,8 +616,8 @@ class _CompFormPageState extends State<CompFormPage> {
                 const FormLabel('검사일'),
                 _WhenBox(
                   label: '검사일',
-                  text: mealDayBoxText(_day),
-                  value: '${_day.year}년 ${_day.month}월 ${_day.day}일',
+                  text: _dayText(),
+                  value: _dayValue(),
                   icon: Icons.calendar_today_outlined,
                   onTap: _pickDay,
                 ),
@@ -532,38 +660,47 @@ class _CompFormPageState extends State<CompFormPage> {
         onToggle: () => setState(() => _moreOpen = !_moreOpen),
         children: [_grid(compMoreFields, first), _deviceField(first)],
       ),
-      // 체성분은 건강에 관한 정보라서 처음 넣을 때 따로 동의를 받는다. 모두 지우면 동의를 거두는 것과 같다
-      if (_askConsent) ...[
-        Padding(
-          padding: const EdgeInsets.only(top: 16),
-          child: CheckboxListTile(
-            value: _consent,
-            onChanged: (checked) => setState(() => _consent = checked ?? false),
-            controlAffinity: ListTileControlAffinity.leading,
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            activeColor: AppColors.green,
-            title: Text(
-              keepWords(
-                '체성분 측정값을 내 기록과 체성분 기준 하루 칼로리를 계산하는 데 쓰는 것에 동의해요. (필수)',
-              ),
-              style: const TextStyle(fontSize: 16, color: AppColors.text),
-            ),
-          ),
-        ),
-        _hint(
+      if (_askConsent)
+        ..._consentPart(
           '찍먹 서버에만 저장하고 AI에는 보내지 않아요. 몸 화면의 "체성분 모두 지우기"를 누르면 바로 지워져요 (동의를 거두는 것과 같아요).',
+          first,
         ),
-        _errorsOf('consent', first),
-      ],
-      // [저장]과, 어긋난 검사가 있으면 [이대로 저장] (웹의 .comp-buttons: 위 20에 단추의 위 24, 사이 8, 같은 폭)
+      ..._buttonsPart('저장', mismatches, first),
+    ];
+  }
+
+  // 체성분은 건강에 관한 정보라서 처음 넣을 때 따로 동의를 받는다. 모두 지우면 동의를 거두는 것과 같다
+  // 동의 칸, 그 아래의 안내(직접 입력과 결과지 확인이 다르다), 동의 칸의 문구
+  List<Widget> _consentPart(String hint, String? first) {
+    return [
+      Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: _CheckLine(
+          value: _consent,
+          onChanged: (checked) => setState(() => _consent = checked),
+          text: '체성분 측정값을 내 기록과 체성분 기준 하루 칼로리를 계산하는 데 쓰는 것에 동의해요. (필수)',
+        ),
+      ),
+      _hint(hint),
+      _errorsOf('consent', first),
+    ];
+  }
+
+  // [저장] (결과지 확인은 [확인하고 저장])과, 어긋난 검사가 있으면 [이대로 저장], 그 아래의 문구
+  // (웹의 .comp-buttons: 위 20에 단추의 위 24, 사이 8, 같은 폭)
+  List<Widget> _buttonsPart(
+    String saveText,
+    List<CompMismatch> mismatches,
+    String? first,
+  ) {
+    return [
       Padding(
         padding: const EdgeInsets.only(top: 44),
         child: Row(
           children: [
             Expanded(
               child: GreenButton(
-                text: _sending == _Sending.save ? '저장하는 중…' : '저장',
+                text: _sending == _Sending.save ? '저장하는 중…' : saveText,
                 onPressed: _busy ? null : () => _save(accept: false),
               ),
             ),
@@ -584,6 +721,270 @@ class _CompFormPageState extends State<CompFormPage> {
         key: first == null && _failure != null ? _messageKey : null,
       ),
     ];
+  }
+
+  // 결과지의 지난 측정을 가져올지: 고를 수 있는 줄이 있고 골랐을 때 (줄이 없으면 웹처럼 고르는 칸이 없다)
+  bool get _historyChecked => _takeHistory && (_sheet?.importable ?? 0) > 0;
+
+  // 결과지 확인의 칸들과 [확인하고 저장] (웹의 body-composition.jsp의 sheet, JM-119 초안 2)
+  // 위의 안내 (읽은 칸 수와 결과지의 신장. 읽은 값이 사라졌으면 그 안내), 폼 전체의 문구, 어긋난 검사의 상자,
+  // 측정 묶음 (기종, 검사일, 시각), 뜻별 묶음, 결과지의 신체변화, 처음 넣을 때의 동의, 단추
+  List<Widget> _sheetForm() {
+    final sheet = _sheet!;
+    final mismatches = _check?.mismatches ?? const <CompMismatch>[];
+    final first = _firstField(_fieldErrors);
+    final height = sheet.heightCm;
+    return [
+      if (sheet.token != null) ...[
+        _hint(
+          'AI가 결과지에서 숫자 칸 ${sheet.read}개를 읽어 뜻별로 묶었어요. 사진과 다른 칸만 고친 뒤 "확인하고 저장"을 눌러 주세요. 빈칸은 AI가 읽지 못한 칸이에요.',
+        ),
+        if (height != null) _hint('BMI는 결과지의 신장 $height cm로 맞춰 봐요.'),
+      ] else
+        // 앞서 보낸 저장이 답을 받지 못했으면, 읽은 값은 그 저장이 끝나며 지운 것일 수 있다 (서버의 finish):
+        // 오래되었다고도, 그대로 저장하라고도 하지 않는다. [확인하고 저장] 아래에 목록을 보라는 문구가 함께 보인다 (PR 전 검토)
+        _hint(
+          _maybeSaved
+              ? '읽은 값이 지워져 사진과 신체변화는 보이지 않아요.'
+              : '읽은 지 오래되어 사진과 신체변화는 지웠어요. 칸은 그대로 저장할 수 있어요.',
+        ),
+      _errorsOf('form', first),
+      if (mismatches.isNotEmpty) _MismatchBox(mismatches),
+      _SheetGroup(
+        title: '측정',
+        rows: [_sheetDeviceRow(first), _sheetWhenRow(first)],
+      ),
+      for (final group in compSheetGroups)
+        _SheetGroup(
+          title: group.$1,
+          rows: [for (final name in group.$2) _sheetRow(_specs[name]!, first)],
+        ),
+      if (sheet.history.isNotEmpty) _historyBox(sheet),
+      if (_askConsent)
+        ..._consentPart(
+          '확인한 값은 찍먹 서버에만 저장해요. 결과지 사진은 칸을 읽는 데만 쓰고 저장하지 않아요. 몸 화면의 "체성분 모두 지우기"를 누르면 바로 지워져요 (동의를 거두는 것과 같아요).',
+          first,
+        ),
+      ..._buttonsPart('확인하고 저장', mismatches, first),
+    ];
+  }
+
+  // 결과지 확인의 숫자 칸 한 줄 (웹의 comp-row.jspf): 이름(걸린 칸은 "확인"), 칸(오른쪽 맞춤, 걸린 칸은 노랗게), 단위
+  // 줄 아래에 비워 두어 계산한 값과 칸의 문구
+  Widget _sheetRow(CompFieldSpec spec, String? first) {
+    final controller = _fields[spec.name]!;
+    final flagged = _check?.flagged(spec.name) ?? false;
+    final computed = _check?.computed[spec.name];
+    final unit = spec.unit.isEmpty
+        ? ''
+        : spec.unit == '%'
+        ? '%'
+        : ' ${spec.unit}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 웹의 .comp-row: 이름은 남는 폭, 칸 104, 단위 44, 사이 8
+        Row(
+          children: [
+            Expanded(
+              child: _CompLabel(spec.label, flagged: flagged, row: true),
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 104,
+              child: CommentInputField(
+                controller: controller,
+                maxLength: 8,
+                label: spec.title,
+                wholeNumber: spec.integer,
+                decimal: !spec.integer,
+                flagged: flagged,
+                rowValue: true,
+              ),
+            ),
+            const SizedBox(width: 8),
+            // 이름(56)과 단위(44)의 폭은 휴대폰의 글자 크기를 따라 넓힌다 (큰 글씨에서 "검사일", "kg/m²"가 두 줄이 되지 않게, PR 전 검토)
+            SizedBox(
+              width: MediaQuery.textScalerOf(context).scale(44),
+              child: Text(
+                spec.unit,
+                style: const TextStyle(fontSize: 14.4, color: AppColors.gray),
+              ),
+            ),
+          ],
+        ),
+        if (computed != null)
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, child) {
+              if (value.text.trim().isNotEmpty) {
+                return const SizedBox.shrink();
+              }
+              return _hint('비워 두어 계산한 값: $computed$unit');
+            },
+          ),
+        _errorsOf(spec.name, first),
+      ],
+    );
+  }
+
+  // 기종 한 줄 (웹의 .comp-row-text: 이름 56, 글자 칸은 왼쪽부터)
+  Widget _sheetDeviceRow(String? first) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            SizedBox(
+              width: MediaQuery.textScalerOf(context).scale(56),
+              child: const _CompLabel('기종', flagged: false, row: true),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: CommentInputField(
+                controller: _fields['deviceModel']!,
+                maxLength: 30,
+                label: '기종',
+                flagged: _check?.flagged('deviceModel') ?? false,
+              ),
+            ),
+          ],
+        ),
+        _errorsOf('deviceModel', first),
+      ],
+    );
+  }
+
+  // 검사일과 시각 (웹의 .comp-row-when: 넓으면 한 줄에 둘, 폰에서는 두 줄. 이름 56, 칸은 남는 폭)
+  Widget _sheetWhenRow(String? first) {
+    final time = _time;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            SizedBox(
+              width: MediaQuery.textScalerOf(context).scale(56),
+              child: const _CompLabel('검사일', flagged: false, row: true),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _WhenBox(
+                label: '검사일',
+                text: _dayText(),
+                value: _dayValue(),
+                icon: Icons.calendar_today_outlined,
+                onTap: _pickDay,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            SizedBox(
+              width: MediaQuery.textScalerOf(context).scale(56),
+              child: const _CompLabel('시각', flagged: false, row: true),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _WhenBox(
+                label: '검사 시각',
+                text: time == null ? '--:--' : compTimeText(time),
+                value: time == null ? '비어 있음' : compTimeText(time),
+                icon: Icons.schedule,
+                onTap: _pickTime,
+                onClear: time == null
+                    ? null
+                    : () => setState(() => _time = null),
+              ),
+            ),
+          ],
+        ),
+        _errorsOf('measuredDate', first),
+        _errorsOf('measuredTime', first),
+      ],
+    );
+  }
+
+  // 결과지의 신체변화 (웹의 .sheet-history: 위 24, 안쪽 12와 14, 옅은 테두리, 모서리 8)
+  // 고르는 한 줄 (가져올 줄이 없으면 그 안내)과 접어 둔 "어떤 측정인지 보기". 고르면 측정이 없는 날의 줄만 넣는다
+  Widget _historyBox(SheetInfo sheet) {
+    const lineStyle = TextStyle(fontSize: 14.4, color: AppColors.text);
+    return Container(
+      margin: const EdgeInsets.only(top: 24),
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+      decoration: BoxDecoration(
+        border: Border.all(color: AppColors.disabledLine),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (sheet.importable > 0)
+            _CheckLine(
+              value: _takeHistory,
+              onChanged: (checked) => setState(() => _takeHistory = checked),
+              text: '결과지의 지난 측정 ${sheet.importable}개도 가져오기',
+            )
+          else
+            Text(
+              keepWords('결과지의 신체변화에서 가져올 지난 측정이 없어요.'),
+              style: const TextStyle(fontSize: 13.6, color: AppColors.hint),
+            ),
+          // 웹의 details: 초록 14.4 제목, 펼치면 위 8에 점 찍은 목록. 가져오지 않는 줄(지금 측정, 이미 있는 날 등)은 옅게
+          _Group(
+            title: '어떤 측정인지 보기',
+            open: _historyOpen,
+            onToggle: () => setState(() => _historyOpen = !_historyOpen),
+            top: 8,
+            small: true,
+            children: [
+              const SizedBox(height: 8),
+              for (final row in sheet.history)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // 점은 화면 읽기 프로그램이 읽지 않는다
+                      const ExcludeSemantics(
+                        child: SizedBox(
+                          width: 18,
+                          child: Text('•', style: lineStyle),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(
+                                text: keepWords(row.when),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              TextSpan(text: ' ${keepWords(row.values)}'),
+                              if (row.note != null)
+                                TextSpan(
+                                  text: ' (${keepWords(row.note!)})',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                            ],
+                          ),
+                          style: row.importable
+                              ? lineStyle
+                              : lineStyle.copyWith(color: AppColors.hint),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   // 그 칸의 빨간 문구들. 첫 문구에만 키를 단다
@@ -820,16 +1221,20 @@ class CompFlagTag extends StatelessWidget {
 }
 
 // 칸 이름 (웹의 label: 굵게, 위 16, 아래 4). 맞춰 보기에 걸린 칸은 이름 옆에 "확인"
+// row: 결과지 확인의 한 줄에 놓는 이름 (JM-149, 웹의 .comp-row label: 굵지 않고 여백 없이 칸의 왼쪽에)
 class _CompLabel extends StatelessWidget {
-  const _CompLabel(this.text, {required this.flagged});
+  const _CompLabel(this.text, {required this.flagged, this.row = false});
 
   final String text;
   final bool flagged;
+  final bool row;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(top: 16, bottom: 4),
+      padding: row
+          ? EdgeInsets.zero
+          : const EdgeInsets.only(top: 16, bottom: 4),
       child: Text.rich(
         TextSpan(
           children: [
@@ -844,9 +1249,9 @@ class _CompLabel extends StatelessWidget {
             ],
           ],
         ),
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 16,
-          fontWeight: FontWeight.w600,
+          fontWeight: row ? FontWeight.w400 : FontWeight.w600,
           color: AppColors.text,
         ),
       ),
@@ -1001,23 +1406,28 @@ class _WhenBox extends StatelessWidget {
 
 // 접어 두는 묶음 (웹의 details.comp-more: 위 20, 초록 굵은 제목 앞에 펼침 표시). 제목을 누르면 펼치거나 접는다
 // 접으면 안의 칸을 그리지 않는다 (다음 칸으로 넘어가는 자판의 단추가 숨은 칸으로 가지 않게)
+// small: 결과지의 신체변화에 둔 "어떤 측정인지 보기" (JM-149, 웹의 .sheet-history summary: 초록 14.4, 굵지 않게)
 class _Group extends StatelessWidget {
   const _Group({
     required this.title,
     required this.open,
     required this.onToggle,
     required this.children,
+    this.top = 20,
+    this.small = false,
   });
 
   final String title;
   final bool open;
   final VoidCallback onToggle;
   final List<Widget> children;
+  final double top;
+  final bool small;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(top: 20),
+      padding: EdgeInsets.only(top: top),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1031,15 +1441,15 @@ class _Group extends StatelessWidget {
                 children: [
                   Icon(
                     open ? Icons.arrow_drop_down : Icons.arrow_right,
-                    size: 24,
+                    size: small ? 20 : 24,
                     color: AppColors.green,
                   ),
                   Expanded(
                     child: Text(
                       keepWords(title),
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
+                      style: TextStyle(
+                        fontSize: small ? 14.4 : 16,
+                        fontWeight: small ? FontWeight.w400 : FontWeight.w600,
                         color: AppColors.green,
                       ),
                     ),
@@ -1053,6 +1463,162 @@ class _Group extends StatelessWidget {
       ),
     );
   }
+}
+
+// 결과지 확인 화면의 묶음 하나 (JM-149, 웹의 .comp-group: 위 18, 초록 굵은 제목 15.2에 옅은 밑줄, 줄마다 위아래 5, 줄 사이 옅은 선)
+class _SheetGroup extends StatelessWidget {
+  const _SheetGroup({required this.title, required this.rows});
+
+  final String title;
+  final List<Widget> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            margin: const EdgeInsets.only(bottom: 2),
+            padding: const EdgeInsets.only(bottom: 4),
+            decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: AppColors.disabledLine)),
+            ),
+            child: Semantics(
+              header: true,
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15.2,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.green,
+                ),
+              ),
+            ),
+          ),
+          for (var i = 0; i < rows.length; i++)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              decoration: i == 0
+                  ? null
+                  : const BoxDecoration(
+                      border: Border(top: BorderSide(color: AppColors.rowLine)),
+                    ),
+              child: rows[i],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// 고르는 칸과 그 글 (웹의 label.checkbox). 글을 눌러도 고른다. 동의 칸과 결과지의 지난 측정 가져오기가 쓴다
+class _CheckLine extends StatelessWidget {
+  const _CheckLine({
+    required this.value,
+    required this.onChanged,
+    required this.text,
+  });
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return CheckboxListTile(
+      value: value,
+      onChanged: (checked) => onChanged(checked ?? false),
+      controlAffinity: ListTileControlAffinity.leading,
+      contentPadding: EdgeInsets.zero,
+      dense: true,
+      activeColor: AppColors.green,
+      title: Text(
+        keepWords(text),
+        style: const TextStyle(fontSize: 16, color: AppColors.text),
+      ),
+    );
+  }
+}
+
+// 폰의 "결과지 사진 보기" (JM-149, 웹의 .sheet-photo-bar: 흰 바탕, 옅은 테두리, 모서리 8, 초록 굵은 글자, 왼쪽 맞춤)
+class _SheetPhotoBar extends StatelessWidget {
+  const _SheetPhotoBar({required this.onPressed});
+
+  // 누르면 사진을 크게 보인다. 보내는 동안은 null (막힌 단추)
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton(
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: AppColors.green,
+        backgroundColor: Colors.white,
+        side: const BorderSide(color: AppColors.backBorder),
+        alignment: Alignment.centerLeft,
+        minimumSize: const Size.fromHeight(44),
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      ),
+      child: const Text('결과지 사진 보기'),
+    );
+  }
+}
+
+// 가린 결과지 사진을 화면 가득 보인다 (JM-149, 웹의 .sheet-light: 거의 검은 바탕, 오른쪽 위의 [닫기], 아무 곳이나 누르면 닫는다)
+// 두 손가락으로 벌려 크게 볼 수 있다 (웹은 휴대폰의 브라우저가 화면을 키운다). 보이는 사진은 Google에 보낸 사진 그대로다
+Future<void> showSheetPhoto(BuildContext context, Uint8List photo) {
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: '닫기',
+    barrierColor: const Color(0xF0000000),
+    pageBuilder: (context, animation, secondaryAnimation) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => Navigator.of(context).pop(),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    child: const Text('닫기'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: InteractiveViewer(
+                    maxScale: 4,
+                    child: Center(
+                      child: Image.memory(
+                        photo,
+                        semanticLabel: '회원번호를 가린 결과지 사진',
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 // 안내 글 (웹의 .hint). 웹의 회원 화면처럼 낱말 가운데에서 줄을 바꾸지 않는다 (keepWords)

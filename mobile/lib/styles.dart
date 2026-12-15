@@ -81,6 +81,8 @@ class AppColors {
   static const Color flagTagText = Color(0xFF7A5B00);
   // 체성분 목록 한 줄의 값 (웹의 .comp-row-values)
   static const Color compValues = Color(0xFF444444);
+  // 결과지 확인 화면의 줄 사이 선 (JM-149, 웹의 .comp-row + .comp-row: #f0f0f0)
+  static const Color rowLine = Color(0xFFF0F0F0);
 }
 
 // 숫자마다 폭이 같은 글꼴 모양 (웹의 font-variant-numeric: tabular-nums)

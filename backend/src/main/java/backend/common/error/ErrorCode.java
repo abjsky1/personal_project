@@ -104,6 +104,20 @@ public enum ErrorCode {
     // 404: 없는 체성분 측정이거나 다른 회원의 측정 (그사이 웹이나 다른 기기에서 지웠을 때도). 앱의 체성분 API가 쓴다
     // 앱이 이 문구를 그대로 보여 줘서 몸 화면의 다른 문구처럼 해요체로 쓴다 (회원 기능이 꺼진 404 NOT_FOUND와 이름으로 가른다)
     BODY_COMP_NOT_FOUND(HttpStatus.NOT_FOUND , "측정을 찾을 수 없어요. 그사이 지웠을 수 있어요."),
+    // 앱의 결과지 사진 읽기 (JM-149). 문구는 웹의 결과지 사진 화면(BodySheetController.read)이 보이는 것과 같다
+    // 웹은 화면의 스크립트가 늘 200의 문구를 받지만, 앱 API는 다른 실패처럼 상태와 코드로 가른다
+    // 400: 사진이 없거나 4MB를 넘거나 JPEG가 아님 (앱은 회원번호를 가린 JPEG를 만들어 보낸다)
+    BODY_SHEET_BAD_PHOTO(HttpStatus.BAD_REQUEST , "사진을 다시 골라 주세요."),
+    // 400: AI가 체성분 결과지가 아니라고 답함 (음식 사진, 앱 화면 같은 것)
+    BODY_SHEET_NOT_SHEET(HttpStatus.BAD_REQUEST , "체성분 결과지를 찾지 못했어요. 결과지 전체가 잘 보이게 다시 찍어 주세요."),
+    // 429: 오늘 결과지 읽기의 상한이나 AI 분석의 하루 상한에 닿음 (app.body-sheet.daily-limit, app.analysis.daily-limit)
+    BODY_SHEET_LIMIT(HttpStatus.TOO_MANY_REQUESTS , "오늘은 AI가 더 읽을 수 없어요. 내일 다시 하거나 직접 입력해 주세요."),
+    // 502: AI에게서 쓸 수 있는 답을 받지 못함 (연결 실패, AI 서버 오류, 모양이 다른 답)
+    BODY_SHEET_FAILED(HttpStatus.BAD_GATEWAY , "결과지를 읽지 못했어요. 잠시 뒤 다시 해 주세요."),
+    // 503: 서버 전체에서 결과지를 셋까지만 한꺼번에 읽는데 자리가 없음 (BodySheetService.MAX_READING)
+    BODY_SHEET_BUSY(HttpStatus.SERVICE_UNAVAILABLE , "지금 결과지를 읽는 사람이 많아요. 잠시 뒤 다시 해 주세요."),
+    // 410: 방금 읽은 값이 서버 메모리에 없음 (읽자마자 다른 곳에서 체성분을 모두 지웠거나 서버가 가득 차 버렸을 때만. 웹의 확인 화면과 같은 문구)
+    BODY_SHEET_EXPIRED(HttpStatus.GONE , "읽은 값이 오래되어 지웠어요. 사진을 다시 골라 주세요."),
 
     // ---- 회원 (JM-114) ----
     // 403: 회원 화면의 form에 숨긴 값이 쿠키와 다름 (오래 열어 둔 화면이거나, 쿠키를 막은 브라우저이거나, 다른 사이트가 보낸 요청)

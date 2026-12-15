@@ -919,3 +919,93 @@ Map<String, dynamic> bodyTargetJson({
     'comp': comp,
   };
 }
+
+// 결과지 A를 읽은 칸 (JM-149, 서버 AppBodySheetApiTest의 결과지 A와 같은 값. 허리둘레는 읽지 못했다). 지어낸 값이다
+const Map<String, String?> sheetFormA = {
+  'measuredDate': '2026-11-19',
+  'measuredTime': '20:50',
+  'deviceModel': 'InBody270S',
+  'weightKg': '68.0',
+  'skeletalMuscleKg': '30.8',
+  'bodyFatKg': '13.6',
+  'bodyFatPct': '20.0',
+  'fatFreeMassKg': '54.4',
+  'bmrKcal': '1545',
+  'visceralFatLevel': '6',
+  'waistCm': null,
+  'waistHipRatio': '0.88',
+  'totalBodyWaterL': '40.0',
+  'proteinKg': '10.8',
+  'mineralKg': '3.66',
+  'bmi': '22.6',
+  'inbodyScore': '71',
+  'phaseAngleDeg': '6.9',
+};
+
+// 결과지의 신체변화 줄 (JM-149, 서버의 AppSheet.History)
+Map<String, dynamic> sheetHistoryJson(
+  String when,
+  String values, {
+  bool importable = true,
+  String? note,
+}) {
+  return {
+    'when': when,
+    'values': values,
+    'importable': importable,
+    'note': note,
+  };
+}
+
+// 결과지 A의 신체변화: 지금 측정과 지난 측정 둘
+final List<Map<String, dynamic>> sheetHistoryA = [
+  sheetHistoryJson(
+    '2026년 11월 19일 20:50',
+    '체중 68.0 kg, 골격근량 30.8 kg, 체지방률 20.0%',
+    importable: false,
+    note: '지금 측정',
+  ),
+  sheetHistoryJson(
+    '2026년 10월 27일 00:04',
+    '체중 68.5 kg, 골격근량 30.5 kg, 체지방률 21.0%',
+  ),
+  sheetHistoryJson('2026년 9월 1일 08:10', '체중 69.0 kg, 골격근량 30.2 kg, 체지방률 22.0%'),
+];
+
+// 결과지에서 온 것 (JM-149, 서버의 AppSheet.Info). 기본은 결과지 A를 막 읽은 것 (열쇠는 지어낸 64글자)
+Map<String, dynamic> sheetInfoJson({
+  String? token =
+      'b1b2b3b4b5b6b7b8b9b0c1c2c3c4c5c6c7c8c9c0d1d2d3d4d5d6d7d8d9d0e1e2',
+  int read = 15,
+  String? heightCm = '173.4',
+  List<Map<String, dynamic>>? history,
+  int importable = 2,
+  bool hasComps = false,
+}) {
+  return {
+    'token': token,
+    'read': read,
+    'heightCm': heightCm,
+    'history': history ?? sheetHistoryA,
+    'importable': importable,
+    'hasComps': hasComps,
+  };
+}
+
+// 결과지를 읽은 답 (JM-149, 서버의 AppSheet). 기본은 결과지 A: 틀린 칸도 어긋난 검사도 없다
+Map<String, dynamic> appSheetJson({
+  Map<String, String?> form = sheetFormA,
+  List<Map<String, String>> fieldErrors = const [],
+  Map<String, dynamic>? check = const {
+    'computed': <String, String>{},
+    'mismatches': <Object>[],
+  },
+  Map<String, dynamic>? sheet,
+}) {
+  return {
+    'form': form,
+    'fieldErrors': fieldErrors,
+    'check': check,
+    'sheet': sheet ?? sheetInfoJson(),
+  };
+}

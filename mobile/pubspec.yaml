@@ -12,6 +12,7 @@ dependencies:
     sdk: flutter
   flutter_secure_storage: ^11.2.0
   http: ^1.6.0
+  image: ^4.13.1
   image_picker: ^1.2.4
   material_ui: ^1.1.0
   package_info_plus: ^10.2.2
@@ -23,6 +24,8 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.14.4
+  # 사진 고르기 패키지의 휴대폰 쪽을 테스트에서 가짜로 바꾼다 (photo_picker_test.dart, JM-149)
+  image_picker_platform_interface: ^2.11.2
 
 flutter:
   uses-material-design: true
