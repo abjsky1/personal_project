@@ -394,7 +394,8 @@ class FoodAnalysisServiceTest {
     @Test
     void 오늘_횟수에는_직접_적은_음식을_계산한_호출과_태그를_채운_호출과_결과지_읽기도_센다(){
         when(repository.countByCompletedAtGreaterThanEqual(any())).thenReturn(3L);
-        when(repository.countByTypedCalledAtGreaterThanEqual(any())).thenReturn(2L);
+        // 직접 적기는 부른 횟수로 센다 (JM-150, 답을 받지 못해 돌려준 호출도 든다)
+        when(repository.sumTypedAttemptsSince(any())).thenReturn(2L);
         when(repository.sumTagAttemptsCalledSince(any())).thenReturn(4L);
         // 체성분 결과지 읽기 (JM-119)
         when(sheetReads.countByCalledAtGreaterThanEqual(any())).thenReturn(5L);
