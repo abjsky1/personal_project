@@ -147,7 +147,8 @@ public class FoodAnalysis {
     // 글마다 한 번뿐이라 칸도 하나씩이다 → 글 하나에 AI의 답은 많아야 두 번이다 (처음 분석 한 번, 직접 적은 음식 계산 한 번).
     // 이 칸들도 Repository의 UPDATE(claimTyped, recordTypedCall, releaseTyped)가 채운다.
 
-    // 직접 적은 음식으로 AI를 부른 시각. 값이 있으면 이 글은 직접 적기를 이미 쓴 것이다. 하루 분석 횟수를 셀 때도 쓴다.
+    // 직접 적은 음식으로 AI를 부른 시각. 값이 있으면 이 글은 직접 적기를 이미 쓴 것이다.
+    // 하루 분석 횟수는 아래 typedAttempts로 센다 (JM-150). 이 시각으로 세는 것은 그 칸이 생기기 전에 부른 글뿐이다
     private Instant typedCalledAt;
 
     // 그 호출에 쓴 토큰 수와 걸린 시간 (비용, 성능 확인용)
@@ -160,6 +161,18 @@ public class FoodAnalysis {
     // 확정한 음식 가운데, 직접 적은 것을 AI가 "사진과 맞지 않는다"고 본 것이 있는지. 확정하기 전에는 비어 있다.
     // 맞지 않아도 확정은 받는다 (글쓴이가 사진보다 잘 안다). 나중에 통계나 학습 데이터에서 걸러 낼 수 있게 남기는 표시다.
     private Boolean typedMismatch;
+
+    // 직접 적기로 AI를 부른 횟수와 마지막으로 부른 시각 (JM-150). claimTyped가 AI를 부르기 전에 횟수를 하나 올리고 시각을 적는다.
+    // 답을 받지 못해 직접 적기를 돌려줘도(releaseTyped) 둘 다 그대로 둔다. 답이 없던 호출도 AI에 닿아 값을 매겼을 수 있어서
+    // (읽기 시간 초과), 하루 분석 횟수(countToday)는 typedCalledAt이 아니라 이 횟수로 센다.
+    // 태그 칸과 같이 UPDATE만 채운다 (insertable, updatable false: 엔티티로 저장하는 분석 결과가 덮어쓰지 않게).
+    // @ColumnDefault: 칸을 더할 때 있는 글은 0으로 채워지고, 이 칸을 모르는 옛 코드가 글을 저장해도 0이 들어간다 (무중단 배포)
+    @ColumnDefault("0")
+    @Column(nullable = false , insertable = false , updatable = false)
+    private int typedAttempts;
+
+    @Column(insertable = false , updatable = false)
+    private Instant typedTriedAt;
 
     // ---- 태그 (JM-83, 음식 카테고리) ----
     // 태그 자체는 post_tags에 한 줄씩 있다 (PostTag). 여기에는 "채웠는지"와 "채우려고 AI를 몇 번, 언제 불렀는지"만 둔다.
@@ -419,6 +432,14 @@ public class FoodAnalysis {
 
     public Boolean getTypedMismatch(){
         return typedMismatch;
+    }
+
+    public int getTypedAttempts(){
+        return typedAttempts;
+    }
+
+    public Instant getTypedTriedAt(){
+        return typedTriedAt;
     }
 
     public Instant getTaggedAt(){

@@ -188,6 +188,7 @@ public class FoodAnalysisService {
 
     // 오늘(한국 시간 자정부터) AI를 부른 횟수. 상한 검사와 운영자 통계가 같은 숫자를 본다.
     // 글을 올릴 때의 분석과, 직접 적은 음식을 계산한 호출(JM-74)을 더한다. 둘 다 AI를 한 번씩 부른 것이다.
+    // 직접 적기는 부른 횟수를 더한다 (JM-150): 답을 받지 못해 글의 한 번을 돌려준 호출도 센다 (FoodAnalysisRepository.sumTypedAttemptsSince)
     // 지난 글의 태그를 채우려고 사진을 다시 보낸 호출(JM-83, PostTagFiller)도 더한다 (분석에 함께 오는 태그는 따로 부르지 않아서 세지 않는다).
     // 태그 호출은 오늘 부른 글의 맡은 횟수를 모두 더한다: 한 글을 여러 번 부를 수 있어서 글 수로 세면 적게 센다 (PR 전 검토).
     // 그 글을 어제 부른 횟수까지 들어가 조금 많게 셀 수 있지만, 비용을 막는 장치라 많게 세는 쪽이 낫다
@@ -195,7 +196,7 @@ public class FoodAnalysisService {
     public long countToday(){
         Instant startOfToday = LocalDate.now(KOREA).atStartOfDay(KOREA).toInstant();
         return foodAnalysisRepository.countByCompletedAtGreaterThanEqual(startOfToday)
-                + foodAnalysisRepository.countByTypedCalledAtGreaterThanEqual(startOfToday)
+                + foodAnalysisRepository.sumTypedAttemptsSince(startOfToday)
                 + foodAnalysisRepository.sumTagAttemptsCalledSince(startOfToday)
                 + bodySheetReadRepository.countByCalledAtGreaterThanEqual(startOfToday);
     }
@@ -556,7 +557,9 @@ public class FoodAnalysisService {
     // 직접 적은 음식을 AI에게 물어본다. 글마다 한 번만 물어볼 수 있다. names와 같은 순서, 같은 개수의 답을 돌려준다.
     //
     // "한 번"을 세는 기준: AI가 답을 줬으면 쓴 것이다. 그 답으로 확정하지 못했어도(음식이 아니라고 함, 쓸 수 없는 답) 쓴 것으로 친다.
-    // AI에게서 답을 받지 못했으면(연결 실패, AI 서버 오류) 분석이 이루어지지 않은 것이라 쓰지 않은 것으로 돌려놓는다.
+    // AI에게서 답을 받지 못했으면(연결 실패, 시간 초과, AI 서버 오류) 글쓴이가 다시 적어 볼 수 있게 쓰지 않은 것으로 돌려놓는다.
+    // 그래도 하루 분석 횟수에는 센다 (JM-150): 시간 초과는 요청이 AI에 닿은 뒤라 AI가 계산하고 값을 매겼을 수 있다.
+    // 돌려줄 때마다 세지 않으면 AI가 느린 날 같은 글에서 되풀이한 호출이 상한 밖에서 쌓인다 (claimTyped가 센다)
     private List<TypedEstimate> askTyped(Long postId , String imageKey , List<String> names){
         // 오늘 분석 횟수가 다 찼으면 부르지 않는다 (직접 적기를 쓴 것으로 세지 않는다)
         if(isDailyLimitReached()){

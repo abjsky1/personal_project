@@ -37,8 +37,16 @@ public interface FoodAnalysisRepository extends JpaRepository<FoodAnalysis,Long>
     // since 이후에 AI 호출이 끝난 건수
     long countByCompletedAtGreaterThanEqual(Instant since);
 
-    // since 이후에 "직접 적은 음식"으로 AI를 부른 건수 (JM-74). 하루 분석 횟수 상한에 함께 센다.
-    long countByTypedCalledAtGreaterThanEqual(Instant since);
+    // since 이후에 "직접 적은 음식"으로 AI를 부른 횟수 (JM-74, JM-150). 하루 분석 횟수 상한에 함께 센다.
+    // since 이후에 부른 글의 부른 횟수(typedAttempts)를 모두 더한다: 답을 받지 못해 직접 적기를 돌려준 호출도 센다.
+    // 그 글을 어제 부른 횟수까지 들어가 조금 많게 셀 수 있지만, 비용을 막는 장치라 많게 세는 쪽이 낫다 (태그 채우기와 같다).
+    // 횟수 칸이 생기기 전에 부른 글(typedAttempts 0)은 예전처럼 부른 시각(typedCalledAt)으로 하나로 센다:
+    //   배포한 날에 그전의 호출이 빠지지 않게, 무중단 배포로 옛 코드가 잠깐 함께 떠서 횟수 없이 부른 글도 빠지지 않게
+    @Query("""
+            select coalesce(sum(case when a.typedAttempts > 0 then a.typedAttempts else 1 end), 0) from FoodAnalysis a
+            where a.typedTriedAt >= :since or (a.typedAttempts = 0 and a.typedCalledAt >= :since)
+            """)
+    long sumTypedAttemptsSince(@Param("since") Instant since);
 
     // ---- 보관함의 완전 삭제 (JM-132) ----
     // 이 글의 분석 기록을 잠그고 읽는다 → SELECT ... FROM food_analyses WHERE post_id = ? FOR UPDATE
@@ -66,12 +74,17 @@ public interface FoodAnalysisRepository extends JpaRepository<FoodAnalysis,Long>
 
     // 직접 적기 한 번을 차지한다: 아직 쓰지 않았고 아직 확정하지 않은 글일 때만 부른 시각을 적는다.
     // AI를 부르기 "전에" 실행한다 → 같은 요청이 동시에 둘 와도 AI는 한 번만 불린다.
+    // 부른 횟수를 하나 올리고 마지막으로 부른 시각도 적는다 (JM-150, 하루 분석 횟수는 이것으로 센다. 돌려줘도 줄이지 않는다)
     @Transactional
     @Modifying(clearAutomatically = true)
-    @Query("update FoodAnalysis a set a.typedCalledAt = :now where a.postId = :postId and a.typedCalledAt is null and a.confirmedAt is null")
+    @Query("""
+            update FoodAnalysis a set a.typedCalledAt = :now, a.typedAttempts = a.typedAttempts + 1, a.typedTriedAt = :now
+            where a.postId = :postId and a.typedCalledAt is null and a.confirmedAt is null
+            """)
     int claimTyped(@Param("postId") Long postId , @Param("now") Instant now);
 
-    // 차지한 한 번을 돌려준다: AI에게서 답을 받지 못했을 때 (연결 실패, AI 서버 오류). 분석이 이루어지지 않았으므로 다시 적어 볼 수 있다.
+    // 차지한 한 번을 돌려준다: AI에게서 답을 받지 못했을 때 (연결 실패, 시간 초과, AI 서버 오류). 글쓴이는 다시 적어 볼 수 있다.
+    // 부른 횟수와 시각(typedAttempts, typedTriedAt)은 그대로 둔다: 답이 없던 호출도 하루 분석 횟수에는 센다 (JM-150)
     @Transactional
     @Modifying(clearAutomatically = true)
     @Query("update FoodAnalysis a set a.typedCalledAt = null where a.postId = :postId and a.confirmedAt is null")

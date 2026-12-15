@@ -24,6 +24,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.data.domain.Sort;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.TestPropertySource;
@@ -78,6 +79,10 @@ class PostConfirmTest {
 
     @Autowired
     private FoodAnalysisRepository foodAnalysisRepository;
+
+    // 횟수 칸이 생기기 전의 글을 흉내 낼 때만 쓴다 (JM-150)
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Autowired
     private JsonMapper jsonMapper;
@@ -154,6 +159,9 @@ class PostConfirmTest {
         assertThat(analysisOf(post).isTypedUsed()).isFalse();
         assertThat(foodAnalysisRepository.claimTyped(id , Instant.now())).isEqualTo(1);
         assertThat(foodAnalysisRepository.recordTypedCall(id , 1500 , 40 , 2100)).isEqualTo(1);
+        // 부른 횟수는 차지할 때마다 오르고, 돌려줘도 줄지 않는다. 차지하지 못한 두 번째는 세지 않는다 (JM-150)
+        assertThat(analysisOf(post).getTypedAttempts()).isEqualTo(2);
+        assertThat(analysisOf(post).getTypedTriedAt()).isNotNull();
 
         // 확정: 처음에만 쓰인다. 두 번째는 0이 돌아오고 값은 그대로다.
         BigDecimal zero = new BigDecimal("0.0");
@@ -170,6 +178,38 @@ class PostConfirmTest {
         // 확정한 뒤에는 직접 적기를 돌려주거나 다시 차지할 수 없다
         assertThat(foodAnalysisRepository.releaseTyped(id)).isZero();
         assertThat(foodAnalysisRepository.claimTyped(id , Instant.now())).isZero();
+        assertThat(analysisOf(post).getTypedAttempts()).isEqualTo(2);
+    }
+
+    @Test
+    void 하루_분석_횟수의_직접_적기는_돌려준_호출까지_부른_횟수로_센다() throws Exception{
+        // 다른 글의 기록과 섞이지 않게 먼 뒷날에 부른 것처럼 적는다
+        Instant later = Instant.parse("2100-01-01T00:00:00Z");
+        Long tried = uploadAndAnalyze(ONE_FOOD).getId();
+        // 두 번은 답을 받지 못해 돌려주고, 세 번째에 답을 받았다
+        foodAnalysisRepository.claimTyped(tried , later);
+        foodAnalysisRepository.releaseTyped(tried);
+        foodAnalysisRepository.claimTyped(tried , later.plusSeconds(60));
+        foodAnalysisRepository.releaseTyped(tried);
+        foodAnalysisRepository.claimTyped(tried , later.plusSeconds(120));
+
+        // 두 번 모두 답을 받지 못해 돌려준 글: 부른 시각(typedCalledAt)은 비었지만 두 번 다 센다
+        Long released = uploadAndAnalyze(ONE_FOOD).getId();
+        foodAnalysisRepository.claimTyped(released , later);
+        foodAnalysisRepository.releaseTyped(released);
+        foodAnalysisRepository.claimTyped(released , later.plusSeconds(60));
+        foodAnalysisRepository.releaseTyped(released);
+        assertThat(foodAnalysisRepository.findById(released).orElseThrow().getTypedCalledAt()).isNull();
+
+        // 횟수 칸이 생기기 전에 부른 글: 부른 시각만 있고 횟수는 0이다 → 예전처럼 하나로 센다
+        Long old = uploadAndAnalyze(ONE_FOOD).getId();
+        foodAnalysisRepository.claimTyped(old , later);
+        jdbcTemplate.update("UPDATE food_analyses SET typed_attempts = 0, typed_tried_at = NULL WHERE post_id = ?" , old);
+
+        // 3 + 2 + 1
+        assertThat(foodAnalysisRepository.sumTypedAttemptsSince(later)).isEqualTo(6);
+        // 마지막으로 부른 시각보다 뒤부터 세면 들지 않는다
+        assertThat(foodAnalysisRepository.sumTypedAttemptsSince(later.plusSeconds(3600))).isZero();
     }
 
     // ---- 후보에 없어서 이름을 직접 적기 ----
@@ -327,6 +367,8 @@ class PostConfirmTest {
         // 분석이 이루어지지 않았으므로 직접 적기는 아직 쓰지 않은 것이다
         assertThat(analysisOf(post).isTypedUsed()).isFalse();
         assertThat(viewOf(url).typedAllowed()).isTrue();
+        // 그래도 AI를 부른 것이라 부른 횟수에는 든다 (JM-150, 하루 분석 횟수는 이것으로 센다)
+        assertThat(analysisOf(post).getTypedAttempts()).isEqualTo(1);
 
         mockMvc.perform(post(url + "/confirm").session(uploader)
                 .param("pick" , "typed" , "0")
@@ -336,6 +378,32 @@ class PostConfirmTest {
 
         // 마라샹궈 100g당 150kcal × 300g = 450, 공기밥 310.8
         assertThat(analysisOf(post).getConfirmedTotalKcal()).isEqualByComparingTo("760.8");
+        verify(foodAnalyzer , times(2)).estimateTyped(any() , any());
+        assertThat(analysisOf(post).getTypedAttempts()).isEqualTo(2);
+    }
+
+    @Test
+    void 시간_초과로_답을_받지_못한_직접_적기도_부른_횟수에_들고_글쓴이는_다시_적을_수_있다() throws Exception{
+        Post post = uploadAndAnalyze(ONE_FOOD);
+        String url = "/posts/" + post.getId();
+        // 시간 초과와 연결 실패는 둘 다 NETWORK다 (GeminiFoodAnalyzer). 두 번 그렇게 끝난다
+        when(foodAnalyzer.estimateTyped(any() , eq(List.of("마라샹궈"))))
+                .thenThrow(new FoodAnalysisException("NETWORK"))
+                .thenThrow(new FoodAnalysisException("NETWORK"));
+
+        for(int i = 0; i < 2; i++){
+            mockMvc.perform(post(url + "/confirm").session(uploader)
+                    .param("pick" , "typed")
+                    .param("amount" , "300")
+                    .param("name" , "마라샹궈"))
+                    .andExpect(redirectedUrl(url + "#analysis-confirm"))
+                    .andExpect(flash().attribute("confirmError" , ErrorCode.TYPED_AI_UNAVAILABLE.getMessage()));
+        }
+
+        FoodAnalysis saved = analysisOf(post);
+        assertThat(saved.isTypedUsed()).isFalse();
+        assertThat(viewOf(url).typedAllowed()).isTrue();
+        assertThat(saved.getTypedAttempts()).isEqualTo(2);
         verify(foodAnalyzer , times(2)).estimateTyped(any() , any());
     }
 
