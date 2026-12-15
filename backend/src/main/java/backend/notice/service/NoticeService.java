@@ -68,9 +68,9 @@ public class NoticeService {
     @Transactional
     public NoticeDetail getDetail(long id , String userAgent){
         Notice notice = catalog.find(id).orElseThrow(() -> new BusinessException(ErrorCode.NOTICE_NOT_FOUND));
-        if(Visitors.isPerson(userAgent) && noticeViewRepository.increment(id) == 0){
-            // 처음 열린 공지: 행이 없어서 UPDATE가 0건 → 1로 새로 만든다
-            noticeViewRepository.save(new NoticeView(id , 1));
+        if(Visitors.isPerson(userAgent)){
+            // 처음 열린 공지면 줄을 1로 만들고, 있으면 1 올린다 (SQL 한 문장, JM-153)
+            noticeViewRepository.increment(id);
         }
         long views = noticeViewRepository.findById(id).map(NoticeView::getViewCount).orElse(0L);
         return new NoticeDetail(notice.id() , notice.category() , notice.title() , notice.date().format(DATE) , views ,

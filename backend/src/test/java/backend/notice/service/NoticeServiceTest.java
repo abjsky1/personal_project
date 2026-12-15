@@ -95,6 +95,22 @@ class NoticeServiceTest {
         assertThat(page.nav().page()).isEqualTo(1);
     }
 
+    // 상세: 사람이 열면 조회수 올리기 한 문장만 보낸다 (줄이 없으면 DB가 1로 만든다, JM-153). 봇은 올리지 않는다
+    @Test
+    void 사람이_연_상세는_조회수를_한_문장으로_올리고_봇은_올리지_않는다(){
+        notices(5 , 5L);
+        when(views.findById(5L)).thenReturn(Optional.of(new NoticeView(5L , 1)));
+
+        service.getDetail(5 , "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15");
+
+        verify(views , times(1)).increment(5L);
+        // 예전의 "0줄이면 새로 저장"은 없다 (두 단계가 교착의 원인이었다)
+        verify(views , never()).save(any());
+
+        service.getDetail(5 , "Mozilla/5.0 (compatible; Googlebot/2.1)");
+        verify(views , times(1)).increment(anyLong());
+    }
+
     // ---- 앱 (JM-134) ----
 
     @Test
