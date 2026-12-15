@@ -35,12 +35,17 @@ public record AppComp(Long id , Map<String,String> form , Check check) {
 
     // form: 칸의 값 (BodyCompForm.from) / checked: 맞춰 본 결과
     public static AppComp of(Long id , BodyCompForm form , BodyCompCheck.Result checked){
+        return new AppComp(id , formOf(form) , Check.of(checked));
+    }
+
+    // 칸 이름 → 칸의 글자 (FIELDS의 차례. 앱의 결과지 확인도 쓴다, JM-149)
+    public static Map<String,String> formOf(BodyCompForm form){
         // BeanWrapper: 이름으로 칸의 값을 읽는다 (getWeightKg 등을 칸마다 부르는 것과 같다)
         BeanWrapper wrapper = new BeanWrapperImpl(form);
         Map<String,String> values = new LinkedHashMap<>();
         for(String field : FIELDS){
             values.put(field , (String) wrapper.getPropertyValue(field));
         }
-        return new AppComp(id , values , Check.of(checked));
+        return values;
     }
 }

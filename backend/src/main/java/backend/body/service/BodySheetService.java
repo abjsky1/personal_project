@@ -94,7 +94,7 @@ public class BodySheetService {
     @Value("${app.body-sheet.daily-limit}")
     private int dailyLimit;
 
-    // 사진을 읽는다. 사진은 어디에도 저장하지 않는다
+    // 사진을 읽는다. 사진은 DB에도 사진 폴더에도 두지 않는다 (받는 동안 Tomcat이 쓴 임시 파일은 요청이 끝나면 지워진다)
     public Outcome read(Long memberId , Photo photo){
         if(!reading.tryAcquire()){
             log.info("Body sheet read skipped: memberId={}, reason=BUSY" , memberId);

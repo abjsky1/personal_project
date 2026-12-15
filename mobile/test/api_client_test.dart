@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:jjikmuk/api_client.dart';
 import 'package:jjikmuk/feed_query.dart';
+import 'package:jjikmuk/login_session.dart';
 import 'package:jjikmuk/models.dart';
 
 import 'fake_server.dart';
@@ -777,6 +778,170 @@ void main() {
           ),
         ),
       );
+    },
+  );
+
+  test('결과지 사진 읽기: 업로드 모양의 photo로 가린 사진을 보내고, 확인 화면의 값을 읽는다 (JM-149)', () async {
+    final server = FakeServer();
+    final api = ApiClient(
+      baseUrl: 'https://test',
+      client: server.client(),
+      session: LoginSession(
+        user: LoginUser(token: 'a' * 64, nickname: '회원시험'),
+      ),
+    );
+    server.answerJson(
+      'POST /api/me/body/sheet/read',
+      appSheetJson(
+        fieldErrors: [
+          {
+            'field': 'bmrKcal',
+            'message': '기초대사량은 500 ~ 5,000 kcal 사이로, 정수로 적어 주세요.',
+          },
+        ],
+        check: null,
+        sheet: sheetInfoJson(heightCm: null, importable: 0, history: []),
+      ),
+    );
+    final jpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0x00, 0x80, 0xFE]);
+    final sheet = await api.readSheet(jpeg);
+
+    final sent = server.requests.single;
+    expect(sent.headers['authorization'], 'Bearer ${'a' * 64}');
+    final parts = multipartParts(sent);
+    expect(parts.keys, ['photo']);
+    expect(parts['photo']!.headers, contains('filename="sheet.jpg"'));
+    expect(parts['photo']!.bytes, jpeg);
+    // 읽은 값: 칸 (읽지 못한 칸은 null), 처음부터 검사한 칸의 문구, 칸 검사에 걸려 맞춰 보지 않았다 (check가 null)
+    expect(sheet.form['inbodyScore'], '71');
+    expect(sheet.form.containsKey('waistCm'), isTrue);
+    expect(sheet.form['waistCm'], isNull);
+    expect(sheet.fieldErrors, {
+      'bmrKcal': ['기초대사량은 500 ~ 5,000 kcal 사이로, 정수로 적어 주세요.'],
+    });
+    expect(sheet.check, isNull);
+    expect(sheet.info.token, hasLength(64));
+    expect(sheet.info.read, 15);
+    expect(sheet.info.heightCm, isNull);
+    expect(sheet.info.history, isEmpty);
+    expect(sheet.info.importable, 0);
+    expect(sheet.info.hasComps, isFalse);
+
+    // 신체변화의 줄: 날짜, 값, 가져올 수 있는지, 까닭
+    server.answerJson('POST /api/me/body/sheet/read', appSheetJson());
+    final full = await api.readSheet(jpeg);
+    expect(full.check!.mismatches, isEmpty);
+    expect(full.info.history.map((row) => row.note), ['지금 측정', null, null]);
+    expect(full.info.history.map((row) => row.importable), [false, true, true]);
+    expect(full.info.history[1].when, '2026년 10월 27일 00:04');
+    expect(full.info.history[1].values, '체중 68.5 kg, 골격근량 30.5 kg, 체지방률 21.0%');
+  });
+
+  test('결과지 사진 읽기의 오류: 서버의 이름과 문구, 끝난 로그인은 휴대폰의 로그인도 지운다 (JM-149)', () async {
+    final server = FakeServer();
+    final session = LoginSession(
+      user: LoginUser(token: 'a' * 64, nickname: '회원시험'),
+    );
+    final api = ApiClient(
+      baseUrl: 'https://test',
+      client: server.client(),
+      session: session,
+    );
+    final jpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF]);
+    server.answerJson('POST /api/me/body/sheet/read', {
+      'code': 'BODY_SHEET_NOT_SHEET',
+      'message': '체성분 결과지를 찾지 못했어요. 결과지 전체가 잘 보이게 다시 찍어 주세요.',
+      'traceId': 't1',
+    }, status: 400);
+    await expectLater(
+      api.readSheet(jpeg),
+      throwsA(
+        isA<ApiException>()
+            .having((error) => error.statusCode, 'statusCode', 400)
+            .having((error) => error.code, 'code', 'BODY_SHEET_NOT_SHEET'),
+      ),
+    );
+    expect(session.token, 'a' * 64);
+
+    server.answerJson('POST /api/me/body/sheet/read', {
+      'code': 'LOGIN_EXPIRED',
+      'message': loginEndedText,
+      'traceId': 't2',
+    }, status: 401);
+    await expectLater(api.readSheet(jpeg), throwsA(isA<ApiException>()));
+    expect(session.token, isNull);
+    // 로그아웃한 뒤에는 보내지 않고 같은 오류
+    await expectLater(
+      api.readSheet(jpeg),
+      throwsA(
+        isA<ApiException>().having(
+          (error) => error.code,
+          'code',
+          'LOGIN_EXPIRED',
+        ),
+      ),
+    );
+    expect(server.received, hasLength(2));
+  });
+
+  test(
+    '결과지 확인의 저장: 칸과 읽은 값의 열쇠, 지난 측정, 동의, 이대로 저장을 JSON으로 보내고 몸을 읽는다 (JM-149)',
+    () async {
+      final server = FakeServer();
+      final api = ApiClient(
+        baseUrl: 'https://test',
+        client: server.client(),
+        session: LoginSession(
+          user: LoginUser(token: 'a' * 64, nickname: '회원시험'),
+        ),
+      );
+      server.answerJson(
+        'POST /api/me/body/sheet/save',
+        myBodyJson(
+          hasComps: true,
+          compHint: null,
+          comps: [compRowJson(source: '결과지 사진')],
+          compNotice: '체성분 측정을 저장했어요. 지난 측정 2개도 가져왔어요.',
+        ),
+      );
+      final body = await api.saveSheet(
+        'c' * 64,
+        {
+          'measuredDate': '2026-11-19',
+          'measuredTime': null,
+          'weightKg': '68.0',
+        },
+        history: true,
+        consent: true,
+        accept: false,
+      );
+      expect(body.compNotice, '체성분 측정을 저장했어요. 지난 측정 2개도 가져왔어요.');
+      final sent = server.requests.single;
+      expect(sent.headers['authorization'], 'Bearer ${'a' * 64}');
+      expect(sent.headers['content-type'], startsWith('application/json'));
+      expect(jsonDecode(sent.body), {
+        'measuredDate': '2026-11-19',
+        'measuredTime': null,
+        'weightKg': '68.0',
+        'read': 'c' * 64,
+        'history': true,
+        'consent': true,
+        'accept': false,
+      });
+
+      // 읽은 값이 사라졌으면 열쇠 없이 (null)
+      await api.saveSheet(
+        null,
+        {'measuredDate': '2026-11-19'},
+        history: false,
+        consent: false,
+        accept: true,
+      );
+      final again =
+          jsonDecode(server.requests.last.body) as Map<String, dynamic>;
+      expect(again['read'], isNull);
+      expect(again.containsKey('read'), isTrue);
+      expect(again['accept'], isTrue);
     },
   );
 }

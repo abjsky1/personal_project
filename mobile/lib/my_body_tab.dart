@@ -4,9 +4,9 @@ import 'api_client.dart';
 import 'comment_forms.dart';
 import 'common_widgets.dart';
 import 'comp_form_page.dart';
+import 'comp_sheet_page.dart';
 import 'formats.dart';
 import 'models.dart';
-import 'my_page.dart';
 import 'my_posts_tab.dart';
 import 'styles.dart';
 
@@ -16,7 +16,7 @@ import 'styles.dart';
 // 권장량 상자의 문장(칼로리 아래 두 줄, 어떻게 구했는지, 목표의 문구, 체성분 기준 줄)은 서버가 웹과 같은 글자로 보내고, 앱은 받은 그대로 그린다
 // 칸 검사(모든 칸이 빈 폼, 칸마다의 값, 처음 저장의 동의)도 서버가 웹과 같은 규칙으로 하고, 앱은 서버가 준 문구를 그 칸 아래에 보여 준다
 // 체성분 (JM-147): 웹의 몸 탭 아래쪽과 같은 변화 그래프, 측정 목록, 모두 지우기. [직접 입력]과 측정 줄은 체성분 화면(CompFormPage)을 연다
-// 결과지 사진으로 넣기는 아직 웹에만 있어 앱 안의 브라우저로 웹의 화면을 연다 (닫고 돌아오면 조용히 다시 받는다)
+// [결과지 사진으로 넣기]는 결과지 사진 화면(CompSheetPage, JM-149)을 연다. 전에는 앱 안의 브라우저로 웹의 화면을 열었다
 // 저장하거나 지우면 서버가 돌려준 몸으로 상자와 칸을 다시 그리고, 알림이 보이게 화면을 움직인다 (웹은 저장한 뒤 화면을 처음부터 다시 연다)
 class MyBodyTab extends StatefulWidget {
   const MyBodyTab({super.key, required this.api, required this.active});
@@ -76,9 +76,6 @@ class _MyBodyTabState extends State<MyBodyTab>
   bool _confirmAll = false;
   bool _deletingAll = false;
   String? _deleteAllFailure;
-  // 결과지 사진으로 넣는 웹 화면을 열었는지. 그 화면을 닫고 앱으로 돌아오면 한 번 조용히 다시 받는다 (웹에서 넣은 측정이 보이게)
-  bool _reloadOnResume = false;
-  late final AppLifecycleListener _lifecycle;
 
   // 문구를 보일 칸의 이름, 위에서부터 (서버의 BodyForm.check와 같은 차례. 폼 전체의 문구는 폼 맨 위, 동의는 [저장] 바로 위)
   static const List<String> _shownFields = [
@@ -100,7 +97,6 @@ class _MyBodyTabState extends State<MyBodyTab>
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onResume: _resumed);
     _load(pull: false);
   }
 
@@ -119,7 +115,6 @@ class _MyBodyTabState extends State<MyBodyTab>
     _birthYear.dispose();
     _height.dispose();
     _weight.dispose();
-    _lifecycle.dispose();
     super.dispose();
   }
 
@@ -375,46 +370,32 @@ class _MyBodyTabState extends State<MyBodyTab>
     });
   }
 
-  // [결과지 사진으로 넣기]: 사진을 가리고 AI가 읽는 화면은 아직 웹에만 있어, 앱 안의 브라우저로 웹의 화면을 연다
-  // 닫고 돌아오면 한 번 조용히 다시 받는다 (_resumed)
-  // 열지 못했다는 답(false)이어도 다시 받기는 남겨 둔다 (JM-147 PR 전 검토): 아이폰의 사파리 보기는 첫 화면을 다 받기 전에 닫거나
-  // 첫 화면을 받지 못해도(인터넷이 꺼짐) false다. 받지 못한 때는 사파리가 열린 채로 남아, 그 안에서 다시 불러 저장할 수 있다.
-  // 한 번 더 조용히 받는 것은 값이 싸다
-  Future<void> _openPhoto() async {
-    _reloadOnResume = true;
-    final opened = await openWebPage(
-      widget.api.webPage('/me/body/compositions/photo'),
-    );
-    if (!opened && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('웹 화면을 열지 못했어요.')));
-    }
-  }
-
-  // 앱이 다시 앞에 왔을 때 (앱 안의 브라우저를 닫았을 때도). 결과지 사진의 웹 화면을 열었었으면 한 번 조용히 다시 받는다
-  // 저장하거나 지우는 중이면 받지 않는다 (그 답이 곧 상자와 목록을 바꾼다)
-  void _resumed() {
-    if (_reloadOnResume && _body != null && !_busy) {
-      _reloadOnResume = false;
-      _load(pull: false);
-    }
-  }
-
   // [직접 입력]이나 측정 줄: 체성분 화면을 연다 (id가 null이면 넣기, 아니면 그 측정의 고치기)
+  Future<void> _openComp({int? id}) {
+    return _openPage(
+      (body) =>
+          CompFormPage(api: widget.api, hasComps: body.hasComps, compId: id),
+    );
+  }
+
+  // [결과지 사진으로 넣기]: 결과지 사진 화면을 연다 (JM-149). 사진을 가리고 읽은 값을 확인해 저장하면 받은 몸을 들고 돌아온다
+  Future<void> _openSheet() {
+    return _openPage(
+      (body) => CompSheetPage(api: widget.api, hasComps: body.hasComps),
+    );
+  }
+
+  // 체성분 화면이나 결과지 사진 화면을 연다
   // 저장하거나 지우고 돌아오면 서버가 돌려준 몸을 그리고 체성분의 알림이 보이게 화면을 움직인다
   // 그냥 돌아오면(뒤로) 조용히 다시 받는다 (그사이 다른 곳에서 바뀌었거나, 답을 받지 못해 저장됐는지 모를 때도 목록이 맞게)
-  Future<void> _openComp({int? id}) async {
+  Future<void> _openPage(Widget Function(MyBody body) page) async {
     final body = _body;
     if (body == null || _busy) {
       return;
     }
     FocusScope.of(context).unfocus();
-    final changed = await Navigator.of(context).push<MyBody>(
-      MaterialPageRoute(
-        builder: (context) =>
-            CompFormPage(api: widget.api, hasComps: body.hasComps, compId: id),
-      ),
-    );
+    final changed = await Navigator.of(context)
+        .push<MyBody>(MaterialPageRoute(builder: (context) => page(body)));
     if (!mounted) {
       return;
     }
@@ -900,7 +881,10 @@ class _MyBodyTabState extends State<MyBodyTab>
             spacing: 8,
             runSpacing: 8,
             children: [
-              GreenButton(text: '결과지 사진으로 넣기', onPressed: _openPhoto),
+              GreenButton(
+                text: '결과지 사진으로 넣기',
+                onPressed: _busy ? null : _openSheet,
+              ),
               PlainButton(
                 text: '직접 입력',
                 onPressed: _busy ? null : () => _openComp(),

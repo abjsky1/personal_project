@@ -1663,6 +1663,114 @@ class CompMismatch {
   }
 }
 
+// 결과지 사진을 읽은 답 (JM-149, 서버의 AppSheet). 웹의 결과지 확인 화면(body-composition.jsp의 sheet)에 보이는 값과 같다
+// form: 칸 이름 → AI가 읽은 값 (읽지 못한 칸은 null. CompDetail.form과 같은 모양이고, 검사일과 시각, 기종도 든다)
+// fieldErrors: 읽은 값을 처음부터 검사한 칸의 문구 (AI가 칸의 범위를 넘는 값을 읽었을 때. 칸 이름 → 문구들)
+// check: 칸을 채우고 맞춰 본 결과 (칸 검사에 걸렸으면 null) / info: 결과지에서 온 것 (열쇠, 읽은 칸 수, 신장, 신체변화)
+class AppSheet {
+  AppSheet({
+    required this.form,
+    required this.fieldErrors,
+    required this.check,
+    required this.info,
+  });
+
+  final Map<String, String?> form;
+  final Map<String, List<String>> fieldErrors;
+  final CompCheck? check;
+  final SheetInfo info;
+
+  factory AppSheet.fromJson(Map<String, dynamic> json) {
+    final check = json['check'];
+    return AppSheet(
+      form: (json['form'] as Map<String, dynamic>).map(
+        (name, value) => MapEntry(name, value as String?),
+      ),
+      fieldErrors: fieldErrorsOf(json['fieldErrors']),
+      check: check is Map<String, dynamic> ? CompCheck.fromJson(check) : null,
+      info: SheetInfo.fromJson(json['sheet'] as Map<String, dynamic>),
+    );
+  }
+}
+
+// 결과지에서 온 것 (JM-149, 서버의 AppSheet.Info). 저장하지 못한 답(400)에도 다시 구해 온다
+// token: 읽은 값의 열쇠 (저장할 때 보낸다. 읽은 지 오래되어 지웠으면 null: 사진과 신체변화를 빼고 칸만 저장한다)
+// read: AI가 읽은 숫자 칸 수 / heightCm: 결과지의 신장 ("173.4". 읽지 못했으면 null)
+// history: 결과지의 신체변화 줄들 / importable: 그 가운데 가져올 수 있는 줄 수
+// hasComps: 이 회원의 측정이 이미 있는지 (없으면 처음 넣는 것이라 동의 칸을 보인다)
+class SheetInfo {
+  SheetInfo({
+    required this.token,
+    required this.read,
+    required this.heightCm,
+    required this.history,
+    required this.importable,
+    required this.hasComps,
+  });
+
+  final String? token;
+  final int read;
+  final String? heightCm;
+  final List<SheetHistoryRow> history;
+  final int importable;
+  final bool hasComps;
+
+  factory SheetInfo.fromJson(Map<String, dynamic> json) {
+    return SheetInfo(
+      token: json['token'] as String?,
+      read: (json['read'] as num).toInt(),
+      heightCm: json['heightCm'] as String?,
+      history: (json['history'] as List<dynamic>)
+          .map((one) => SheetHistoryRow.fromJson(one as Map<String, dynamic>))
+          .toList(),
+      importable: (json['importable'] as num).toInt(),
+      hasComps: json['hasComps'] as bool,
+    );
+  }
+}
+
+// 결과지의 신체변화 줄 하나 (서버의 AppSheet.History, 웹의 "어떤 측정인지 보기" 목록의 한 줄)
+// when: "2026년 10월 27일 00:04" / values: "체중 68.5 kg, 골격근량 30.5 kg, 체지방률 21.0%"
+// importable: 가져올 수 있는 줄인지 / note: 가져오지 않는 까닭 ("지금 측정", "이미 있는 날" 등. 없으면 null)
+class SheetHistoryRow {
+  SheetHistoryRow({
+    required this.when,
+    required this.values,
+    required this.importable,
+    required this.note,
+  });
+
+  final String when;
+  final String values;
+  final bool importable;
+  final String? note;
+
+  factory SheetHistoryRow.fromJson(Map<String, dynamic> json) {
+    return SheetHistoryRow(
+      when: json['when'] as String,
+      values: json['values'] as String,
+      importable: json['importable'] as bool,
+      note: json['note'] as String?,
+    );
+  }
+}
+
+// 서버의 칸 문구들 [{"field": "nickname", "message": "..."}, ...]를 "칸 이름 → 문구들"로 묶는다 (한 칸에 문구가 둘일 수 있다)
+// 오류 답(ApiException)과 결과지를 읽은 답(AppSheet, JM-149)이 같이 쓴다. 모양이 다른 것은 건너뛴다
+Map<String, List<String>> fieldErrorsOf(Object? list) {
+  final grouped = <String, List<String>>{};
+  if (list is! List) {
+    return grouped;
+  }
+  for (final item in list) {
+    if (item is Map && item['field'] is String && item['message'] is String) {
+      grouped.putIfAbsent(item['field'] as String, () => []);
+      grouped[item['field'] as String]!.add(item['message'] as String);
+    }
+  }
+  return grouped;
+}
+
 // 글자 목록 (JSON의 배열)
 List<String> _strings(Object? list) {
   return (list as List<dynamic>).map((item) => item as String).toList();

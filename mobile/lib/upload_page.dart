@@ -521,7 +521,7 @@ class _UploadPageState extends State<UploadPage> {
         Row(
           children: [
             Expanded(
-              child: _PickButton(
+              child: PhotoPickButton(
                 icon: Icons.photo_camera_outlined,
                 text: '사진 찍기',
                 onPressed: enabled ? () => _pick(PhotoSource.camera) : null,
@@ -529,7 +529,7 @@ class _UploadPageState extends State<UploadPage> {
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: _PickButton(
+              child: PhotoPickButton(
                 icon: Icons.photo_library_outlined,
                 text: '앨범에서 고르기',
                 onPressed: enabled ? () => _pick(PhotoSource.gallery) : null,
@@ -640,40 +640,6 @@ class _PickedPreview extends StatelessWidget {
                 const AspectRatio(aspectRatio: 4 / 3),
           ),
         ),
-      ),
-    );
-  }
-}
-
-// [사진 찍기], [앨범에서 고르기]: 초록 테두리와 글자, 높이 48 (누르는 자리의 기준)
-// 누를 수 없을 때(보내는 동안)는 글자처럼 테두리도 흐리게 한다. 초록 테두리가 남으면 눌리는 단추로 보인다
-class _PickButton extends StatelessWidget {
-  const _PickButton({
-    required this.icon,
-    required this.text,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String text;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = onPressed != null;
-    return OutlinedButton.icon(
-      onPressed: onPressed,
-      icon: Icon(icon, size: 20),
-      label: Text(text),
-      style: OutlinedButton.styleFrom(
-        foregroundColor: AppColors.green,
-        side: BorderSide(
-          color: enabled ? AppColors.green : AppColors.disabledLine,
-        ),
-        minimumSize: const Size(0, 48),
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        textStyle: const TextStyle(fontSize: 15),
       ),
     );
   }

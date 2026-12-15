@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:image/image.dart' as img;
 import 'package:jjikmuk/api_client.dart';
 import 'package:jjikmuk/comment_forms.dart';
 import 'package:jjikmuk/comp_form_page.dart';
@@ -1067,4 +1070,720 @@ void main() {
       );
     },
   );
+
+  // ---- 결과지 확인 (JM-149): 결과지 사진 화면이 AI로 읽은 값을 확인하는 화면 ----
+
+  const sheetSaveKey = 'POST /api/me/body/sheet/save';
+  const consentMessage = '체성분을 저장하려면 동의가 필요해요.';
+  const consentText = '체성분 측정값을 내 기록과 체성분 기준 하루 칼로리를 계산하는 데 쓰는 것에 동의해요. (필수)';
+  const expiredHint = '읽은 지 오래되어 사진과 신체변화는 지웠어요. 칸은 그대로 저장할 수 있어요.';
+
+  // 가린 결과지 사진의 모양을 한 작은 PNG (크게 보기 창이 그린다)
+  Uint8List sheetPng() {
+    final image = img.Image(width: 30, height: 40);
+    img.fill(image, color: img.ColorRgb8(255, 255, 255));
+    return Uint8List.fromList(img.encodePng(image));
+  }
+
+  // 결과지 확인 화면을 띄운다 (결과지 사진 화면이 여는 것과 같다). 돌아갈 때 들고 간 몸을 popped에 적는다
+  Future<List<MyBody?>> showSheet(
+    WidgetTester tester,
+    ApiClient api, {
+    Map<String, dynamic>? sheet,
+    Uint8List? photo,
+  }) async {
+    tester.view.physicalSize = const Size(800, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final popped = <MyBody?>[];
+    final read = AppSheet.fromJson(sheet ?? appSheetJson());
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        supportedLocales: const [Locale('ko')],
+        locale: const Locale('ko'),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                popped.add(
+                  await Navigator.of(context).push<MyBody>(
+                    MaterialPageRoute(
+                      builder: (context) => CompFormPage(
+                        api: api,
+                        hasComps: read.info.hasComps,
+                        sheet: read,
+                        sheetPhoto: photo,
+                      ),
+                    ),
+                  ),
+                );
+              },
+              child: const Text('열기'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('열기'));
+    await tester.pumpAndSettle();
+    return popped;
+  }
+
+  test(
+    '결과지 확인의 묶음은 체성분의 모든 칸을 한 번씩 담는다 (웹의 body-composition.jsp와 같은 묶음과 차례)',
+    () {
+      expect(compSheetGroups.map((group) => group.$1), [
+        '몸무게',
+        '근육',
+        '지방',
+        '몸속 물과 무기질',
+        '에너지와 점수',
+      ]);
+      final names = [for (final group in compSheetGroups) ...group.$2];
+      final specs = [
+        for (final spec in [
+          ...compBasicFields,
+          ...compResearchFields,
+          ...compMoreFields,
+        ])
+          spec.name,
+      ];
+      expect(names.toSet(), hasLength(names.length));
+      expect(names.toSet(), specs.toSet());
+    },
+  );
+
+  testWidgets(
+    '결과지 확인 (JM-149): 웹과 같은 차례의 안내, 묶음과 줄, 읽은 값, 신체변화, 동의의 안내, [확인하고 저장]',
+    (tester) async {
+      final (:server, :api) = loggedIn();
+      await showSheet(tester, api, photo: sheetPng());
+
+      expect(find.text('결과지 확인'), findsOneWidget);
+      const readHint =
+          'AI가 결과지에서 숫자 칸 15개를 읽어 뜻별로 묶었어요. 사진과 다른 칸만 고친 뒤 "확인하고 저장"을 눌러 주세요. 빈칸은 AI가 읽지 못한 칸이에요.';
+      expect(shownText(readHint), findsOneWidget);
+      expect(shownText('BMI는 결과지의 신장 173.4 cm로 맞춰 봐요.'), findsOneWidget);
+      expect(shownText(expiredHint), findsNothing);
+      expect(find.text('결과지 사진 보기'), findsOneWidget);
+      // 직접 입력 화면의 안내와 접는 묶음은 없다
+      expect(shownText('연구항목'), findsNothing);
+      expect(find.byType(CompFlagTag), findsNothing);
+
+      // 묶음의 제목과 줄의 이름이 위에서부터 웹과 같은 차례
+      final order = [
+        shownText(readHint),
+        shownText('측정'),
+        shownRich('기종'),
+        shownRich('검사일'),
+        shownRich('시각'),
+        shownText('몸무게'),
+        shownRich('체중'),
+        shownRich('BMI'),
+        shownText('근육'),
+        shownRich('골격근량'),
+        shownRich('제지방량'),
+        shownRich('단백질'),
+        shownText('지방'),
+        shownRich('체지방량'),
+        shownRich('체지방률'),
+        shownRich('내장지방레벨'),
+        shownRich('허리둘레'),
+        shownRich('복부지방률'),
+        shownText('몸속 물과 무기질'),
+        shownRich('체수분'),
+        shownRich('무기질'),
+        shownText('에너지와 점수'),
+        shownRich('기초대사량'),
+        shownRich('인바디점수'),
+        shownRich('위상각'),
+        shownText('결과지의 지난 측정 2개도 가져오기'),
+        shownText('어떤 측정인지 보기'),
+        shownText(consentText),
+        shownText(
+          '확인한 값은 찍먹 서버에만 저장해요. 결과지 사진은 칸을 읽는 데만 쓰고 저장하지 않아요. 몸 화면의 "체성분 모두 지우기"를 누르면 바로 지워져요 (동의를 거두는 것과 같아요).',
+        ),
+        find.widgetWithText(FilledButton, '확인하고 저장'),
+      ];
+      for (var i = 0; i < order.length; i++) {
+        expect(order[i], findsOneWidget, reason: '$i');
+        if (i > 0) {
+          expect(
+            topOf(tester, order[i]),
+            greaterThan(topOf(tester, order[i - 1])),
+            reason: '$i',
+          );
+        }
+      }
+      // 한 줄: 이름, 칸, 단위가 같은 높이에 왼쪽부터
+      final label = tester.getRect(shownRich('체중'));
+      final value = tester.getRect(fieldOf('체중 (kg)'));
+      final unit = tester.getRect(
+        find.descendant(of: find.byType(Row), matching: find.text('kg')).first,
+      );
+      expect(value.left, greaterThan(label.left));
+      expect(unit.left, greaterThan(value.right));
+      expect(value.width, 104);
+      expect((label.center.dy - value.center.dy).abs(), lessThan(4));
+
+      // 읽은 값 (읽지 못한 칸은 비어 있다), 검사일과 시각
+      expect(textOf(tester, '체중 (kg)'), '68.0');
+      expect(textOf(tester, '인바디점수 (점)'), '71');
+      expect(textOf(tester, '무기질 (kg)'), '3.66');
+      expect(textOf(tester, '허리둘레 (cm)'), '');
+      expect(textOf(tester, '기종'), 'InBody270S');
+      expect(find.text('2026. 11. 19.'), findsOneWidget);
+      expect(find.text('20:50'), findsOneWidget);
+      // 숫자 칸은 오른쪽에 붙이고 굵게 (웹의 .comp-row input)
+      expect(
+        tester.widget<CommentInputField>(fieldOf('체중 (kg)')).rowValue,
+        isTrue,
+      );
+      expect(tester.widget<CommentInputField>(fieldOf('기종')).rowValue, isFalse);
+
+      // 신체변화: 고르지 않은 채로, 어떤 측정인지는 접혀 있다
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.ancestor(
+                of: shownText('결과지의 지난 측정 2개도 가져오기'),
+                matching: find.byType(CheckboxListTile),
+              ),
+            )
+            .value,
+        isFalse,
+      );
+      const nowRow =
+          '2026년 11월 19일 20:50 체중 68.0 kg, 골격근량 30.8 kg, 체지방률 20.0% (지금 측정)';
+      const pastRow =
+          '2026년 10월 27일 00:04 체중 68.5 kg, 골격근량 30.5 kg, 체지방률 21.0%';
+      expect(shownRich(nowRow), findsNothing);
+      await tapShown(tester, shownText('어떤 측정인지 보기'));
+      expect(shownRich(nowRow), findsOneWidget);
+      expect(shownRich(pastRow), findsOneWidget);
+      expect(
+        shownRich('2026년 9월 1일 08:10 체중 69.0 kg, 골격근량 30.2 kg, 체지방률 22.0%'),
+        findsOneWidget,
+      );
+      // 가져오지 않는 줄(지금 측정)은 옅게
+      expect(
+        tester.widget<RichText>(shownRich(nowRow)).text.style!.color,
+        AppColors.hint,
+      );
+      expect(
+        tester.widget<RichText>(shownRich(pastRow)).text.style!.color,
+        AppColors.text,
+      );
+      await tapShown(tester, shownText('어떤 측정인지 보기'));
+      expect(shownRich(nowRow), findsNothing);
+      expect(find.widgetWithText(OutlinedButton, '이대로 저장'), findsNothing);
+      expect(server.received, isEmpty);
+    },
+  );
+
+  testWidgets('결과지 사진 보기: 가린 사진을 화면 가득 보이고, [닫기]나 아무 곳을 누르면 닫는다', (
+    tester,
+  ) async {
+    final (:server, :api) = loggedIn();
+    await showSheet(tester, api, photo: sheetPng());
+    final photo = find.bySemanticsLabel('회원번호를 가린 결과지 사진');
+    expect(photo, findsNothing);
+
+    await tapShown(tester, find.text('결과지 사진 보기'));
+    expect(photo, findsOneWidget);
+    await tapShown(tester, find.widgetWithText(OutlinedButton, '닫기'));
+    expect(photo, findsNothing);
+
+    await tapShown(tester, find.text('결과지 사진 보기'));
+    expect(photo, findsOneWidget);
+    await tester.tapAt(const Offset(400, 2900));
+    await tester.pumpAndSettle();
+    expect(photo, findsNothing);
+    expect(find.text('결과지 확인'), findsOneWidget);
+    expect(server.received, isEmpty);
+  });
+
+  testWidgets('사진을 받지 못한 확인 화면(사진 없음)에는 결과지 사진 보기가 없다', (tester) async {
+    final (:server, :api) = loggedIn();
+    await showSheet(tester, api);
+    expect(find.text('결과지 사진 보기'), findsNothing);
+    expect(find.text('결과지 확인'), findsOneWidget);
+    expect(server.received, isEmpty);
+  });
+
+  testWidgets(
+    '[확인하고 저장]: 읽은 값의 열쇠, 고른 지난 측정, 동의를 보낸다. 걸리면 서버가 다시 본 신체변화와 칸의 문구, 읽은 값이 사라졌으면 그 안내와 열쇠 없이',
+    (tester) async {
+      final (:server, :api) = loggedIn();
+      final popped = await showSheet(tester, api, photo: sheetPng());
+      final token = sheetInfoJson()['token'] as String;
+
+      // 지난 측정도 가져오기를 고르고 검사일을 바꿔 보낸다. 동의는 하지 않았다
+      await tapShown(tester, shownText('결과지의 지난 측정 2개도 가져오기'));
+      await tester.enterText(input('체중 (kg)'), '68.4');
+      server.answers[sheetSaveKey] = jsonResponse({
+        'code': 'INVALID_REQUEST',
+        'message': '요청 내용이 올바르지 않습니다.',
+        'traceId': 'test',
+        'fieldErrors': [
+          {'field': 'consent', 'message': consentMessage},
+        ],
+        'check': {'computed': <String, String>{}, 'mismatches': <Object>[]},
+        'sheet': sheetInfoJson(
+          importable: 1,
+          history: [
+            sheetHistoryJson(
+              '2026년 11월 19일 20:50',
+              '체중 68.0 kg, 골격근량 30.8 kg, 체지방률 20.0%',
+              importable: false,
+              note: '지금 측정',
+            ),
+            sheetHistoryJson(
+              '2026년 10월 27일 00:04',
+              '체중 68.5 kg, 골격근량 30.5 kg, 체지방률 21.0%',
+              importable: false,
+              note: '이미 있는 날',
+            ),
+            sheetHistoryJson(
+              '2026년 9월 1일 08:10',
+              '체중 69.0 kg, 골격근량 30.2 kg, 체지방률 22.0%',
+            ),
+          ],
+        ),
+      }, status: 400);
+      await tapShown(tester, find.widgetWithText(FilledButton, '확인하고 저장'));
+
+      final first = jsonDecode(lastRequest(server, sheetSaveKey).body);
+      expect(first['read'], token);
+      expect(first['history'], isTrue);
+      expect(first['consent'], isFalse);
+      expect(first['accept'], isFalse);
+      expect(first['weightKg'], '68.4');
+      expect(first['inbodyScore'], '71');
+      expect(first['waistCm'], '');
+      expect(first['measuredDate'], '2026-11-19');
+      expect(first['measuredTime'], '20:50');
+      expect(first['deviceModel'], 'InBody270S');
+      expect(popped, isEmpty);
+      // 동의 칸 아래의 문구, 서버가 다시 본 신체변화 (고른 것은 그대로)
+      expect(shownText(consentMessage), findsOneWidget);
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.ancestor(
+                of: shownText('결과지의 지난 측정 1개도 가져오기'),
+                matching: find.byType(CheckboxListTile),
+              ),
+            )
+            .value,
+        isTrue,
+      );
+      await tapShown(tester, shownText('어떤 측정인지 보기'));
+      expect(
+        shownRich(
+          '2026년 10월 27일 00:04 체중 68.5 kg, 골격근량 30.5 kg, 체지방률 21.0% (이미 있는 날)',
+        ),
+        findsOneWidget,
+      );
+
+      // 같은 검사일시의 측정이 있고 읽은 값도 사라졌다: 검사일 아래에 문구, 사라졌다는 안내, 사진 보기와 신체변화는 없다
+      const duplicate = '이 검사일시의 측정이 이미 있어요. 목록에서 그 측정을 고치거나, 검사 시각을 넣어 주세요.';
+      server.answers[sheetSaveKey] = jsonResponse({
+        'code': 'INVALID_REQUEST',
+        'message': '요청 내용이 올바르지 않습니다.',
+        'traceId': 'test',
+        'fieldErrors': [
+          {'field': 'measuredDate', 'message': duplicate},
+        ],
+        'check': null,
+        'sheet': sheetInfoJson(
+          token: null,
+          history: [],
+          importable: 0,
+          hasComps: true,
+        ),
+      }, status: 400);
+      await tapShown(tester, shownText(consentText));
+      await tapShown(tester, find.widgetWithText(FilledButton, '확인하고 저장'));
+      final second = jsonDecode(lastRequest(server, sheetSaveKey).body);
+      expect(second['read'], token);
+      expect(second['history'], isTrue);
+      expect(second['consent'], isTrue);
+      expect(shownText(duplicate), findsOneWidget);
+      expect(
+        topOf(tester, shownText(duplicate)),
+        greaterThan(topOf(tester, shownRich('시각'))),
+      );
+      expect(shownText(expiredHint), findsOneWidget);
+      expect(shownText('BMI는 결과지의 신장 173.4 cm로 맞춰 봐요.'), findsNothing);
+      expect(find.text('결과지 사진 보기'), findsNothing);
+      expect(shownText('어떤 측정인지 보기'), findsNothing);
+      expect(shownText(consentMessage), findsNothing);
+      // 서버가 측정이 있다고 다시 알려 주어 동의 칸도 사라졌다 (웹이 다시 그릴 때와 같다, PR 전 검토)
+      expect(shownText(consentText), findsNothing);
+      // 칸에 쓴 것은 그대로
+      expect(textOf(tester, '체중 (kg)'), '68.4');
+
+      // 시각을 지우고 다시: 열쇠 없이, 지난 측정 없이 보내고 받은 몸을 들고 돌아간다
+      server.answerJson(
+        sheetSaveKey,
+        myBodyJson(
+          hasComps: true,
+          compHint: null,
+          comps: [compRowJson(source: '결과지 사진')],
+          compNotice: '체성분 측정을 저장했어요. 읽은 지 오래되어 지난 측정은 가져오지 못했어요.',
+        ),
+      );
+      await tapShown(tester, find.byTooltip('검사 시각 지우기'));
+      await tapShown(tester, find.widgetWithText(FilledButton, '확인하고 저장'));
+      final third = jsonDecode(lastRequest(server, sheetSaveKey).body);
+      expect(third['read'], isNull);
+      expect(third['history'], isFalse);
+      // 동의 칸이 없어 동의는 보내지 않는다 (측정이 있으면 서버도 묻지 않는다)
+      expect(third['consent'], isFalse);
+      expect(third['measuredTime'], isNull);
+      expect(popped, hasLength(1));
+      expect(
+        popped.single!.compNotice,
+        '체성분 측정을 저장했어요. 읽은 지 오래되어 지난 측정은 가져오지 못했어요.',
+      );
+    },
+  );
+
+  testWidgets(
+    '읽은 값이 맞춰 보기에 걸렸으면 처음부터 노란 칸과 "확인", 상자, [이대로 저장]. 비워 둔 칸의 계산한 값과 읽은 칸의 문구는 그 줄 아래에',
+    (tester) async {
+      final (:server, :api) = loggedIn();
+      const bmrMessage = '기초대사량은 500 ~ 5,000 kcal 사이로, 정수로 적어 주세요.';
+      final popped = await showSheet(
+        tester,
+        api,
+        sheet: appSheetJson(
+          form: {...sheetFormA, 'bmi': null, 'bmrKcal': '15450'},
+          fieldErrors: [
+            {'field': 'bmrKcal', 'message': bmrMessage},
+          ],
+          check: {
+            'computed': {'bmi': '22.6'},
+            'mismatches': [
+              {
+                'no': 1,
+                'message': mismatch,
+                'fields': [
+                  'weightKg',
+                  'bodyFatKg',
+                  'totalBodyWaterL',
+                  'proteinKg',
+                  'mineralKg',
+                ],
+              },
+            ],
+          },
+          sheet: sheetInfoJson(history: [], importable: 0, hasComps: true),
+        ),
+      );
+
+      expect(shownText('결과지와 한 번 더 확인해 주세요'), findsOneWidget);
+      expect(shownText(mismatch), findsOneWidget);
+      expect(find.byType(CompFlagTag), findsNWidgets(5));
+      for (final label in ['체중', '체지방량', '체수분', '단백질', '무기질']) {
+        expect(shownRich('$label ￼'), findsOneWidget, reason: label);
+      }
+      expect(
+        tester.widget<CommentInputField>(fieldOf('체중 (kg)')).flagged,
+        isTrue,
+      );
+      expect(
+        tester.widget<CommentInputField>(fieldOf('골격근량 (kg)')).flagged,
+        isFalse,
+      );
+      // 상자는 측정 묶음보다 위에
+      expect(
+        topOf(tester, shownText('측정')),
+        greaterThan(topOf(tester, shownText(mismatch))),
+      );
+      // BMI 줄 아래의 계산한 값, 기초대사량 줄 아래의 문구
+      expect(shownText('비워 두어 계산한 값: 22.6 kg/m²'), findsOneWidget);
+      expect(
+        topOf(tester, shownText('비워 두어 계산한 값: 22.6 kg/m²')),
+        greaterThan(topOf(tester, shownRich('BMI'))),
+      );
+      expect(
+        topOf(tester, shownText('비워 두어 계산한 값: 22.6 kg/m²')),
+        lessThan(topOf(tester, shownText('근육'))),
+      );
+      expect(shownText(bmrMessage), findsOneWidget);
+      expect(
+        topOf(tester, shownText(bmrMessage)),
+        greaterThan(topOf(tester, shownRich('기초대사량'))),
+      );
+      expect(
+        topOf(tester, shownText(bmrMessage)),
+        lessThan(topOf(tester, shownRich('인바디점수'))),
+      );
+      // 측정이 있는 회원이라 동의 칸이 없고, 신체변화가 없으면 그 상자도 없다
+      expect(shownText(consentText), findsNothing);
+      expect(shownText('어떤 측정인지 보기'), findsNothing);
+
+      // [이대로 저장]은 accept를 실어 보낸다
+      server.answerJson(
+        sheetSaveKey,
+        myBodyJson(hasComps: true, compHint: null),
+      );
+      await tester.enterText(input('기초대사량 (kcal)'), '1545');
+      await tapShown(tester, find.widgetWithText(OutlinedButton, '이대로 저장'));
+      final json = jsonDecode(lastRequest(server, sheetSaveKey).body);
+      expect(json['accept'], isTrue);
+      expect(json['bmrKcal'], '1545');
+      expect(json['bmi'], '');
+      expect(json['history'], isFalse);
+      expect(json['consent'], isFalse);
+      expect(popped, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    '저장하는 동안은 [결과지 사진 보기]를 누를 수 없고, 저장하면 이 화면을 닫고 받은 몸을 들고 돌아간다 (PR 전 검토)',
+    (tester) async {
+      final (:server, :api) = loggedIn();
+      final popped = await showSheet(tester, api, photo: sheetPng());
+      final answer = Completer<http.Response>();
+      server.held[sheetSaveKey] = answer.future;
+      await tapShown(tester, shownText(consentText));
+      await tapShown(tester, find.widgetWithText(FilledButton, '확인하고 저장'));
+      expect(find.widgetWithText(FilledButton, '저장하는 중…'), findsOneWidget);
+      // 사진 막대는 막혔다: 눌러도 사진 창이 뜨지 않는다 (떴으면 저장한 뒤 이 화면 대신 사진 창이 닫혔다)
+      final bar = find.widgetWithText(OutlinedButton, '결과지 사진 보기');
+      expect(tester.widget<OutlinedButton>(bar).onPressed, isNull);
+      await tester.tap(bar, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('회원번호를 가린 결과지 사진'), findsNothing);
+
+      answer.complete(jsonResponse(myBodyJson(hasComps: true, compHint: null)));
+      await tester.pumpAndSettle();
+      expect(find.byType(CompFormPage), findsNothing);
+      expect(popped, hasLength(1));
+      expect(popped.single, isNotNull);
+    },
+  );
+
+  testWidgets(
+    'AI가 검사일을 읽지 못했으면 검사일 칸을 비워 두고 빈 채로 보낸다. 고르면 그 날로 (웹과 서버처럼 회원이 고른다, PR 전 검토)',
+    (tester) async {
+      final (:server, :api) = loggedIn();
+      const dateMessage = '검사일을 넣어 주세요.';
+      final popped = await showSheet(
+        tester,
+        api,
+        sheet: appSheetJson(
+          form: {...sheetFormA, 'measuredDate': null, 'measuredTime': null},
+          fieldErrors: [
+            {'field': 'measuredDate', 'message': dateMessage},
+          ],
+          check: null,
+          sheet: sheetInfoJson(history: [], importable: 0, hasComps: true),
+        ),
+      );
+      final today = koreaToday();
+      expect(shownText('----. --. --.'), findsOneWidget);
+      expect(shownText(mealDayBoxText(today)), findsNothing);
+      expect(shownText(dateMessage), findsOneWidget);
+
+      server.answers[sheetSaveKey] = jsonResponse({
+        'code': 'INVALID_REQUEST',
+        'message': '요청 내용이 올바르지 않습니다.',
+        'traceId': 'test',
+        'fieldErrors': [
+          {'field': 'measuredDate', 'message': dateMessage},
+        ],
+        'check': null,
+        'sheet': sheetInfoJson(history: [], importable: 0, hasComps: true),
+      }, status: 400);
+      await tapShown(tester, find.widgetWithText(FilledButton, '확인하고 저장'));
+      expect(
+        jsonDecode(lastRequest(server, sheetSaveKey).body)['measuredDate'],
+        '',
+      );
+      expect(shownText('----. --. --.'), findsOneWidget);
+      expect(popped, isEmpty);
+
+      // 고르는 창은 오늘로 열린다. 1일을 고르면 그 날을 보낸다
+      await tapShown(tester, shownText('----. --. --.'));
+      expect(
+        tester
+            .widget<DatePickerDialog>(find.byType(DatePickerDialog))
+            .initialDate,
+        today,
+      );
+      await tester.tap(find.text('1'));
+      await tester.tap(find.text('확인'));
+      await tester.pumpAndSettle();
+      final picked = DateTime(today.year, today.month, 1);
+      expect(shownText(mealDayBoxText(picked)), findsOneWidget);
+      server.answerJson(
+        sheetSaveKey,
+        myBodyJson(hasComps: true, compHint: null),
+      );
+      await tapShown(tester, find.widgetWithText(FilledButton, '확인하고 저장'));
+      expect(
+        jsonDecode(lastRequest(server, sheetSaveKey).body)['measuredDate'],
+        compDateText(picked),
+      );
+      expect(popped, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    '동의 칸은 서버가 답마다 다시 구한 hasComps로, 지난 측정 고르기는 보낸 그대로 다시 그린다 (웹이 확인 화면을 다시 그리는 것과 같다, PR 전 검토)',
+    (tester) async {
+      final (:server, :api) = loggedIn();
+      await showSheet(
+        tester,
+        api,
+        sheet: appSheetJson(sheet: sheetInfoJson(hasComps: true)),
+      );
+      // 측정이 있는 회원이라 동의 칸이 없다. 지난 측정 2개도 가져오기를 고른다
+      expect(shownText(consentText), findsNothing);
+      await tapShown(tester, shownText('결과지의 지난 측정 2개도 가져오기'));
+
+      const weightMessage = '체중은 25 ~ 250 kg 사이로, 소수 첫째 자리까지 적어 주세요.';
+      http.Response refused({
+        required bool hasComps,
+        required int importable,
+        List<Map<String, dynamic>>? history,
+      }) {
+        return jsonResponse({
+          'code': 'INVALID_REQUEST',
+          'message': '요청 내용이 올바르지 않습니다.',
+          'traceId': 'test',
+          'fieldErrors': [
+            {'field': 'weightKg', 'message': weightMessage},
+          ],
+          'check': null,
+          'sheet': sheetInfoJson(
+            hasComps: hasComps,
+            importable: importable,
+            history: history,
+          ),
+        }, status: 400);
+      }
+
+      // 그사이 다른 곳에서 체성분을 모두 지웠고, 보낸 검사일로는 가져올 줄이 없다: 동의 칸이 나오고 고르는 칸은 숨는다
+      server.answers[sheetSaveKey] = refused(
+        hasComps: false,
+        importable: 0,
+        history: [
+          sheetHistoryJson(
+            '2026년 11월 19일 20:50',
+            '체중 68.0 kg, 골격근량 30.8 kg, 체지방률 20.0%',
+            importable: false,
+            note: '지금 측정',
+          ),
+        ],
+      );
+      await tapShown(tester, find.widgetWithText(FilledButton, '확인하고 저장'));
+      expect(
+        jsonDecode(lastRequest(server, sheetSaveKey).body)['history'],
+        isTrue,
+      );
+      expect(shownText(weightMessage), findsOneWidget);
+      expect(shownText(consentText), findsOneWidget);
+      expect(shownText('결과지의 신체변화에서 가져올 지난 측정이 없어요.'), findsOneWidget);
+
+      // 다시 보내면 숨은 칸은 고르지 않은 것으로 간다. 그사이 측정이 생겼고 가져올 줄도 다시 생겼다:
+      // 동의 칸은 숨고, 고르는 칸은 풀린 채로 돌아온다
+      server.answers[sheetSaveKey] = refused(hasComps: true, importable: 2);
+      await tapShown(tester, find.widgetWithText(FilledButton, '확인하고 저장'));
+      final second = jsonDecode(lastRequest(server, sheetSaveKey).body);
+      expect(second['history'], isFalse);
+      expect(second['consent'], isFalse);
+      expect(shownText(consentText), findsNothing);
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.ancestor(
+                of: shownText('결과지의 지난 측정 2개도 가져오기'),
+                matching: find.byType(CheckboxListTile),
+              ),
+            )
+            .value,
+        isFalse,
+      );
+    },
+  );
+
+  testWidgets(
+    '저장의 답을 받지 못한 뒤 다시 저장해 읽은 값이 사라졌으면, 오래되었다거나 그대로 저장하라고 하지 않는다 (목록을 보라는 문구와 함께, PR 전 검토)',
+    (tester) async {
+      final (:server, :api) = loggedIn();
+      final popped = await showSheet(
+        tester,
+        api,
+        sheet: appSheetJson(sheet: sheetInfoJson(hasComps: true)),
+      );
+      // 서버 앞단의 504: 뒤의 서버가 저장하고 읽은 값을 지웠을 수 있다
+      server.answers[sheetSaveKey] = http.Response(
+        '<html>504 Gateway Time-out</html>',
+        504,
+      );
+      await tapShown(tester, find.widgetWithText(FilledButton, '확인하고 저장'));
+      expect(shownText(compMaybeSavedText), findsOneWidget);
+
+      const duplicate = '이 검사일시의 측정이 이미 있어요. 목록에서 그 측정을 고치거나, 검사 시각을 넣어 주세요.';
+      server.answers[sheetSaveKey] = jsonResponse({
+        'code': 'INVALID_REQUEST',
+        'message': '요청 내용이 올바르지 않습니다.',
+        'traceId': 'test',
+        'fieldErrors': [
+          {'field': 'measuredDate', 'message': duplicate},
+        ],
+        'check': null,
+        'sheet': sheetInfoJson(
+          token: null,
+          history: [],
+          importable: 0,
+          hasComps: true,
+        ),
+      }, status: 400);
+      await tapShown(tester, find.widgetWithText(FilledButton, '확인하고 저장'));
+      expect(shownText(duplicate), findsOneWidget);
+      expect(shownText('읽은 값이 지워져 사진과 신체변화는 보이지 않아요.'), findsOneWidget);
+      expect(shownText(expiredHint), findsNothing);
+      expect(shownText(compMaybeSavedText), findsOneWidget);
+      expect(popped, isEmpty);
+    },
+  );
+
+  testWidgets('글자를 키워도 결과지 확인의 칸 이름과 단위는 폭이 따라 넓어져 한 줄이다 (PR 전 검토)', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final (:server, :api) = loggedIn();
+    await showSheet(tester, api);
+    // 시험의 글꼴은 글자마다 폭이 글자 크기만큼이다: "검사일"은 16 x 1.3 x 3 = 62.4라 폭 56에서는 두 줄이 된다
+    for (final label in ['검사일', '시각']) {
+      final paragraph = tester.renderObject<RenderParagraph>(shownRich(label));
+      expect(
+        paragraph.size.height,
+        lessThan(paragraph.preferredLineHeight * 1.5),
+        reason: label,
+      );
+    }
+    expect(
+      tester
+          .getSize(
+            find
+                .ancestor(
+                  of: find.text('kg/m²'),
+                  matching: find.byType(SizedBox),
+                )
+                .first,
+          )
+          .width,
+      closeTo(44 * 1.3, 0.01),
+    );
+    expect(server.received, isEmpty);
+  });
 }
