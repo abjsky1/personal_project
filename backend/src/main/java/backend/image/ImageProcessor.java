@@ -2,7 +2,11 @@ package backend.image;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
+import java.awt.color.ColorSpace;
 import java.awt.image.BufferedImage;
+import java.awt.image.ColorModel;
+import java.awt.image.IndexColorModel;
+import java.awt.image.Raster;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -67,9 +71,11 @@ public class ImageProcessor {
     private static final int MAX_SIDE = 65_535;
     // 자바 그리기(Java2D)가 바로 줄일 수 있는 형식 (JM-105, 재어서 확인)
     // JPEG(3BYTE_BGR), 투명 PNG(4BYTE_ABGR), 8비트 회색 PNG(BYTE_GRAY), 8비트 팔레트 PNG(BYTE_INDEXED)
+    // 8비트 팔레트 PNG는 JM-106부터 줄인 그림과 줄이는 동안의 임시 그림을 ARGB(화소당 4바이트)로 만든다 (readUpright).
+    // 그래도 넓이가 원본보다 작아 같은 화소의 JPEG보다 적게 쓴다 (7071 x 7071에서 약 181 MB와 248 MB, 처리되는 가장 작은 힙은 둘 다 320 MB)
     private static final Set<Integer> DIRECT_TYPES = Set.of(BufferedImage.TYPE_3BYTE_BGR , BufferedImage.TYPE_4BYTE_ABGR ,
             BufferedImage.TYPE_BYTE_GRAY , BufferedImage.TYPE_BYTE_INDEXED);
-    // 그 밖의 형식(16비트 PNG, 회색+투명 PNG, 1 ~ 4비트 팔레트 PNG, CMYK JPEG 등)은 Thumbnailator가 줄이려고 그릴 때
+    // 그 밖의 형식(16비트 PNG, 회색+투명 PNG, 1 ~ 4비트 팔레트 PNG와 회색 PNG, CMYK JPEG 등)은 Thumbnailator가 줄이려고 그릴 때
     // 자바가 원본 전체를 화소당 4바이트 그림으로 바꾸고, 바꾸는 동안 같은 크기의 버퍼를 하나 더 만든다 → 화소당 8바이트를 더 쓴다
     private static final int CONVERSION_BYTES_PER_PIXEL = 8;
 
@@ -262,6 +268,7 @@ public class ImageProcessor {
     // 예: JPEG 24비트 → 3, 투명 PNG 32비트 → 4, 16비트 투명 PNG 64비트 → 8, 인쇄용 CMYK JPEG 32비트 → 4
     // 자바 그리기가 바로 줄이지 못하는 형식이면, 줄이는 동안 생기는 복사본 몫(화소당 8바이트)을 더한다 (DIRECT_TYPES)
     //   예: 16비트 투명 PNG 8 + 8 = 16, 회색+투명 PNG 2 + 8 = 10, CMYK JPEG 4 + 8 = 12
+    // 8비트 팔레트 PNG는 1로 센다. JM-106부터 줄이는 동안 ARGB 그림을 만들지만 원본보다 작아서, 같은 화소의 JPEG(3)보다 적게 쓴다
     private static int bytesPerPixel(ImageTypeSpecifier type){
         int decoded = (type.getColorModel().getPixelSize() + 7) / 8;
         if(DIRECT_TYPES.contains(type.getBufferedImageType())){
@@ -328,12 +335,93 @@ public class ImageProcessor {
     // 그보다 작으면 scale(1.0): 크기는 그대로 두고 돌리기만 한다. (size는 작은 사진을 2560까지 키워 버린다)
     // 테스트에서 읽은 크기를 확인하려고 private이 아니라 같은 패키지에서 부를 수 있게 둔다.
     BufferedImage readUpright(byte[] original , int longSide) throws IOException{
-        Thumbnails.Builder<? extends InputStream> builder = Thumbnails.of(new ByteArrayInputStream(original));
+        // PNG면 자바가 어떤 형식으로 펼칠지 먼저 본다 (JPEG는 null)
+        ColorModel model = pngColorModel(original);
+        Thumbnails.Builder<?> builder;
+        if(isGrayWithAlpha(model)){
+            // 회색 + 투명도 PNG는 직접 펼쳐 ARGB 그림으로 옮긴 뒤 줄인다 (JM-106, grayAlphaToArgb)
+            // PNG는 Thumbnailator가 방향 정보를 읽지 않으므로(JPEG만 읽는다) 직접 펼쳐도 돌리기를 놓치지 않는다
+            builder = Thumbnails.of(grayAlphaToArgb(original));
+        }
+        else{
+            Thumbnails.Builder<? extends InputStream> stream = Thumbnails.of(new ByteArrayInputStream(original));
+            // 팔레트로 펼쳐지는 PNG는 투명을 담을 수 있는 형식(TYPE_INT_ARGB)으로 새 그림을 만든다 (JM-106)
+            // 따로 정하지 않으면 Thumbnailator는 원본과 같은 형식으로 새 그림을 만드는데, 팔레트 형식의 새 그림은 원본의 팔레트가 아니라
+            // 자바의 기본 팔레트를 쓴다.
+            //   8비트(TYPE_BYTE_INDEXED): 투명이 없는 216색 → 투명한 곳이 검게, 색은 점무늬로 바뀌었다
+            //   1, 2, 4비트(TYPE_BYTE_BINARY): 검정과 흰색 두 색 → 그림이 흑백이 되었다
+            // 팔레트 PNG(색 형식 3) 말고도, 투명색이 없는 2, 4비트 회색 PNG를 자바는 회색 팔레트(TYPE_BYTE_BINARY)로 펼친다 (PR 전 검토가 찾음)
+            // 그래서 머리의 색 형식이 아니라 펼칠 형식(IndexColorModel = 팔레트)으로 고른다
+            // ARGB로 그리면 원래 색과 투명도가 그대로 남고, 투명한 곳은 이 뒤의 removeTransparency가 흰색으로 채운다
+            if(model instanceof IndexColorModel){
+                stream.imageType(BufferedImage.TYPE_INT_ARGB);
+            }
+            builder = stream;
+        }
         if(longSide > READ_MAX_SIZE){
             int target = readTarget(longSide);
             return builder.size(target , target).asBufferedImage();
         }
         return builder.scale(1.0).asBufferedImage();
+    }
+
+    // PNG를 자바가 펼칠 형식의 색 모델 (JM-106). PNG가 아니면 null
+    //   IndexColorModel: 팔레트로 펼친다 (팔레트 PNG, 투명색이 없는 1, 2, 4비트 회색 PNG)
+    //   회색 + 투명도: 색 형식 4(회색 + 투명도)와, 투명색 조각(tRNS)이 있는 회색 PNG. 둘 다 두 칸의 그림(TYPE_CUSTOM)으로 펼친다
+    // 형식을 알려고 머리를 한 번 더 읽는다 (checkPixelCount에서 이미 읽은 머리라 작은 일이다)
+    private ColorModel pngColorModel(byte[] data) throws IOException{
+        if(!startsWith(data , PNG_SIGNATURE)){
+            return null;
+        }
+        try(ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(data))){
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+            if(!readers.hasNext()){
+                return null;
+            }
+            ImageReader reader = readers.next();
+            try{
+                reader.setInput(input);
+                ImageTypeSpecifier type = decodeType(reader);
+                return (type == null) ? null : type.getColorModel();
+            }finally{
+                reader.dispose();
+            }
+        }
+    }
+
+    // 회색 + 투명도로 펼쳐지는지 본다 (JM-106). 회색 팔레트(투명색이 없는 1, 2, 4비트 회색)는 색 공간이 RGB라 여기에 들지 않는다
+    private static boolean isGrayWithAlpha(ColorModel model){
+        return model != null && model.hasAlpha() && model.getColorSpace().getType() == ColorSpace.TYPE_GRAY;
+    }
+
+    // 회색 + 투명도 PNG를 펼쳐 ARGB 그림으로 옮긴다 (JM-106)
+    // 자바는 이 그림의 회색을 빛의 세기 그대로인 값(선형)으로 보고, 화면에 쓰는 색(sRGB)으로 바꿀 때 밝게 고친다 (회색 60 → 133).
+    // PNG의 회색은 이미 화면에 쓰는 값이라, 바꾸지 않고 빨강, 초록, 파랑에 그대로 옮긴다.
+    // 투명도도 그대로 옮기고, 투명한 곳은 이 뒤의 removeTransparency가 흰색으로 채운다. 16비트 PNG는 위 8비트만 쓴다
+    // 메모리: 펼친 그림(화소당 2바이트, 16비트면 4) + ARGB 그림(4) = 6 ~ 8바이트. checkPixelCount는 이 형식을 10 ~ 12바이트로 센다
+    private BufferedImage grayAlphaToArgb(byte[] data) throws IOException{
+        BufferedImage source = ImageIO.read(new ByteArrayInputStream(data));
+        if(source == null){
+            throw new IIOException("Unreadable gray image");
+        }
+        int width = source.getWidth();
+        int height = source.getHeight();
+        int shift = source.getColorModel().getComponentSize(0) - 8;
+        Raster raster = source.getRaster();
+        BufferedImage argb = new BufferedImage(width , height , BufferedImage.TYPE_INT_ARGB);
+        int[] gray = new int[width];
+        int[] alpha = new int[width];
+        int[] row = new int[width];
+        for(int y = 0; y < height; y++){
+            raster.getSamples(0 , y , width , 1 , 0 , gray);
+            raster.getSamples(0 , y , width , 1 , 1 , alpha);
+            for(int x = 0; x < width; x++){
+                int value = gray[x] >> shift;
+                row[x] = ((alpha[x] >> shift) << 24) | (value << 16) | (value << 8) | value;
+            }
+            argb.setRGB(0 , y , width , 1 , row , 0 , width);
+        }
+        return argb;
     }
 
     // 줄여 읽을 때 목표로 삼는 긴 변 (JM-105)

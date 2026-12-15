@@ -49,6 +49,17 @@ class ImageProcessorTest {
     // 실제 설정과 같은 한도 (5,000만 화소, 펼친 크기 1억 5천만 바이트)
     private final ImageProcessor processor = new ImageProcessor(50_000_000 , 150_000_000);
 
+    // 팔레트 PNG 테스트의 색 {빨강, 초록, 파랑, 투명도} (JM-106)
+    private static final int[] CLEAR = {0 , 0 , 0 , 0};
+    private static final int[] WHITE = {255 , 255 , 255 , 255};
+    private static final int[] RED = {230 , 50 , 40 , 255};
+    private static final int[] GREEN = {40 , 180 , 60 , 255};
+    private static final int[] BLUE = {30 , 90 , 220 , 255};
+    private static final int[] YELLOW = {240 , 200 , 40 , 255};
+    private static final int[] GRAY60 = {60 , 60 , 60 , 255};
+    private static final int[] GRAY140 = {140 , 140 , 140 , 255};
+    private static final int[] GRAY220 = {220 , 220 , 220 , 255};
+
     @Test
     void 큰_사진은_긴_변을_1280으로_줄이고_썸네일은_600과_400_정사각형으로_만든다() throws IOException{
         ProcessedImage result = processor.process(upload(TestImages.jpeg(2000 , 1000)));
@@ -239,6 +250,96 @@ class ImageProcessorTest {
         assertThat(image.getHeight()).isEqualTo(640);
         int rgb = image.getRGB(640 , 320);
         assertThat((rgb >> 16) & 0xFF).isGreaterThan(240);
+    }
+
+    @Test
+    void 팔레트_PNG는_원래_색으로_저장하고_투명한_곳은_흰색으로_채운다() throws IOException{
+        // JM-106: 예전에는 투명한 곳이 검정(0,0,0)이 되고, 빨강 230,50,40이 217,41,28 같은 점무늬로 바뀌었다
+        byte[] png = TestImages.stripedPalettePng(8 , 400 , 100 , new int[][] {CLEAR , RED , GREEN , BLUE});
+
+        BufferedImage image = read(processor.process(upload(png)).main());
+
+        assertStripes(image , WHITE , RED , GREEN , BLUE);
+    }
+
+    @Test
+    void 반투명한_팔레트_색은_흰_바탕과_섞어_저장한다() throws IOException{
+        // 투명도 128인 빨강 → 흰 바탕과 반씩 섞인 242,152,147 (예전에는 100 안팎,18,12로 검은 바탕과 섞였다. 점무늬라 자리마다 조금 다르다)
+        byte[] png = TestImages.stripedPalettePng(8 , 400 , 100 , new int[][] {{230 , 50 , 40 , 128} , RED , GREEN , BLUE});
+
+        BufferedImage image = read(processor.process(upload(png)).main());
+
+        assertStripes(image , new int[] {242 , 152 , 147 , 255} , RED , GREEN , BLUE);
+    }
+
+    @Test
+    void 비트_수가_적은_팔레트_PNG도_흑백이_되지_않고_원래_색으로_저장한다() throws IOException{
+        // JM-106: 1, 2, 4비트 팔레트는 예전에 검정과 흰색 두 색으로만 저장되었다
+        for(int bits : new int[] {2 , 4}){
+            byte[] png = TestImages.stripedPalettePng(bits , 400 , 100 , new int[][] {YELLOW , RED , GREEN , BLUE});
+            assertStripes(read(processor.process(upload(png)).main()) , YELLOW , RED , GREEN , BLUE);
+        }
+        byte[] onebit = TestImages.stripedPalettePng(1 , 400 , 100 , new int[][] {RED , BLUE});
+        assertStripes(read(processor.process(upload(onebit)).main()) , RED , BLUE , RED , BLUE);
+    }
+
+    @Test
+    void 긴_변이_2560보다_긴_팔레트_PNG도_줄여_읽으며_색과_흰_배경을_지킨다() throws IOException{
+        // 줄여 읽는 길(size)에서도 팔레트를 ARGB로 그리는지 본다
+        byte[] png = TestImages.stripedPalettePng(8 , 2600 , 650 , new int[][] {CLEAR , RED , GREEN , BLUE});
+
+        BufferedImage image = read(processor.process(upload(png)).main());
+
+        assertThat(image.getWidth()).isEqualTo(1280);
+        assertStripes(image , WHITE , RED , GREEN , BLUE);
+    }
+
+    @Test
+    void 회색_투명_PNG는_밝게_바꾸지_않고_원래_회색으로_저장한다() throws IOException{
+        // JM-106: 자바가 이 형식의 회색을 선형 값으로 보고 밝게 고쳐서, 예전에는 회색 60이 133으로 저장되었다
+        byte[] png = TestImages.stripedGrayPng(400 , 100 , new int[][] {{0 , 0} , {60 , 255} , {140 , 255} , {220 , 255}});
+
+        BufferedImage image = read(processor.process(upload(png)).main());
+
+        assertStripes(image , WHITE , GRAY60 , GRAY140 , GRAY220);
+    }
+
+    @Test
+    void 투명색_조각이_있는_회색_PNG도_원래_회색으로_저장하고_투명색은_흰색으로_채운다() throws IOException{
+        byte[] gray = TestImages.stripedGrayPng(400 , 100 , new int[][] {{30} , {60} , {140} , {220}});
+        // 회색 30인 화소를 투명으로 본다 (tRNS 내용: 회색 값 2바이트). 자바는 이 PNG도 회색 + 투명도로 펼친다
+        byte[] png = TestImages.withChunk(gray , "tRNS" , new byte[] {0 , 30});
+
+        BufferedImage image = read(processor.process(upload(png)).main());
+
+        assertStripes(image , WHITE , GRAY60 , GRAY140 , GRAY220);
+    }
+
+    @Test
+    void 투명도가_없는_회색_PNG는_전과_같이_저장한다() throws IOException{
+        // 8비트 회색(TYPE_BYTE_GRAY)은 자바가 값을 그대로 옮겨서 예전에도 맞았다. 직접 펼치는 길로 가지 않는다
+        byte[] png = TestImages.stripedGrayPng(400 , 100 , new int[][] {{30} , {60} , {140} , {220}});
+
+        BufferedImage image = read(processor.process(upload(png)).main());
+
+        assertStripes(image , new int[] {30 , 30 , 30 , 255} , GRAY60 , GRAY140 , GRAY220);
+    }
+
+    @Test
+    void 비트_수가_적은_회색_PNG도_흑백이_되지_않고_원래_회색으로_저장한다() throws IOException{
+        // 투명색이 없는 2, 4비트 회색 PNG는 자바가 회색 팔레트(TYPE_BYTE_BINARY)로 펼친다 (PR 전 검토가 찾음)
+        // 머리의 색 형식만 보던 고침에서는 팔레트 PNG로 보지 않아, 예전처럼 검정과 흰색만 남았다
+        byte[] gray4 = TestImages.stripedLowBitGrayPng(4 , 400 , 100 , new int[] {2 , 4 , 8 , 12});
+        byte[] gray2 = TestImages.stripedLowBitGrayPng(2 , 400 , 100 , new int[] {0 , 1 , 2 , 3});
+        // 파일이 정말 회색 PNG(색 형식 0)이고 비트 수가 4와 2인지 먼저 본다 (번호 24가 비트 수, 25가 색 형식)
+        assertThat(new int[] {gray4[24] , gray4[25]}).containsExactly(4 , 0);
+        assertThat(new int[] {gray2[24] , gray2[25]}).containsExactly(2 , 0);
+
+        // 4비트 회색 한 단계 = 17 (255 ÷ 15), 2비트 한 단계 = 85 (255 ÷ 3)
+        assertStripes(read(processor.process(upload(gray4)).main()) ,
+                new int[] {34 , 34 , 34} , new int[] {68 , 68 , 68} , new int[] {136 , 136 , 136} , new int[] {204 , 204 , 204});
+        assertStripes(read(processor.process(upload(gray2)).main()) ,
+                new int[] {0 , 0 , 0} , new int[] {85 , 85 , 85} , new int[] {170 , 170 , 170} , new int[] {255 , 255 , 255});
     }
 
     @Test
@@ -600,6 +701,26 @@ class ImageProcessorTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ImageIO.write(image , "png" , out);
         return out.toByteArray();
+    }
+
+    // 세로 띠 넷의 가운데 20 x 20 칸이 모두 기대한 색인지 본다 (JM-106)
+    // JPEG 압축 때문에 정확히 같지 않을 수 있어 채널마다 4까지의 차이는 받는다. 점무늬(디더링)면 칸 안에서 색이 10 넘게 흔들린다
+    private void assertStripes(BufferedImage image , int[]... expected){
+        for(int stripe = 0; stripe < 4; stripe++){
+            int centerX = image.getWidth() * (2 * stripe + 1) / 8;
+            int centerY = image.getHeight() / 2;
+            for(int y = centerY - 10; y < centerY + 10; y++){
+                for(int x = centerX - 10; x < centerX + 10; x++){
+                    int rgb = image.getRGB(x , y);
+                    int[] actual = {(rgb >> 16) & 0xFF , (rgb >> 8) & 0xFF , rgb & 0xFF};
+                    for(int channel = 0; channel < 3; channel++){
+                        assertThat(actual[channel])
+                                .as("띠 %d, (%d, %d)의 채널 %d" , stripe , x , y , channel)
+                                .isCloseTo(expected[stripe][channel] , within(4));
+                    }
+                }
+            }
+        }
     }
 
     private void assertSize(byte[] data , int width , int height) throws IOException{
