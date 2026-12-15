@@ -19,8 +19,11 @@ import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.data.domain.Sort;
 import org.springframework.mock.web.MockMultipartFile;
@@ -85,6 +88,31 @@ class MultiPhotoTest {
         assertThat(extras).extracting(PostPhoto::getSeq).containsExactly(2 , 3);
         assertThat(widthOf(extras.get(0).getImageKey())).isEqualTo(320);
         assertThat(widthOf(extras.get(1).getImageKey())).isEqualTo(340);
+    }
+
+    // 올리기 로그 (JM-98): 장마다 한 줄로 원본 바이트, 가로 세로, 방향, 단계별 시간, 저장한 바이트를 남긴다
+    // 위치에 동의해 위치를 저장해도 로그에는 좌표와 파일 이름이 남지 않는다
+    // @ExtendWith(OutputCaptureExtension.class): 이 테스트 동안 콘솔에 찍힌 로그를 output으로 받는다
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void 올린_사진마다_원본_크기와_단계별_시간을_로그_한_줄로_남기고_위치는_남기지_않는다(CapturedOutput output) throws Exception{
+        byte[] first = TestImages.withGps(TestImages.jpeg(300 , 200) , 37.566535 , 126.977969 , "2026:10:29 12:30:00");
+        mockMvc.perform(multipart("/posts").file(new MockMultipartFile("image" , "food.jpg" , "image/jpeg" , first)).file(photo(320 , 200))
+                .param("nickname" , "여러장러")
+                .param("password" , "1234")
+                .param("locationConsent" , "true"))
+                .andExpect(status().is3xxRedirection());
+
+        Long postId = latestPost().getId();
+        List<String> lines = output.getOut().lines()
+                .filter(line -> line.contains("Photo uploaded: postId=" + postId + ","))
+                .toList();
+        assertThat(lines).hasSize(2);
+        assertThat(lines.get(0)).contains("photo=1/2" , "format=JPEG" , "bytes=" + first.length + "," , "size=300x200" , "orientation=0" ,
+                "readMs=" , "resizeMs=" , "saveMs=" , "savedBytes=" , "sinceStart=");
+        assertThat(lines.get(1)).contains("photo=2/2" , "size=320x200");
+        // 촬영 시각(2026:10:29 12:30:00)도 남지 않는다. 시각만 찾으면 로그 줄 앞의 지금 시각과 겹칠 수 있어 날짜로 찾는다
+        assertThat(String.join("\n" , lines)).doesNotContain("37.56" , "126.97" , "food.jpg" , "2026:10:29" , "2026-10-29");
     }
 
     // 사진 처리는 서버 전체에서 한 번에 한 장이라, 쓰지 않는 썸네일을 만들면 그만큼 다른 사람의 올리기가 늦어진다 (JM-146)
