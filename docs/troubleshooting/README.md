@@ -131,6 +131,7 @@
 | 2026-12-10 | [CI에서 서버 테스트 하나가 가끔 실패함 (Mockito 스파이에 동작을 심는 사이 뒤의 분석 일꾼이 끼어듦)](2026-12-10-race-test-mockito-stubbing.md) |
 | 2026-12-14 | [아이폰 사파리에서 사진 여러 장의 글이 올린 직후 마지막 장에서 열림](2026-12-14-carousel-opens-at-last-photo-safari.md) |
 | 2026-12-15 | [main의 이미지 만들기가 Maven Central의 429로 실패해 배포가 5분쯤 늦음](2026-12-15-image-build-maven-429.md) |
+| 2026-12-15 | [끼니 알림의 열쇠를 서버에 넣었는데 운영 app이 열쇠 없이 돌아 시험 알림이 가지 않음](2026-12-15-push-keys-after-start.md) |
 
 스프린트 기록에만 있는 것 ([`SPRINTS.md`](../SPRINTS.md)의 스프린트별 "만난 문제" 표에 원인과 해결이 있다):
 
