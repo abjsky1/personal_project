@@ -9,6 +9,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.Base64;
 import java.util.List;
@@ -31,11 +33,14 @@ import backend.member.model.repository.MemberRepository;
 import backend.member.service.AccountService;
 import backend.member.service.LoginService;
 import backend.member.service.MemberMailer;
+import backend.post.model.entity.Meal;
 import backend.push.model.dto.ReminderForm;
 import backend.push.model.dto.ReminderPage;
 import backend.push.model.entity.MealReminder;
+import backend.push.model.entity.MealReminderSend;
 import backend.push.model.entity.PushSubscription;
 import backend.push.model.repository.MealReminderRepository;
+import backend.push.model.repository.MealReminderSendRepository;
 import backend.push.model.repository.PushSubscriptionRepository;
 import backend.userevent.model.vo.Requester;
 import jakarta.persistence.EntityManager;
@@ -69,6 +74,9 @@ class ReminderPagesTest {
 
     @Autowired
     private PushSubscriptionRepository pushSubscriptionRepository;
+
+    @Autowired
+    private MealReminderSendRepository mealReminderSendRepository;
 
     @Autowired
     private LoginService loginService;
@@ -204,11 +212,14 @@ class ReminderPagesTest {
         save(login , "true" , "false" , true , "08:00" , true , "12:00" , true , "18:30").andExpect(redirectedUrl("/me/account/reminders"));
         device(login , "https://fcm.googleapis.com/fcm/send/jm-gone" , P256DH , AUTH).andExpect(status().isOk());
 
+        mealReminderSendRepository.saveAndFlush(new MealReminderSend(member.getId() , Meal.LUNCH , LocalDate.now() , Instant.now()));
+
         accountService.withdraw(member.getId() , PASSWORD , REQUESTER);
 
         entityManager.clear();
         assertThat(mealReminderRepository.findById(member.getId())).isEmpty();
         assertThat(pushSubscriptionRepository.countByMemberId(member.getId())).isZero();
+        assertThat(mealReminderSendRepository.findAll()).noneMatch(send -> send.getMemberId().equals(member.getId()));
     }
 
     private Member save(String loginId , String nickname){

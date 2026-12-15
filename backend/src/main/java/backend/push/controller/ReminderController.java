@@ -16,6 +16,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import backend.member.model.dto.LoginMember;
 import backend.member.web.LoginMemberInterceptor;
+import backend.member.web.MemberCookies;
 import backend.push.model.dto.ReminderForm;
 import backend.push.service.MealReminderService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -68,8 +69,8 @@ public class ReminderController {
         if(me == null){
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("result" , "LOGIN"));
         }
-        MealReminderService.Subscribed result = mealReminderService.subscribe(me.id() , endpoint , p256dh , auth ,
-                request.getHeader("User-Agent"));
+        MealReminderService.Subscribed result = mealReminderService.subscribe(me.id() , MemberCookies.read(request , MemberCookies.LOGIN) ,
+                endpoint , p256dh , auth , request.getHeader("User-Agent"));
         HttpStatus status = result == MealReminderService.Subscribed.OK ? HttpStatus.OK : HttpStatus.BAD_REQUEST;
         return ResponseEntity.status(status).body(Map.of("result" , result.name()));
     }

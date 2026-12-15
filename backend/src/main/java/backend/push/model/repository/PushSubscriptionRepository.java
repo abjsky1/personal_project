@@ -1,7 +1,7 @@
 package backend.push.model.repository;
 
+import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -18,9 +18,27 @@ public interface PushSubscriptionRepository extends JpaRepository<PushSubscripti
 
     long countByMemberId(Long memberId);
 
-    Optional<PushSubscription> findByEndpoint(String endpoint);
+    // 보냈다: 이어서 못 보낸 수를 0으로
+    @Modifying(clearAutomatically = true)
+    @Query("update PushSubscription s set s.lastSentAt = :at , s.failures = 0 where s.id = :id")
+    int markSent(@Param("id") Long id , @Param("at") Instant at);
 
-    // 기기 하나 끊기와 푸시 서버가 "없는 자리"라고 답했을 때 (404, 410)
+    // 못 보냈다: 이어서 못 보낸 수에 하나 더한다
+    @Modifying(clearAutomatically = true)
+    @Query("update PushSubscription s set s.failures = s.failures + 1 where s.id = :id")
+    int markFailed(@Param("id") Long id);
+
+    // 이어서 못 보낸 수가 한도에 이른 기기를 지운다
+    @Modifying(clearAutomatically = true)
+    @Query("delete from PushSubscription s where s.id = :id and s.failures >= :max")
+    int deleteIfFailing(@Param("id") Long id , @Param("max") int max);
+
+    // 기기 하나 지우기 (없어진 자리, 끝난 로그인)
+    @Modifying(clearAutomatically = true)
+    @Query("delete from PushSubscription s where s.id = :id")
+    int deleteOne(@Param("id") Long id);
+
+    // 같은 기기를 다시 켤 때 앞 줄을 지운다 (다른 회원의 줄이어도)
     @Modifying(clearAutomatically = true)
     @Query("delete from PushSubscription s where s.endpoint = :endpoint")
     int deleteByEndpoint(@Param("endpoint") String endpoint);

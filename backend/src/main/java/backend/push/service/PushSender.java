@@ -1,6 +1,5 @@
 package backend.push.service;
 
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -8,6 +7,8 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -72,15 +73,19 @@ public class PushSender {
     }
 
     // ttl: 기기가 꺼져 있을 때 푸시 서버가 들고 기다리는 시간. 끼니 알림은 끼니가 지나면 쓸모가 없어 30분이다
-    public Outcome send(PushSubscription subscription , ReminderMessage message , Duration ttl){
+    // 기다리지 않고 바로 돌아온다 (결과는 나중에 채워지는 CompletableFuture). 1분마다 도는 일정의 스레드를 붙잡지 않게 (PR 전 검토)
+    // 한 요청은 응답을 다 받을 때까지 15초가 한도다: 머리만 보내고 멈춘 서버도 15초 뒤 실패로 끝난다
+    // (HttpRequest.timeout은 응답 머리까지만 재서 따로 건다)
+    public CompletableFuture<Outcome> send(PushSubscription subscription , ReminderMessage message , Duration ttl){
         if(signer == null || !PushEndpoints.isAllowed(subscription.getEndpoint())){
-            return Outcome.FAILED;
+            return CompletableFuture.completedFuture(Outcome.FAILED);
         }
+        HttpRequest request;
         try{
             byte[] payload = jsonMapper.writeValueAsBytes(message);
             byte[] body = WebPushCrypto.encrypt(payload , Base64.getUrlDecoder().decode(subscription.getP256dh()) ,
                     Base64.getUrlDecoder().decode(subscription.getAuth()));
-            HttpRequest request = HttpRequest.newBuilder(URI.create(subscription.getEndpoint()))
+            request = HttpRequest.newBuilder(URI.create(subscription.getEndpoint()))
                     .timeout(Duration.ofSeconds(10))
                     .header("TTL" , String.valueOf(ttl.toSeconds()))
                     .header("Urgency" , "normal")
@@ -89,21 +94,33 @@ public class PushSender {
                     .header("Authorization" , signer.authorization(subscription.getEndpoint() , Instant.now()))
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                     .build();
-            int status = client.send(request , HttpResponse.BodyHandlers.discarding()).statusCode();
-            if(status >= 200 && status < 300){
-                return Outcome.SENT;
-            }
-            if(status == 404 || status == 410){
-                return Outcome.GONE;
-            }
-            log.warn("Push send refused: subscriptionId={}, status={}" , subscription.getId() , status);
-            return Outcome.FAILED;
-        }catch(IOException | IllegalArgumentException e){
+        }catch(IllegalArgumentException e){
             log.warn("Push send failed: subscriptionId={}, cause={}" , subscription.getId() , String.valueOf(e));
-            return Outcome.FAILED;
-        }catch(InterruptedException e){
-            Thread.currentThread().interrupt();
-            return Outcome.FAILED;
+            return CompletableFuture.completedFuture(Outcome.FAILED);
         }
+        return client.sendAsync(request , HttpResponse.BodyHandlers.discarding())
+                .orTimeout(15 , TimeUnit.SECONDS)
+                .handle((response , error) -> {
+                    if(error != null){
+                        log.warn("Push send failed: subscriptionId={}, cause={}" , subscription.getId() , String.valueOf(error));
+                        return Outcome.FAILED;
+                    }
+                    Outcome outcome = outcomeOf(response.statusCode());
+                    if(outcome == Outcome.FAILED){
+                        log.warn("Push send refused: subscriptionId={}, status={}" , subscription.getId() , response.statusCode());
+                    }
+                    return outcome;
+                });
+    }
+
+    // 푸시 서버의 답: 2xx는 보냄(보통 201), 404와 410은 그 자리가 없어졌다(앱을 지웠거나 알림을 끔), 그 밖은 실패
+    static Outcome outcomeOf(int status){
+        if(status >= 200 && status < 300){
+            return Outcome.SENT;
+        }
+        if(status == 404 || status == 410){
+            return Outcome.GONE;
+        }
+        return Outcome.FAILED;
     }
 }

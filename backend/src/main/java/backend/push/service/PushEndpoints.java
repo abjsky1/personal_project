@@ -13,10 +13,10 @@ final class PushEndpoints {
     // DB 칸의 길이 (PushSubscription.endpoint)
     static final int MAX_LENGTH = 500;
 
-    // 이름이 똑같아야 하는 서버: 크롬, 엣지, 삼성 인터넷 등 크로뮴 브라우저(구글 FCM), 파이어폭스(모질라)
-    private static final List<String> HOSTS = List.of("fcm.googleapis.com" , "updates.push.services.mozilla.com");
-    // 이 이름으로 끝나는 서버: 사파리와 아이폰 홈 화면 앱(web.push.apple.com), 윈도의 엣지(*.notify.windows.com)
-    private static final List<String> HOST_SUFFIXES = List.of(".push.apple.com" , ".notify.windows.com");
+    // 이름이 똑같아야 하는 서버: 크롬, 엣지, 삼성 인터넷 등 크로뮴 브라우저(구글 FCM), 파이어폭스(모질라), 사파리와 아이폰 홈 화면 앱(애플)
+    private static final List<String> HOSTS = List.of("fcm.googleapis.com" , "updates.push.services.mozilla.com" , "web.push.apple.com");
+    // 이 이름으로 끝나는 서버: 윈도의 엣지(wns2-....notify.windows.com처럼 앞이 바뀐다)
+    private static final List<String> HOST_SUFFIXES = List.of(".notify.windows.com");
 
     private PushEndpoints(){
     }

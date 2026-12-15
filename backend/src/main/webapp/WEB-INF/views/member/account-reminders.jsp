@@ -79,6 +79,7 @@
 				</form>
 			</c:if>
 			<p class="hint">기기는 5대까지예요. 더 켜면 가장 오래된 기기부터 끊겨요.</p>
+			<p class="hint">그 기기에서 로그아웃하거나 로그인이 끝나면 그 기기의 알림도 멈춰요. 오래 받으려면 로그인할 때 "로그인 유지"를 골라 주세요.</p>
 		</section>
 	</div>
 
@@ -97,7 +98,9 @@
 	const iosGuide = document.getElementById('ios-guide');
 	const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 	// 아이폰과 아이패드의 사파리: 홈 화면에 추가한 찍먹에서만 웹 푸시가 된다 (navigator.standalone: 홈 화면에서 열었는지)
-	const iosBrowser = /iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone;
+	// 아이패드의 사파리는 맥이라고 알려 오므로 손가락 터치가 되는 맥을 아이패드로 본다
+	const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+	const iosBrowser = ios && !navigator.standalone;
 
 	if(!ready){
 		state.textContent = '끼니 알림이 준비되면 여기서 켤 수 있어요.';
@@ -116,9 +119,10 @@
 		});
 	}
 
-	// 이 기기가 받고 있는지 적는다: 브라우저의 푸시 자리가 서버의 기기 목록에 있으면 받는 중
+	// 이 기기가 받고 있는지 적는다: 브라우저의 푸시 자리가 서버의 기기 목록에 있고, 지금 서버의 공개 열쇠로 만든 자리면 받는 중
+	// (서버의 열쇠를 바꾸면 앞서 만든 자리로는 보낼 수 없다. 그때는 다시 "받기"를 누르게 한다)
 	function showState(subscription){
-		const saved = subscription && Array.from(document.querySelectorAll('.reminder-device-list li')).some(function(item){
+		const saved = subscription && sameKey(subscription) && Array.from(document.querySelectorAll('.reminder-device-list li')).some(function(item){
 			return item.dataset.endpoint === subscription.endpoint;
 		});
 		if(Notification.permission === 'denied'){
@@ -139,7 +143,12 @@
 			}
 			return navigator.serviceWorker.ready;
 		}).then(function(registration){
-			return registration.pushManager.subscribe({userVisibleOnly: true , applicationServerKey: keyBytes(publicKey)});
+			// 앞서 만든 자리가 있으면(다른 열쇠로 만들었거나 서버 목록에서 빠진 자리) 끊고 새로 만든다. 열쇠가 다르면 브라우저가 새로 만들기를 거절한다
+			return registration.pushManager.getSubscription().then(function(old){
+				return old ? old.unsubscribe() : true;
+			}).then(function(){
+				return registration.pushManager.subscribe({userVisibleOnly: true , applicationServerKey: keyBytes(publicKey)});
+			});
 		}).then(function(subscription){
 			const keys = subscription.toJSON().keys || {};
 			return post('/me/account/reminders/devices' , {endpoint: subscription.endpoint , p256dh: keys.p256dh || '' , auth: keys.auth || ''});
@@ -180,6 +189,19 @@
 		const body = new URLSearchParams(values);
 		body.append('_csrf' , csrf);
 		return fetch(url , {method: 'POST' , body: body , credentials: 'same-origin'});
+	}
+
+	// 이 자리가 지금 서버의 공개 열쇠로 만든 것인지 (브라우저가 열쇠를 알려 주지 않으면 같다고 본다)
+	function sameKey(subscription){
+		const key = subscription.options && subscription.options.applicationServerKey;
+		if(!key){
+			return true;
+		}
+		const mine = keyBytes(publicKey);
+		const theirs = new Uint8Array(key);
+		return mine.length === theirs.length && mine.every(function(value , index){
+			return value === theirs[index];
+		});
 	}
 
 	// base64url 글자(서버의 공개 열쇠)를 브라우저가 받는 바이트로
