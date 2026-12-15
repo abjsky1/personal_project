@@ -16,7 +16,7 @@ import backend.post.model.entity.Post;
 // 앱의 글 상세 (GET /api/posts/{id}, JM-90, 기획서 19.2). 웹 상세 화면에 보이는 값 가운데 앱의 첫 조각이 쓰는 것을 JSON으로 보낸다
 // imagePath: 큰 사진의 경로 (/images/파일이름). 사진을 가린 글(JM-80)은 null이고 photoHeld가 true다
 // imagePaths: 글의 사진 모두의 큰 사진 경로, 올린 차례대로 (JM-56, 한 글에 4장까지). 첫 칸은 imagePath와 같다. 사진을 가린 글은 빈 목록이다.
-//   지금 앱은 imagePath(첫 장)만 그린다. 앱의 넘겨 보기는 앱 쪽 일로 남긴다 (웹 글 화면은 이 목록으로 넘겨 본다)
+//   앱과 웹의 글 화면은 이 목록으로 넘겨 본다 (앱은 JM-152). 이 칸이 없는 옛 서버면 앱은 imagePath 한 장을 그린다
 // createdAt: 올린 시각 (AppPostCard와 같다: UTC의 ISO-8601, 초까지)
 // viewCount: 웹 조회수 (JM-72). 앱에서 연 것은 여기에 더하지 않고 따로 센다 (app_post_views, 기획서 19.3)
 // likeCount: 좋아요 수 (JM-59, 웹 상세의 "좋아요 N"과 같은 값). 앱 상세의 좋아요 단추에 보인다 (JM-127). 누르는 것은 웹과 같은 POST /api/posts/{id}/like

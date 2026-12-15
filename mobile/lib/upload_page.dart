@@ -10,6 +10,7 @@ import 'styles.dart';
 
 // 사진 올리기 화면 (JM-130). 웹의 글쓰기 화면(posts/new.jsp)과 같은 칸, 같은 문구, 같은 차례다
 // 사진과 안내 둘, 닉네임, 비밀번호와 안내, 메모 (선택), 칼로리 확정 방식과 안내 (JM-135), 위치와 촬영 시각 제공 동의 (선택)와 안내, [올리기]
+// 사진은 4장까지 (JM-152, 웹의 JM-56과 같다): 앨범에서는 여러 장을 고르고, 카메라는 한 장을 찍는다. 다시 고르면 고른 사진이 바뀐다
 // 동의 안내의 개인정보처리방침 링크는 뒤의 조각(약관 링크)에서 붙인다
 // 칸 검사(빈칸, 길이, 회원이 쓰는 닉네임, 진짜 사진인지)는 서버가 웹과 같은 규칙으로 하고, 앱은 서버가 준 문구를 그 칸 아래에 보여 준다
 // 올리면 이 화면을 그 글의 상세로 바꾼다 (웹이 올린 뒤 그 글의 상세로 가는 것과 같다)
@@ -25,14 +26,22 @@ class UploadPage extends StatefulWidget {
     required this.picker,
     required this.detailPage,
     required this.onFeedChanged,
-    this.initialPhoto,
+    this.initialPhotos = const [],
+    this.initialTooMany = false,
   });
+
+  // 한 글의 사진 수 한도 (JM-152, 서버의 PostPhoto.MAX_PER_POST와 웹 글쓰기의 MAX_PHOTOS와 같다)
+  // 피드가 앱이 닫히기 전에 고른 사진을 찾을 때도 쓴다 (_recoverLostPhoto)
+  static const int maxPhotos = 4;
 
   final ApiClient api;
   // 사진 찍기와 앨범에서 고르기 (테스트는 가짜를 넣는다)
   final PhotoPicker picker;
-  // 처음부터 골라 둔 사진. 안드로이드가 사진을 고르는 동안 앱을 닫았다가 다시 열었을 때, 그때의 사진을 넣는다 (JM-130 검토)
-  final PickedPhoto? initialPhoto;
+  // 처음부터 골라 둔 사진들. 안드로이드가 사진을 고르는 동안 앱을 닫았다가 다시 열었을 때, 그때의 사진을 넣는다 (JM-130 검토)
+  // 보통은 빈 목록이다
+  final List<PickedPhoto> initialPhotos;
+  // 앱이 닫히기 전에 4장보다 많이 고르던 중이었는지 (옛 고르기 창, JM-152 검토). 사진 없이 열고 사진 칸에 문구를 보인다
+  final bool initialTooMany;
   // 올린 글의 상세 화면을 만든다 (피드가 만든다: 카드 숫자를 맞추는 알림을 달아 준다)
   // password: 올릴 때 넣은 비밀번호 (JM-135). 상세가 떠 있는 동안만 들고 있다 (휴대폰에 남기지 않는다)
   //   어느 비밀번호로 올라간 글인지 모르면 null이다 (상세의 확정 칸이 비밀번호를 묻는다)
@@ -45,8 +54,8 @@ class UploadPage extends StatefulWidget {
 }
 
 class _UploadPageState extends State<UploadPage> {
-  // 고른 사진 (고르기 전에는 null)
-  PickedPhoto? _photo;
+  // 고른 사진들, 고른 차례대로 (고르기 전에는 빈 목록). 첫 장이 피드 카드에 보인다 (JM-152)
+  List<PickedPhoto> _photos = const [];
   // 이 사진의 올리기 열쇠 (JM-131). 처음 [올리기]를 누를 때 만들고, 답을 받지 못해 다시 누르면 같은 열쇠를 보낸다
   // → 첫 요청이 이미 글을 만들었거나 늦게 닿아도 글은 하나다. 사진을 새로 고르면(같은 사진을 다시 골라도) 지워서
   //   다음 [올리기]에 새로 만든다. 고르다 그만두거나 사진을 가져오지 못했으면 그대로 둔다
@@ -82,12 +91,13 @@ class _UploadPageState extends State<UploadPage> {
   String? _failure;
   // 보내고 답을 기다리는 중인지 (그동안 또 보내지 못하게 단추를 막는다)
   bool _sending = false;
-  // 고르기 창이 열려 있는지 (두 번 눌러 창이 둘 열리지 않게)
+  // 고르기 창이 열려 있거나 고른 사진을 가져오는 중인지 (두 번 눌러 창이 둘 열리지 않게)
+  // 창이 닫힌 뒤에도 패키지가 사진을 줄이는 동안(여러 장이면 몇 초) 단추를 막고 "사진을 가져오는 중…"을 보인다 (JM-152 검토)
   bool _picking = false;
   // 첫 문구를 그린 자리. 실패하면 이 문구가 보이게 화면을 움직인다 (댓글 칸과 같다)
   final GlobalKey _messageKey = GlobalKey();
 
-  // 사진 한도 (서버의 spring.servlet.multipart.max-file-size와 같다)
+  // 사진 한 장의 한도 (서버의 spring.servlet.multipart.max-file-size와 같다)
   static const int maxPhotoBytes = 10 * 1024 * 1024;
   // 문구를 보일 칸의 이름, 위에서부터 (서버의 PostCreateForm 칸 가운데 이 화면에 있는 것)
   // 닉네임과 비밀번호는 비회원에게만, 끼니와 먹은 날과 공개는 회원에게만 있다 (_firstField)
@@ -102,8 +112,12 @@ class _UploadPageState extends State<UploadPage> {
     'confirmMode',
     'locationConsent',
   ];
-  // 사진 칸 아래의 크기 문구 (웹이 보내기 전에 띄우는 알림과 같은 글)
-  static const String _tooLargeText = '사진은 10MB까지 올릴 수 있어요.';
+  // 사진 칸 아래의 크기 문구 (웹이 보내기 전에 띄우는 알림과 같은 글. 4장까지 고르게 되며 "한 장에"를 넣었다, JM-56)
+  static const String _tooLargeText = '사진은 한 장에 10MB까지 올릴 수 있어요.';
+  // 4장보다 많이 왔을 때의 문구 (웹이 고른 뒤에 띄우는 알림과 같은 글, JM-152)
+  // 아이폰과 사진 선택 도구는 4장까지만 고르게 막는다. 사진 선택 도구가 없는 안드로이드의 옛 고르기 창은 막지 못해 이 문구가 나온다
+  //   (사진은 읽지 않는다: TooManyPhotos, JM-152 검토)
+  static const String _tooManyText = '사진은 4장까지 올릴 수 있어요. 다시 골라 주세요.';
   // 회원에게만 있는 칸 (JM-143)
   static const List<String> _memberFields = ['meal', 'eatenOn', 'visibility'];
 
@@ -113,10 +127,14 @@ class _UploadPageState extends State<UploadPage> {
     _firstMealDay = mealDayNow();
     _meal = _firstMealDay.meal;
     _eatenOn = _firstMealDay.day;
-    final photo = widget.initialPhoto;
-    _photo = photo;
-    if (photo != null) {
-      _pickMealFrom(photo);
+    final photos = widget.initialPhotos;
+    if (widget.initialTooMany || photos.length > UploadPage.maxPhotos) {
+      _fieldErrors = {
+        'image': [_tooManyText],
+      };
+    } else if (photos.isNotEmpty) {
+      _photos = List.unmodifiable(photos);
+      _pickMealFrom(photos.first);
     }
   }
 
@@ -128,25 +146,43 @@ class _UploadPageState extends State<UploadPage> {
     super.dispose();
   }
 
-  // 사진을 찍거나 고른다. 새 사진을 고르면 사진 칸의 지난 문구를 지운다
+  // 사진을 찍거나 고른다. 새 사진을 고르면 고른 사진이 모두 바뀌고(웹과 같다), 사진 칸의 지난 문구를 지운다
+  // 앨범은 4장까지 여러 장, 카메라는 한 장 (JM-152). 고르지 않고 닫았으면 고른 사진을 그대로 둔다
+  // 4장보다 많이 왔으면(옛 고르기 창) 받지 않고 문구만 보인다. 고른 사진과 올리기 열쇠는 그대로 둔다
   Future<void> _pick(PhotoSource source) async {
     if (_picking || _sending) {
       return;
     }
-    _picking = true;
+    setState(() {
+      _picking = true;
+    });
     FocusScope.of(context).unfocus();
     try {
-      final photo = await widget.picker.pick(source);
-      if (!mounted || photo == null) {
+      final photos = await widget.picker.pickMany(
+        source,
+        limit: UploadPage.maxPhotos,
+      );
+      if (!mounted || photos.isEmpty) {
         return;
       }
       setState(() {
-        _photo = photo;
+        _photos = List.unmodifiable(photos);
         _uploadKey = null;
         _maybeSaved = false;
         _maybeSavedPasswords.clear();
         _fieldErrors = Map.of(_fieldErrors)..remove('image');
-        _pickMealFrom(photo);
+        // 끼니와 먹은 날은 첫 장의 찍은 시각으로 (웹과 같다)
+        _pickMealFrom(photos.first);
+      });
+    } on TooManyPhotos {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _fieldErrors = {
+          ..._fieldErrors,
+          'image': [_tooManyText],
+        };
       });
     } catch (error) {
       if (!mounted) {
@@ -159,7 +195,11 @@ class _UploadPageState extends State<UploadPage> {
         };
       });
     } finally {
-      _picking = false;
+      if (mounted) {
+        setState(() {
+          _picking = false;
+        });
+      }
     }
   }
 
@@ -222,9 +262,9 @@ class _UploadPageState extends State<UploadPage> {
       return;
     }
     FocusScope.of(context).unfocus();
-    final photo = _photo;
-    // 1. 10MB가 넘는 사진은 보내기 전에 막는다 (웹과 같다. 큰 파일을 끝까지 보낸 뒤에 거절당하면 그동안 기다려야 한다)
-    if (photo != null && photo.bytes.length > maxPhotoBytes) {
+    final photos = _photos;
+    // 1. 10MB가 넘는 사진이 한 장이라도 있으면 보내기 전에 막는다 (웹과 같다. 큰 파일을 끝까지 보낸 뒤에 거절당하면 그동안 기다려야 한다)
+    if (photos.any((photo) => photo.bytes.length > maxPhotoBytes)) {
       setState(() {
         _fieldErrors = {
           'image': [_tooLargeText],
@@ -245,7 +285,7 @@ class _UploadPageState extends State<UploadPage> {
     });
     // 회원이면 끼니와 먹은 날, 공개도 보낸다 (JM-143). 비회원의 글은 보내지 않는다 (서버도 보지 않는다)
     final upload = PostUpload(
-      photo: photo,
+      photos: photos,
       nickname: member ? null : _nickname.text,
       password: member ? null : _password.text,
       memo: _memo.text,
@@ -369,11 +409,12 @@ class _UploadPageState extends State<UploadPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // 1. 사진
-                  const FormLabel('사진', first: true),
+                  // 1. 사진 (4장까지, JM-152. 이름과 안내는 웹 글쓰기와 같다)
+                  const FormLabel('사진 (4장까지)', first: true),
                   _photoField(),
                   const Hint(
-                    'JPEG 또는 PNG, 10MB까지. 올린 사진의 위치 정보(EXIF)는 지우고 저장해요.',
+                    'JPEG 또는 PNG, 한 장에 10MB까지. 첫 장이 피드에 보이고, 글에서는 모두 넘겨 볼 수 있어요. '
+                    '올린 사진의 위치 정보(EXIF)는 지우고 저장해요.',
                   ),
                   const Hint('칼로리 분석을 위해 위치 정보를 지운 사진을 Google(Gemini)로 보내요.'),
                   FieldErrors(_fieldErrors['image'], key: keyOf('image')),
@@ -459,7 +500,7 @@ class _UploadPageState extends State<UploadPage> {
                     padding: const EdgeInsets.only(top: 24),
                     child: GreenButton(
                       text: _sending ? '올리는 중…' : '올리기',
-                      onPressed: _sending ? null : _submit,
+                      onPressed: _sending || _picking ? null : _submit,
                     ),
                   ),
                   FieldErrors(
@@ -507,16 +548,23 @@ class _UploadPageState extends State<UploadPage> {
 
   // 고른 사진(있으면)과 그 아래에 [사진 찍기] [앨범에서 고르기]
   // 웹은 사진 칸 하나를 누르면 휴대폰이 "사진 찍기 / 앨범에서 고르기"를 묻는다. 앱은 둘을 단추로 바로 보인다
+  // 한 장이면 예전처럼 크게, 두 장 이상이면 고른 차례대로 작은 정사각형으로 (JM-152, 웹의 .photo-picks와 같은 72 크기)
+  // 고른 사진을 가져오는 동안은 단추 아래에 "사진을 가져오는 중…" (고르기 창이 닫힌 뒤 패키지가 사진을 줄이는 몇 초, JM-152 검토)
   Widget _photoField() {
-    final photo = _photo;
-    final enabled = !_sending;
+    final photos = _photos;
+    final enabled = !_sending && !_picking;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (photo != null)
+        if (photos.length == 1)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: _PickedPreview(photo: photo),
+            child: _PickedPreview(photo: photos.first),
+          )
+        else if (photos.length > 1)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _PickedThumbs(photos: photos),
           ),
         Row(
           children: [
@@ -537,6 +585,7 @@ class _UploadPageState extends State<UploadPage> {
             ),
           ],
         ),
+        if (_picking) const Hint('사진을 가져오는 중…'),
       ],
     );
   }
@@ -641,6 +690,43 @@ class _PickedPreview extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+// 고른 사진 여러 장 (JM-152, 웹 글쓰기의 .photo-picks): 고른 차례대로 72 크기의 정사각형, 사이는 8, 모서리 6
+// 정사각형을 채우도록 잘라 보인다 (웹의 object-fit: cover). 넘치면 다음 줄로 (4장은 좁은 휴대폰에서도 한 줄이다: 72 × 4 + 8 × 3 = 312)
+// cacheWidth: 작게 보이는 만큼(216, 3배 화면의 72)만 펼쳐 메모리를 아낀다
+class _PickedThumbs extends StatelessWidget {
+  const _PickedThumbs({required this.photos});
+
+  final List<PickedPhoto> photos;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (var i = 0; i < photos.length; i++)
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Container(
+              width: 72,
+              height: 72,
+              color: AppColors.photoBack,
+              child: Image.memory(
+                photos[i].bytes,
+                fit: BoxFit.cover,
+                cacheWidth: 216,
+                // 웹의 미리보기와 같은 이름 ("1번째 사진". "1/3"은 분수로 읽힐 수 있다, JM-152 검토)
+                semanticLabel: '${i + 1}번째 사진',
+                errorBuilder: (context, error, stackTrace) =>
+                    const SizedBox.expand(),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

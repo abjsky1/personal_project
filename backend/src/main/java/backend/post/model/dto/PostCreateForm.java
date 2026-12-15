@@ -56,7 +56,7 @@ public class PostCreateForm {
     private String memo;
 
     // MultipartFile: form으로 올린 파일. 파일이 있는지, 형식이 맞는지는 Controller에서 직접 검사한다.
-    // 사진 여러 장 (JM-56): 한 글에 4장까지(PostPhoto.MAX_PER_POST). 웹은 사진 칸 하나에서 여러 장을 고르고(multiple), 앱은 지금 한 장을 보낸다.
+    // 사진 여러 장 (JM-56): 한 글에 4장까지(PostPhoto.MAX_PER_POST). 웹은 사진 칸 하나에서 여러 장을 고르고(multiple), 앱도 앨범에서 4장까지 골라 같은 이름으로 보낸다 (JM-152).
     // 같은 이름(image)의 파일이 여럿 오면 모두, 하나만 오면 한 장짜리 목록으로 Spring이 채운다 → 앱의 글 올리기 API는 그대로 돈다
     private List<MultipartFile> image = new ArrayList<>();
 

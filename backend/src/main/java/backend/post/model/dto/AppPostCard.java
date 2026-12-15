@@ -19,6 +19,8 @@ import backend.post.model.entity.Post;
 //   화면에는 분까지만 보이므로 초 아래는 버린다
 // mealLabel: 끼니 이름 ("저녁", JM-140). 웹 카드의 끼니 표시와 같은 값이라 회원의 글에만 있고, 비회원의 글은 null이다 (끼니는 공개 값)
 // privatePost: 나만 보기 글인지 (JM-140). 피드와 검색에는 나만 보기 글이 없어서 내 글(GET /api/me/posts)에서만 true가 온다
+// photoCount: 글의 사진 수 (JM-152, 한 글에 4장까지, 예전 글은 모두 1). 웹 피드 카드의 photoCount와 같은 값이다.
+//   앱은 2장 이상이면 카드 사진 위에 여러 장 그림을 얹는다 (사진을 가린 글은 그리지 않는다, 웹과 같다)
 public record AppPostCard(
         Long id ,
         String nickname ,
@@ -31,10 +33,12 @@ public record AppPostCard(
         int viewCount ,
         Instant createdAt ,
         String mealLabel ,
-        boolean privatePost) {
+        boolean privatePost ,
+        int photoCount) {
 
     // analysis: 그 글의 분석 기록 (없으면 null), commentCount: 그 글의 댓글 수 (웹 피드처럼 한 쪽의 글을 한 번에 센 값)
-    public static AppPostCard from(Post post , FoodAnalysis analysis , long commentCount){
+    // photoCount: 그 글의 사진 수 (첫 장 하나에 둘째 장부터의 수를 더한 값, 이것도 한 쪽의 글을 한 번에 읽어 센다)
+    public static AppPostCard from(Post post , FoodAnalysis analysis , long commentCount , int photoCount){
         AnalysisStatus status = analysis == null ? null : analysis.getStatus();
         boolean photoHeld = post.isPhotoHeld(status);
         return new AppPostCard(
@@ -49,6 +53,7 @@ public record AppPostCard(
                 post.getViewCount() ,
                 post.getCreatedAt().truncatedTo(ChronoUnit.SECONDS) ,
                 post.getMeal() == null ? null : post.getMeal().getLabel() ,
-                post.isPrivate());
+                post.isPrivate() ,
+                photoCount);
     }
 }

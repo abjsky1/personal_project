@@ -1360,7 +1360,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
     );
   }
 
-  // 가린 사진이면 4:3 칸에 안내, 아니면 큰 사진
+  // 가린 사진이면 4:3 칸에 안내, 아니면 큰 사진. 여러 장이면 넘겨 보기 (JM-152, 웹 글 화면과 같다. 한 장인 글은 예전과 같다)
   Widget _photo(PostDetail post) {
     final path = post.imagePath;
     if (post.photoHeld || path == null) {
@@ -1374,6 +1374,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
             background: AppColors.detailPhotoBack,
           ),
         ),
+      );
+    } else if (post.imagePaths.length > 1) {
+      return DetailPhotoSlider(
+        urls: [for (final each in post.imagePaths) widget.api.imageUrl(each)],
+        headers: widget.api.photoHeaders(post.privatePost),
       );
     } else {
       return DetailPhoto(

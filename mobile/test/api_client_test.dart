@@ -462,7 +462,7 @@ void main() {
 
     final id = await api.uploadPost(
       PostUpload(
-        photo: jpeg,
+        photos: [jpeg],
         nickname: '앱러',
         password: '1234',
         memo: '점심',
@@ -519,7 +519,7 @@ void main() {
     );
     await api.uploadPost(
       PostUpload(
-        photo: null,
+        photos: const [],
         nickname: '',
         password: '',
         memo: '',
@@ -574,7 +574,7 @@ void main() {
       client: MockClient((request) async => answers.removeAt(0)),
     );
     final upload = PostUpload(
-      photo: null,
+      photos: const [],
       nickname: '',
       password: '1234',
       memo: '',

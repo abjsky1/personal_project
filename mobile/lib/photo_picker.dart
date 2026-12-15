@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:image_picker_android/image_picker_android.dart';
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
@@ -12,16 +14,41 @@ import 'models.dart';
 abstract class PhotoPicker {
   const PhotoPicker();
 
-  // 고른 사진. 고르지 않고 닫았으면 null
+  // 고른 사진 한 장. 고르지 않고 닫았으면 null (결과지 사진 화면이 쓴다)
   // 카메라를 쓰도록 허락하지 않았거나 사진을 읽지 못하면 PlatformException을 던진다 (code는 pickFailureText가 본다)
   // forSheet: 체성분 결과지 사진인지 (JM-149). 회원번호를 가리기 전의 사진이라, 고르는 동안 앱이 닫혔어도 되살리지 않는다 (recoverLost)
   Future<PickedPhoto?> pick(PhotoSource source, {bool forSheet = false});
 
-  // 앱이 닫혔다 다시 열리기 전에 찍거나 고른 사진. 없으면 null (JM-130 검토)
+  // 사진 올리기 화면의 사진 (JM-152): 앨범에서는 limit장까지 여러 장을 고른 차례대로, 카메라는 찍은 한 장
+  // 고르지 않고 닫았으면 빈 목록. 실패는 pick과 같이 PlatformException
+  // limit장보다 많이 왔으면 사진을 읽지 않고 TooManyPhotos를 던진다 (고르기 창이 장수를 막지 못하는 휴대폰, JM-152 검토)
+  Future<List<PickedPhoto>> pickMany(PhotoSource source, {required int limit});
+
+  // 앱이 닫혔다 다시 열리기 전에 찍거나 고른 사진들. 없으면 빈 목록 (JM-130 검토, 여러 장은 JM-152)
   // 안드로이드는 메모리가 모자라면 카메라나 고르기 창을 여는 동안 뒤에 있는 찍먹을 닫는다.
   // 그러면 pick의 답은 오지 않고, 다시 연 찍먹은 피드부터 보인다. 사진은 패키지가 남겨 두어 여기서 찾는다
-  Future<PickedPhoto?> recoverLost() async {
-    return null;
+  // 여러 장이면 고른 차례는 지키지 못한다 (패키지가 차례 없는 모음으로 남긴다, JM-152 검토). limit장보다 많으면 pickMany와 같이 TooManyPhotos
+  Future<List<PickedPhoto>> recoverLost({required int limit}) async {
+    return const [];
+  }
+}
+
+// 고르기 창이 limit장보다 많이 돌려줬다 (JM-152 검토). 사진은 읽지 않았고, 패키지가 만든 파일은 지웠다
+// 안드로이드의 옛 고르기 창(사진 선택 도구가 없는 휴대폰)은 여러 장 고르기의 장수를 막지 못한다
+class TooManyPhotos implements Exception {
+  const TooManyPhotos();
+}
+
+// 앱을 켤 때 한 번 부른다 (main): 안드로이드 15 이하에서도 사진 선택 도구(Photo Picker)로 고르게 한다 (JM-152 검토)
+// 패키지는 이 값이 꺼져 있으면 안드로이드 16보다 낮은 휴대폰에서 옛 고르기 창(ACTION_GET_CONTENT)을 여는데, 그 창은 장수를 막지 못한다:
+//   12장을 고르면 12장을 모두 복사하고 줄인 뒤에야 앱이 받지 않는다고 알린다. 사진 선택 도구는 4장까지만 고르게 하고, 권한을 묻지 않는다.
+//   에뮬레이터(안드로이드 17)는 값과 상관없이 늘 사진 선택 도구라, 켜면 낮은 안드로이드도 확인한 것과 같은 길로 간다
+// 사진 선택 도구도 없는 휴대폰(안드로이드 10 이하 등)에서는 androidx가 다시 옛 창(ACTION_OPEN_DOCUMENT)을 연다. 그때는 pickMany가 읽기 전에 막는다
+// 아이폰은 고르기 창(PHPicker)이 늘 장수를 막아 할 것이 없다
+void usePhotoPickerOnAndroid() {
+  final platform = ImagePickerPlatform.instance;
+  if (platform is ImagePickerAndroid) {
+    platform.useAndroidPhotoPicker = true;
   }
 }
 
@@ -54,18 +81,9 @@ class DevicePhotoPicker extends PhotoPicker {
 
   @override
   Future<PickedPhoto?> pick(PhotoSource source, {bool forSheet = false}) async {
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      final store = await SharedPreferences.getInstance();
-      await store.setBool(_sheetPickKey, forSheet);
-    }
-    final file = await ImagePicker().pickImage(
-      source: source == PhotoSource.camera
-          ? ImageSource.camera
-          : ImageSource.gallery,
-      maxWidth: maxSide,
-      maxHeight: maxSide,
-      imageQuality: quality,
-      requestFullMetadata: false,
+    await _markSheet(forSheet);
+    final file = await _pickOne(
+      source == PhotoSource.camera ? ImageSource.camera : ImageSource.gallery,
     );
     if (file == null) {
       return null;
@@ -77,35 +95,143 @@ class DevicePhotoPicker extends PhotoPicker {
     return PickedPhoto.of(bytes);
   }
 
+  // 앨범은 패키지의 여러 장 고르기(pickMultiImage)로 연다. limit: 고르기 창이 그 수보다 많이 고르지 못하게 막는다
+  //   (아이폰 PHPicker의 selectionLimit, 안드로이드 사진 선택 도구의 최대 수. 사진 선택 도구는 usePhotoPickerOnAndroid로 켠다)
+  //   줄이는 길이와 품질은 한 장일 때와 같다
+  // 카메라는 한 번에 한 장만 찍는다 (웹의 사진 칸도 휴대폰 카메라로는 한 장이다)
+  // 읽기 전에 둘을 본다 (_checkPicked, JM-152 검토): limit장보다 많은지, 두 장이 한 파일인지
+  @override
+  Future<List<PickedPhoto>> pickMany(
+    PhotoSource source, {
+    required int limit,
+  }) async {
+    await _markSheet(false);
+    final List<XFile> files;
+    if (source == PhotoSource.camera) {
+      final file = await _pickOne(ImageSource.camera);
+      files = file == null ? const [] : [file];
+    } else {
+      files = await ImagePicker().pickMultiImage(
+        maxWidth: maxSide,
+        maxHeight: maxSide,
+        imageQuality: quality,
+        limit: limit,
+        requestFullMetadata: false,
+      );
+    }
+    await _checkPicked(files, limit);
+    final photos = <PickedPhoto>[];
+    for (final file in files) {
+      photos.add(PickedPhoto.of(await file.readAsBytes()));
+    }
+    return photos;
+  }
+
+  // 고르기 창이 준 파일들을 읽기 전에 본다 (JM-152 검토). 걸리면 파일을 지우고 던진다
+  // 1. limit장보다 많으면 TooManyPhotos: 옛 고르기 창은 장수를 막지 못해, 모두 읽으면 메모리에 끝없이 올라갈 수 있다
+  // 2. 두 장이 같은 파일이면 PlatformException(same_file_name): 안드로이드 패키지는 줄인 사진을 캐시의 "scaled_원래이름"에 써서,
+  //    이름이 같은 두 사진(예: 내려받은 images.jpeg 둘)을 고르면 뒤의 것이 앞의 것을 덮고 두 장 모두 그 파일을 가리킨다.
+  //    그대로 두면 한 사진이 두 번 올라가고 다른 한 장은 빠진다
+  Future<void> _checkPicked(List<XFile> files, int limit) async {
+    final paths = {for (final file in files) file.path};
+    if (files.length > limit) {
+      await _deleteAll(paths);
+      throw const TooManyPhotos();
+    }
+    if (paths.length < files.length) {
+      await _deleteAll(paths);
+      throw PlatformException(code: 'same_file_name');
+    }
+  }
+
+  // 카메라나 앨범에서 한 장 (pick과 pickMany의 카메라가 같이 쓴다)
+  Future<XFile?> _pickOne(ImageSource source) {
+    return ImagePicker().pickImage(
+      source: source,
+      maxWidth: maxSide,
+      maxHeight: maxSide,
+      imageQuality: quality,
+      requestFullMetadata: false,
+    );
+  }
+
+  // 안드로이드에서 고르기 창을 열기 전에 결과지 사진을 고르는지 남겨 둔다 (앱이 닫혔다 다시 열리면 recoverLost가 본다, JM-149)
+  Future<void> _markSheet(bool forSheet) async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      final store = await SharedPreferences.getInstance();
+      await store.setBool(_sheetPickKey, forSheet);
+    }
+  }
+
   // 안드로이드만 찾는다 (아이폰은 고르는 동안 앱을 닫지 않고, 패키지도 이 기능이 없다)
   // 패키지는 남겨 둔 사진을 pick과 같은 길이와 품질로 줄여서 주고, 한 번 주면 지운다 (다음에 열 때는 없다)
+  // 여러 장을 고르던 중이었으면 files에 모두 있다 (JM-152). 한 장이면 file 하나뿐이다
+  //   차례는 고른 차례가 아니다: 패키지가 경로들을 차례 없는 모음(HashSet)으로 남긴다 (JM-152 검토). 같은 경로는 하나로 남는다
   // 결과지 사진을 고르던 중이었으면 받아서 버린다 (JM-149): 회원번호를 가리기 전의 결과지가 사진 올리기 화면에 들어가지 않게
+  //   받은 사본 옆에 남은 원본도 지운다 (_originalOf, JM-152 PR 전 검토)
+  // limit장보다 많으면 읽지 않고 TooManyPhotos (옛 고르기 창, JM-152 검토)
   @override
-  Future<PickedPhoto?> recoverLost() async {
+  Future<List<PickedPhoto>> recoverLost({required int limit}) async {
     if (defaultTargetPlatform != TargetPlatform.android) {
-      return null;
+      return const [];
     }
     final lost = await ImagePicker().retrieveLostData();
-    final file = lost.file;
-    // 사진을 가져오다 실패한 기록(lost.exception)만 남은 경우도 사진이 없으니 null
-    if (lost.isEmpty || file == null) {
-      return null;
+    final one = lost.file;
+    final files = lost.files ?? (one == null ? const <XFile>[] : [one]);
+    // 사진을 가져오다 실패한 기록(lost.exception)만 남은 경우도 사진이 없으니 빈 목록
+    if (lost.isEmpty || files.isEmpty) {
+      return const [];
     }
     final store = await SharedPreferences.getInstance();
     if (store.getBool(_sheetPickKey) ?? false) {
-      await _deleteQuietly(file.path);
-      return null;
+      for (final file in files) {
+        await _deleteQuietly(file.path);
+        final original = File(_originalOf(file.path));
+        if (await original.exists()) {
+          await _deleteQuietly(original.path);
+        }
+      }
+      return const [];
     }
-    return PickedPhoto.of(await file.readAsBytes());
+    if (files.length > limit) {
+      await _deleteAll({for (final file in files) file.path});
+      throw const TooManyPhotos();
+    }
+    final photos = <PickedPhoto>[];
+    for (final file in files) {
+      photos.add(PickedPhoto.of(await file.readAsBytes()));
+    }
+    return photos;
   }
 }
 
-// 고르기 창이 남긴 결과지 사진 파일을 지운다 (JM-149 PR 전 검토). 지우지 못해도 넘어간다 (앱 전용 캐시라 운영체제가 언젠가 치운다)
+// 고르기 창이 남긴 사진 파일을 지운다 (결과지 사진은 JM-149 PR 전 검토, 받지 않는 사진은 JM-152 검토)
+// 지우지 못해도 넘어간다 (앱 전용 캐시라 운영체제가 언젠가 치운다)
 Future<void> _deleteQuietly(String path) async {
   try {
     await File(path).delete();
   } catch (error) {
-    debugPrint('고른 결과지 사진 파일을 지우지 못했다: $error');
+    debugPrint('고른 사진 파일을 지우지 못했다: $error');
+  }
+}
+
+// 패키지가 줄인 사본 "폴더/scaled_이름"의 원본 자리 "폴더/이름" (줄인 사본이 아니면 받은 자리 그대로)
+// 앱이 닫혀 있는 사이 카메라로 찍으면 패키지는 찍은 원본을 줄이지 않고 그 자리만 남긴다. 다시 열린 앱이 찾을 때
+// 원본 옆에 줄인 사본을 만들어 사본만 주고, 원본은 지우지 않는다 (평소의 카메라는 줄인 뒤 원본을 지운다, JM-152 PR 전 검토)
+// 앨범에서 고른 사진의 원본 사본은 패키지가 만든 다른 폴더에 있어 여기서는 찾지 못한다 (JM-149 문서의 남긴 것 ⓑ)
+String _originalOf(String path) {
+  final slash = path.lastIndexOf('/');
+  final name = path.substring(slash + 1);
+  const scaled = 'scaled_';
+  if (!name.startsWith(scaled)) {
+    return path;
+  }
+  return path.substring(0, slash + 1) + name.substring(scaled.length);
+}
+
+Future<void> _deleteAll(Set<String> paths) async {
+  for (final path in paths) {
+    await _deleteQuietly(path);
   }
 }
 
@@ -121,6 +247,9 @@ String pickFailureText(Object error) {
     return '사진을 볼 수 없어요. 휴대폰 설정에서 찍먹의 사진 권한을 켜 주세요.';
   } else if (code == 'no_available_camera') {
     return '이 휴대폰에서는 카메라를 쓸 수 없어요. 앨범에서 골라 주세요.';
+  } else if (code == 'same_file_name') {
+    // 이름이 같은 두 사진을 함께 골랐다 (안드로이드, DevicePhotoPicker._checkPicked)
+    return '파일 이름이 같은 사진이 있어 가져오지 못했어요. 다른 사진을 골라 주세요.';
   } else {
     return '사진을 가져오지 못했어요. 다시 골라 주세요.';
   }

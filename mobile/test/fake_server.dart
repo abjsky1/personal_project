@@ -140,11 +140,17 @@ class SentPart {
   String get text => utf8.decode(bytes);
 }
 
-// 업로드 본문을 칸 이름마다 나눈다 (JM-130). 머리글의 boundary로 자르고, 바이트는 latin1로 하나씩 그대로 옮긴다
+// 업로드 본문을 칸 이름마다 나눈다 (JM-130). 같은 이름의 칸이 여럿이면 마지막 것 (여러 장의 사진은 multipartPartList)
 Map<String, SentPart> multipartParts(http.Request request) {
+  return {for (final (name, part) in multipartPartList(request)) name: part};
+}
+
+// 업로드 본문의 칸들을 보낸 차례대로 (JM-152: 사진 여러 장은 같은 이름 image로 한 장씩 간다)
+// 머리글의 boundary로 자르고, 바이트는 latin1로 하나씩 그대로 옮긴다
+List<(String, SentPart)> multipartPartList(http.Request request) {
   final boundary = request.headers['content-type']!.split('boundary=').last;
   final body = latin1.decode(request.bodyBytes);
-  final parts = <String, SentPart>{};
+  final parts = <(String, SentPart)>[];
   for (final chunk in body.split('--$boundary')) {
     // 맨 앞의 빈 조각과 맨 끝 표시(--)는 칸이 아니다
     if (chunk.isEmpty || chunk.startsWith('--')) {
@@ -155,7 +161,7 @@ Map<String, SentPart> multipartParts(http.Request request) {
     final headers = chunk.substring(2, headerEnd);
     final content = chunk.substring(headerEnd + 4, chunk.length - 2);
     final name = RegExp(r'name="([^"]*)"').firstMatch(headers)!.group(1)!;
-    parts[name] = SentPart(headers, latin1.encode(content));
+    parts.add((name, SentPart(headers, latin1.encode(content))));
   }
   return parts;
 }
@@ -172,6 +178,7 @@ http.Response jsonResponse(Object json, {int status = 200}) {
 // 글 하나. 바꾸고 싶은 값만 이름을 붙여 넘긴다
 // 좋아요, 댓글, 조회수(likeCount, commentCount, viewCount)는 JM-124에서 더한 칸이다
 // 끼니와 나만 보기(mealLabel, privatePost)는 JM-140에서 더한 칸이다. 비회원의 글은 끼니가 없다 (null)
+// 사진 수(photoCount)는 JM-152에서 더한 칸이다. 2 이상이면 카드에 여러 장 그림이 얹힌다
 Map<String, dynamic> feedPostJson(
   int id, {
   String status = 'DONE',
@@ -183,6 +190,7 @@ Map<String, dynamic> feedPostJson(
   String createdAt = '2026-11-28T08:24:58Z',
   String? meal,
   bool privatePost = false,
+  int photoCount = 1,
 }) {
   return {
     'id': id,
@@ -197,6 +205,7 @@ Map<String, dynamic> feedPostJson(
     'createdAt': createdAt,
     'mealLabel': meal,
     'privatePost': privatePost,
+    'photoCount': photoCount,
   };
 }
 

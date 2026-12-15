@@ -151,14 +151,16 @@ class PostApiTest {
         Map<String,Object> doneCard = cardOf(feed , done);
         // 보내는 값은 이것뿐이다 (비밀번호 해시, 위치, 촬영 시각은 없다)
         assertThat(doneCard).containsOnlyKeys("id" , "nickname" , "thumbnailPath" , "photoHeld" , "analysisStatus" , "totalKcal" ,
-                "likeCount" , "commentCount" , "viewCount" , "createdAt" , "mealLabel" , "privatePost");
+                "likeCount" , "commentCount" , "viewCount" , "createdAt" , "mealLabel" , "privatePost" , "photoCount");
         assertThat(doneCard).containsEntry("nickname" , "앱시험")
                 .containsEntry("thumbnailPath" , "/images/" + done.getThumbnailKey())
                 .containsEntry("photoHeld" , false)
                 .containsEntry("analysisStatus" , "DONE")
                 // 비회원의 글에는 끼니가 없고, 피드에는 나만 보기 글이 없다 (JM-140)
                 .containsEntry("mealLabel" , null)
-                .containsEntry("privatePost" , false);
+                .containsEntry("privatePost" , false)
+                // 사진이 한 장인 글 (JM-152. 여러 장은 MultiPhotoTest)
+                .containsEntry("photoCount" , 1);
         assertThat(decimal(doneCard.get("totalKcal"))).isEqualByComparingTo("325");
         assertUtcSeconds((String) doneCard.get("createdAt") , done.getCreatedAt());
 

@@ -14,6 +14,11 @@ dependencies:
   http: ^1.6.0
   image: ^4.13.1
   image_picker: ^1.2.4
+  # 안드로이드 15 이하에서도 사진 선택 도구를 켜는 값(useAndroidPhotoPicker)을 쓴다 (photo_picker.dart, JM-152 검토)
+  # image_picker가 이미 데려오는 패키지라 받는 것은 늘지 않는다. 판을 함께 올리게 image_picker와 같은 줄에 둔다
+  image_picker_android: ^0.8.13+25
+  # 위의 값을 켤 때 지금 쓰는 사진 고르기 패키지(ImagePickerPlatform.instance)를 찾는다. 테스트는 이것을 가짜로 바꾼다 (JM-149)
+  image_picker_platform_interface: ^2.11.2
   material_ui: ^1.1.0
   package_info_plus: ^10.2.2
   shared_preferences: ^2.5.6
@@ -24,8 +29,6 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.14.4
-  # 사진 고르기 패키지의 휴대폰 쪽을 테스트에서 가짜로 바꾼다 (photo_picker_test.dart, JM-149)
-  image_picker_platform_interface: ^2.11.2
 
 flutter:
   uses-material-design: true
