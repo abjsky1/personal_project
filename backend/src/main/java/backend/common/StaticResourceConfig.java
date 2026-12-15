@@ -32,5 +32,10 @@ public class StaticResourceConfig implements WebMvcConfigurer {
     public void addResourceHandlers(ResourceHandlerRegistry registry){
         registry.addResourceHandler("/favicon.ico").addResourceLocations("/")
                 .setCacheControl(CacheControl.maxAge(Duration.ofDays(1)));
+        // 서비스 워커 /sw.js (JM-120)는 브라우저가 언제나 서버에 바뀌었는지 묻게 한다 (no-cache). 서비스 워커는 지문 없는 이 주소로만 등록되어서,
+        // 1년 저장해 두면 고쳐도 그 브라우저의 알림 처리가 오래 예전 그대로다. 웹 앱 정보 /manifest.json도 지문 없는 주소라 하루만
+        registry.addResourceHandler("/sw.js").addResourceLocations("/").setCacheControl(CacheControl.noCache());
+        registry.addResourceHandler("/manifest.json").addResourceLocations("/")
+                .setCacheControl(CacheControl.maxAge(Duration.ofDays(1)));
     }
 }

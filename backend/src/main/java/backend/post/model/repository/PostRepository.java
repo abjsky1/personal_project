@@ -90,6 +90,9 @@ public interface PostRepository extends JpaRepository<Post,Long> {
     // 내 기록 (JM-51): 한 회원이 그날 먹은 지우지 않은 글, 올린 차례로. 색인 (member_id, eaten_on)
     List<Post> findByMemberIdAndStatusAndEatenOnOrderByIdAsc(Long memberId , PostStatus status , LocalDate eatenOn);
 
+    // 회원이 그날 그 끼니의 글을 올렸는지 (JM-120, 끼니 알림은 올린 끼니에 보내지 않는다)
+    boolean existsByMemberIdAndStatusAndEatenOnAndMeal(Long memberId , PostStatus status , LocalDate eatenOn , Meal meal);
+
     // 끼니를 채우기 전의 회원 글 (JM-51, MemberMealFiller). 비회원의 글은 끼니가 없어서 찾지 않는다
     @Query("select p from Post p where p.memberId is not null and p.eatenOn is null")
     List<Post> findMemberPostsWithoutMeal();

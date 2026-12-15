@@ -32,6 +32,8 @@ public enum Screen {
     ACCOUNT_PASSWORD("/me/account/password"),
     ACCOUNT_LOGINS("/me/account/logins"),
     ACCOUNT_WITHDRAW("/me/account/withdraw"),
+    // 끼니 알림 설정 (JM-120). 고른 시각과 기기는 남기지 않는다: 화면 이름만
+    ACCOUNT_REMINDERS("/me/account/reminders"),
     WITHDRAWN("/me/account/withdrawn"),
     // 마이페이지의 내 글 (JM-115)
     MY_POSTS("/me/posts"),

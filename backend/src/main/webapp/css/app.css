@@ -3449,3 +3449,30 @@ a.notice-row:hover {
 .today-line strong {
 	font-size: 1.05rem;
 }
+
+/* ---- 끼니 알림 (JM-120): 끼니마다 받기 칸과 시각 칸을 한 줄에 ---- */
+.reminder-meal {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin-top: 8px;
+}
+
+.reminder-meal label.checkbox {
+	margin-top: 0;
+}
+
+.reminder-meal input[type="time"] {
+	width: auto;
+	min-width: 120px;
+}
+
+.reminder-devices .plain-button {
+	margin-top: 12px;
+}
+
+/* hidden 속성이 단추의 display보다 앞서게 (아래 script가 상태에 맞는 단추 하나만 보인다) */
+.reminder-devices [hidden] {
+	display: none;
+}
