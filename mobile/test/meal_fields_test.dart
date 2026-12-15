@@ -178,7 +178,7 @@ void main() {
       expect(mealDayBoxText(DateTime(2026, 1, 5)), '2026. 01. 05.');
 
       final member = PostUpload(
-        photo: null,
+        photos: const [],
         memo: '',
         locationConsent: false,
         uploadKey: 'k',
@@ -190,7 +190,7 @@ void main() {
       expect(member['eatenOn'], '2026-12-09');
       expect(member['visibility'], 'PRIVATE');
       final guest = PostUpload(
-        photo: null,
+        photos: const [],
         nickname: '앱러',
         password: '1234',
         memo: '',

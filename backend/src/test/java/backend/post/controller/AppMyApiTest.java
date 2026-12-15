@@ -42,7 +42,9 @@ import backend.member.model.repository.MemberRepository;
 import backend.member.service.LoginService;
 import backend.post.model.entity.Meal;
 import backend.post.model.entity.Post;
+import backend.post.model.entity.PostPhoto;
 import backend.post.model.entity.PostVisibility;
+import backend.post.model.repository.PostPhotoRepository;
 import backend.post.model.repository.PostRepository;
 import backend.post.model.vo.MealDay;
 import backend.userevent.model.vo.Requester;
@@ -68,6 +70,9 @@ class AppMyApiTest {
 
     @Autowired
     private PostRepository postRepository;
+
+    @Autowired
+    private PostPhotoRepository postPhotoRepository;
 
     @Autowired
     private FoodAnalysisRepository foodAnalysisRepository;
@@ -117,6 +122,10 @@ class AppMyApiTest {
         postRepository.saveAndFlush(deleted);
         saveMemberPost(other , Meal.LUNCH , day , PostVisibility.PUBLIC);
         done(lunch , "512.5" , "60" , "20" , "15");
+        // 점심 글은 사진 세 장 (JM-152): 둘째, 셋째 장은 post_photos에 있다
+        postPhotoRepository.save(new PostPhoto(lunch.getId() , 2 , "jmappmy01-2.jpg"));
+        postPhotoRepository.save(new PostPhoto(lunch.getId() , 3 , "jmappmy01-3.jpg"));
+        entityManager.flush();
         entityManager.clear();
 
         MvcResult result = me("/api/me/posts" , owner)
@@ -135,12 +144,14 @@ class AppMyApiTest {
         // 카드는 앱 피드와 같은 칸에 끼니와 나만 보기 (JM-140)
         Map<String,Object> dinnerCard = json.read("$.posts[0]");
         assertThat(dinnerCard).containsOnlyKeys("id" , "nickname" , "thumbnailPath" , "photoHeld" , "analysisStatus" , "totalKcal" ,
-                "likeCount" , "commentCount" , "viewCount" , "createdAt" , "mealLabel" , "privatePost");
+                "likeCount" , "commentCount" , "viewCount" , "createdAt" , "mealLabel" , "privatePost" , "photoCount");
         assertThat(dinnerCard).containsEntry("nickname" , "앱내글하나").containsEntry("mealLabel" , "저녁").containsEntry("privatePost" , true)
                 .containsEntry("analysisStatus" , "PENDING").containsEntry("totalKcal" , null)
-                .containsEntry("thumbnailPath" , "/images/" + dinner.getThumbnailKey());
+                .containsEntry("thumbnailPath" , "/images/" + dinner.getThumbnailKey())
+                .containsEntry("photoCount" , 1);
         Map<String,Object> lunchCard = json.read("$.posts[1]");
-        assertThat(lunchCard).containsEntry("mealLabel" , "점심").containsEntry("privatePost" , false).containsEntry("analysisStatus" , "DONE");
+        assertThat(lunchCard).containsEntry("mealLabel" , "점심").containsEntry("privatePost" , false).containsEntry("analysisStatus" , "DONE")
+                .containsEntry("photoCount" , 3);
         assertThat(new BigDecimal(lunchCard.get("totalKcal").toString())).isEqualByComparingTo("512.5");
 
         // 마지막 쪽 뒤의 번호는 빈 목록 (앱 피드와 같다: 마지막 쪽을 다시 주지 않는다)

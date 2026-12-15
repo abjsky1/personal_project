@@ -98,6 +98,35 @@ void main() {
     expect(oldPost.viewCount, isNull);
   });
 
+  test('카드의 사진 수와 글의 사진 주소들을 읽고, 서버가 보내지 않으면 한 장으로 본다 (JM-152 배포 전)', () {
+    expect(FeedPost.fromJson(feedPostJson(1, photoCount: 3)).photoCount, 3);
+    final old = feedPostJson(2)..remove('photoCount');
+    expect(FeedPost.fromJson(old).photoCount, 1);
+    // 좋아요, 댓글, 분석을 바꾼 카드도 사진 수는 그대로다
+    final card = FeedPost.fromJson(feedPostJson(3, photoCount: 4));
+    expect(card.withLikeCount(5).photoCount, 4);
+    expect(card.withCommentCount(2).photoCount, 4);
+    expect(
+      card.withAnalysisOf(PostDetail.fromJson(confirmedPostJson())).photoCount,
+      4,
+    );
+
+    // 글: 사진 주소들을 올린 차례대로. 예전 서버(목록 없음)는 첫 장 하나, 가린 사진은 빈 목록
+    final json = confirmedPostJson();
+    expect(PostDetail.fromJson(json).imagePaths, ['/images/big-203.jpg']);
+    json['imagePaths'] = ['/images/big-203.jpg', '/images/big-203-2.jpg'];
+    expect(PostDetail.fromJson(json).imagePaths, [
+      '/images/big-203.jpg',
+      '/images/big-203-2.jpg',
+    ]);
+    json['imagePath'] = null;
+    json.remove('imagePaths');
+    expect(PostDetail.fromJson(json).imagePaths, isEmpty);
+    // 글자가 아닌 칸이 섞이면 읽을 때 실패한다 (화면은 글을 받지 못한 것으로 알린다. 그릴 때 터지지 않는다, JM-152 검토)
+    json['imagePaths'] = ['/images/big-203.jpg', 7];
+    expect(() => PostDetail.fromJson(json), throwsA(isA<TypeError>()));
+  });
+
   test('태그 목록: 묶음과 태그, 보이는 이름 찾기, 서버의 순서로 줄 세우기 (JM-123)', () {
     final catalog = TagCatalog.fromJson(tagsJson());
     expect(catalog.groups.map((group) => group.label), ['종류', '나라', '맵기']);
@@ -222,7 +251,7 @@ void main() {
       'name': '마라샹궈',
     });
     final upload = PostUpload(
-      photo: null,
+      photos: const [],
       nickname: '앱러',
       password: '1234',
       memo: '',

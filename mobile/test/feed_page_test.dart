@@ -175,6 +175,201 @@ void main() {
     semantics.dispose();
   });
 
+  // 사진 여러 장 그림 (JM-152): 사진이 2장 이상인 글만, 올린 때 띠의 바로 왼쪽에. 가린 사진의 글에는 없다 (웹 카드와 같다)
+  testWidgets(
+    '카드: 사진이 여러 장인 글은 올린 때 띠의 왼쪽에 여러 장 그림, 한 장이거나 가린 글에는 없다 (JM-152)',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final server = FakeServer();
+      server.answerJson(
+        'GET /api/posts?page=1',
+        feedPageJson([
+          feedPostJson(3, photoCount: 3),
+          feedPostJson(2),
+          feedPostJson(
+            1,
+            status: 'NOT_FOOD',
+            kcal: null,
+            photoHeld: true,
+            photoCount: 2,
+          ),
+        ]),
+      );
+      server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
+      await showFeed(tester, server);
+
+      final cards = find.byType(FeedCard);
+      final mark = find.byType(MultiPhotoMark);
+      expect(mark, findsOneWidget);
+      expect(find.descendant(of: cards.at(0), matching: mark), findsOneWidget);
+      // 띠의 바로 왼쪽(3 띄움), 띠와 같은 높이의 가운데. 띠는 예전 자리 그대로(사진의 오른쪽 위에서 4 안쪽)
+      final photo = tester.getRect(
+        find
+            .descendant(of: cards.at(0), matching: find.byType(AspectRatio))
+            .first,
+      );
+      final band = tester.getRect(
+        find
+            .ancestor(
+              of: find.descendant(of: cards.at(0), matching: cardDate),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      final icon = tester.getRect(mark);
+      expect(band.right, moreOrLessEquals(photo.right - 4));
+      expect(band.top, moreOrLessEquals(photo.top + 4));
+      expect(icon.size, const Size(16, 16));
+      expect(icon.right, moreOrLessEquals(band.left - 3));
+      expect(icon.center.dy, moreOrLessEquals(band.center.dy));
+      expect(icon.top, greaterThanOrEqualTo(photo.top));
+      // 화면 읽기 프로그램은 올린 때 바로 앞에 "사진 여러 장"을 읽는다 (웹의 숨은 글자와 같은 말)
+      expect(
+        tester.getSemantics(cards.at(0)).label,
+        endsWith('\n사진 여러 장\n$cardDateSpoken'),
+      );
+      expect(
+        tester.getSemantics(cards.at(1)).label,
+        isNot(contains('사진 여러 장')),
+      );
+      expect(
+        tester.getSemantics(cards.at(2)).label,
+        isNot(contains('사진 여러 장')),
+      );
+      semantics.dispose();
+    },
+  );
+
+  testWidgets('글자를 크게 키운 좁은 화면에서도 여러 장 그림과 띠는 사진 안에 있고 넘치지 않는다 (JM-152)', (
+    tester,
+  ) async {
+    // 360 폭 안드로이드에 글자 크기 3배, 지난해의 긴 날짜 (JM-124의 띠 시험과 같은 조건)
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    tester.platformDispatcher.textScaleFactorTestValue = 3;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final now = DateTime.now();
+    final lastYear = DateTime.utc(now.year - 1, 6, 15, 3);
+    await showOnePost(
+      tester,
+      feedPostJson(
+        5,
+        status: 'NOT_FOOD',
+        kcal: null,
+        photoCount: 4,
+        createdAt: lastYear.toIso8601String(),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+    final photo = tester.getRect(
+      find
+          .descendant(
+            of: find.byType(FeedCard),
+            matching: find.byType(AspectRatio),
+          )
+          .first,
+    );
+    final icon = tester.getRect(find.byType(MultiPhotoMark));
+    expectOnPhotoTopRight(tester, find.text(formatCardWhen(lastYear, now)));
+    expect(icon.left, greaterThanOrEqualTo(photo.left));
+    expect(icon.top, greaterThanOrEqualTo(photo.top));
+  });
+
+  testWidgets('글자를 작게 줄여 띠가 그림보다 낮아져도 띠는 사진 한 장인 카드와 같은 자리다 (JM-152 검토)', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 0.85;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final server = FakeServer();
+    server.answerJson(
+      'GET /api/posts?page=1',
+      feedPageJson([feedPostJson(2, photoCount: 3), feedPostJson(1)]),
+    );
+    server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
+    await showFeed(tester, server);
+
+    final cards = find.byType(FeedCard);
+    // 카드마다 사진 칸과 올린 때 띠의 자리
+    (Rect, Rect) photoAndBand(int index) {
+      final photo = tester.getRect(
+        find
+            .descendant(of: cards.at(index), matching: find.byType(AspectRatio))
+            .first,
+      );
+      final band = tester.getRect(
+        find
+            .ancestor(
+              of: find.descendant(of: cards.at(index), matching: cardDate),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      return (photo, band);
+    }
+
+    final (manyPhoto, manyBand) = photoAndBand(0);
+    final (onePhoto, oneBand) = photoAndBand(1);
+    // 띠가 그림(16)보다 낮다: 이때도 띠는 사진의 위에서 4
+    expect(manyBand.height, lessThan(16));
+    expect(manyBand.top - manyPhoto.top, moreOrLessEquals(4));
+    expect(
+      manyBand.top - manyPhoto.top,
+      moreOrLessEquals(oneBand.top - onePhoto.top),
+    );
+    expect(manyBand.height, moreOrLessEquals(oneBand.height));
+    expect(manyBand.right - manyPhoto.right, moreOrLessEquals(-4));
+    // 그림은 띠의 가운데 높이에 그대로 16
+    final icon = tester.getRect(find.byType(MultiPhotoMark));
+    expect(icon.size, const Size(16, 16));
+    expect(icon.center.dy, moreOrLessEquals(manyBand.center.dy));
+  });
+
+  testWidgets('여러 장 그림은 웹과 같은 모양을 그린다: 그림자 다음에 흰 선과 흰 사각형 (JM-152 검토)', (
+    tester,
+  ) async {
+    await showOnePost(tester, feedPostJson(3, photoCount: 2));
+    final scale = 16 / 24;
+    const shadow = Color(0x8C000000);
+    expect(
+      find.descendant(
+        of: find.byType(MultiPhotoMark),
+        matching: find.byType(CustomPaint),
+      ),
+      paints
+        ..save()
+        ..translate(x: 0, y: 1)
+        ..path(color: shadow)
+        ..rrect(color: shadow)
+        ..restore()
+        ..path(color: Colors.white, style: PaintingStyle.stroke)
+        ..rrect(
+          rrect: RRect.fromLTRBR(
+            3.5 * scale,
+            7.5 * scale,
+            16.5 * scale,
+            20.5 * scale,
+            Radius.circular(2.5 * scale),
+          ),
+          color: Colors.white,
+        ),
+    );
+  });
+
+  testWidgets(
+    '사진 자리에 안내 글이 있으면(썸네일 주소가 아직 없음) 여러 장이어도 그림을 얹지 않는다 (JM-152 검토)',
+    (tester) async {
+      // 가렸다 풀린 글: 사진은 풀렸지만 서버가 아직 썸네일 주소를 주지 않았다
+      await showOnePost(tester, {
+        ...feedPostJson(4, photoCount: 3),
+        'thumbnailPath': null,
+      });
+      expect(find.byType(HeldPhoto), findsOneWidget);
+      expect(find.byType(MultiPhotoMark), findsNothing);
+    },
+  );
+
   testWidgets('아이콘은 숫자와 상관없이 같은 자리: 모두 99+일 때 양쪽 끝과 가운데 (JM-124, 운영자 12-05)', (
     tester,
   ) async {
@@ -573,7 +768,9 @@ void main() {
       );
       server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
       final picker = FakePicker()
-        ..lost = PickedPhoto.of(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]));
+        ..lost = [
+          PickedPhoto.of(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0])),
+        ];
       final api = ApiClient(baseUrl: 'https://test', client: server.client());
       await tester.pumpWidget(
         MaterialApp(
@@ -596,6 +793,41 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('찍먹러1'), findsOneWidget);
       expect(find.text('앨범에서 고르기'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    '4장보다 많이 고르던 중에 앱이 닫혔으면 사진 없이 사진 올리기 화면을 열고 다시 고르라고 알린다 (JM-152 검토)',
+    (tester) async {
+      final server = FakeServer();
+      server.answerJson(
+        'GET /api/posts?page=1',
+        feedPageJson([feedPostJson(1)]),
+      );
+      server.answerJson('GET /api/posts?page=2', feedPageJson([], page: 2));
+      final picker = FakePicker()
+        ..lost = List.filled(
+          5,
+          PickedPhoto.of(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0])),
+        );
+      final api = ApiClient(baseUrl: 'https://test', client: server.client());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FeedPage(api: api, picker: picker),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(picker.recoverAsked, 1);
+      expect(find.text('앨범에서 고르기'), findsOneWidget);
+      expect(find.text('사진은 4장까지 올릴 수 있어요. 다시 골라 주세요.'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(UploadPage),
+          matching: find.byType(Image),
+        ),
+        findsNothing,
+      );
     },
   );
 

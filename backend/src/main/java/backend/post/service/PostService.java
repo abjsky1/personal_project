@@ -202,7 +202,7 @@ public class PostService {
             // 셋 이상이 함께 와서 먼저 쪽이 되돌려지면 MySQL이 교착으로 기다리던 쪽 하나를 되돌린다 (잠금 실패. 회원가입의 SignupService와 같다)
             // → 이긴 글의 번호를 준다. 그런 글이 아직 없으면 열쇠와 상관없는 오류이거나 이긴 쪽이 아직 저장 중이라 그대로 던진다
             //   (앱은 실패를 보이고, 다시 누르면 같은 열쇠라 그 글이 열린다)
-            // 진 쪽이 저장한 사진 파일 셋은 남는다: 여기서는 지우지 않고(S3 지우기는 보관함의 완전 삭제만 쓴다, JM-132),
+            // 진 쪽이 저장한 사진 파일(첫 장의 셋과 둘째 장부터 한 장씩, 4장이면 여섯)은 남는다: 여기서는 지우지 않고(S3 지우기는 보관함의 완전 삭제만 쓴다, JM-132),
             // 글이 없는 사진은 주소로 나가지 않는다 (PhotoVisibility, JM-95). 위의 "DB 저장이 실패하면"과 같은 파일이다
             Long winner = savedByUploadKey(uploadKey);
             if(winner == null){
@@ -500,13 +500,16 @@ public class PostService {
 
     // 읽은 한 쪽을 앱의 카드로 바꾼다 (앱 피드와 앱의 내 글이 같이 쓴다)
     // 이 쪽 글들의 분석 기록과 댓글 수는 한 번에 읽는다. 댓글이 없는 글은 지도에 없으므로 0으로 본다
+    // 사진 수도 웹 피드처럼 둘째 장부터의 사진을 한 번에 읽어 센다 (JM-152). 한 장인 글은 지도에 없으므로 1장이다
     private AppFeedPage appPageOf(Page<Post> page){
         List<Post> posts = page.getContent();
         List<Long> postIds = posts.stream().map(Post::getId).toList();
         Map<Long,FoodAnalysis> analyses = analysesOf(postIds);
         Map<Long,Long> commentCounts = commentService.countByPostIds(postIds);
+        Map<Long,List<String>> extraImageKeys = extraImageKeysOf(postIds);
         List<AppPostCard> cards = posts.stream()
-                .map(post -> AppPostCard.from(post , analyses.get(post.getId()) , commentCounts.getOrDefault(post.getId() , 0L)))
+                .map(post -> AppPostCard.from(post , analyses.get(post.getId()) , commentCounts.getOrDefault(post.getId() , 0L) ,
+                        1 + extraImageKeys.getOrDefault(post.getId() , List.of()).size()))
                 .toList();
         return new AppFeedPage(cards , page.getNumber() + 1 , page.getTotalPages() , page.getTotalElements());
     }

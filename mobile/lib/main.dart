@@ -8,6 +8,7 @@ import 'api_config.dart';
 import 'app_agent.dart';
 import 'home_page.dart';
 import 'login_session.dart';
+import 'photo_picker.dart';
 import 'styles.dart';
 
 // 서버 주소를 고르고, 앱 이름표를 모든 연결에 붙인 뒤 첫 화면(아래 탭 막대와 피드)을 띄운다 (JM-90, JM-134, 기획서 19절)
@@ -15,6 +16,8 @@ import 'styles.dart';
 Future<void> main() async {
   // 1. 플러그인(앱 버전, 기기 정보)을 쓰기 전에 플러터 엔진과 연결한다
   WidgetsFlutterBinding.ensureInitialized();
+  //    안드로이드 15 이하에서도 사진 선택 도구로 고르게 한다 (여러 장 고르기의 4장 한도가 고르기 창에서 걸린다, JM-152 검토)
+  usePhotoPickerOnAndroid();
   // 2. 서버 주소를 고른다 (출시 빌드와 프로필 빌드는 https 주소만)
   final baseUrl = ApiConfig.baseUrl();
   // 3. 앱 이름표를 만들어, 앱이 만드는 모든 HTTP 연결(API 호출과 사진 받기)에 붙인다 (기획서 19.3절)

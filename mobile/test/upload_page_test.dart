@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:jjikmuk/api_client.dart';
+import 'package:jjikmuk/comment_forms.dart' show GreenButton;
+import 'package:jjikmuk/common_widgets.dart' show PhotoPickButton;
 import 'package:jjikmuk/models.dart';
 import 'package:jjikmuk/photo_picker.dart';
 import 'package:jjikmuk/styles.dart';
@@ -28,6 +30,8 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(800, 3000),
     double devicePixelRatio = 1,
+    List<PickedPhoto> initialPhotos = const [],
+    bool initialTooMany = false,
   }) async {
     final server = FakeServer();
     final picker = FakePicker();
@@ -54,11 +58,20 @@ void main() {
             body: Column(children: [Text('글 $id'), Text('비밀번호 $password')]),
           ),
           onFeedChanged: () => feedChanges.add('새로 받기'),
+          initialPhotos: initialPhotos,
+          initialTooMany: initialTooMany,
         ),
       ),
     );
     await tester.pumpAndSettle();
     return (server: server, picker: picker, feedChanges: feedChanges);
+  }
+
+  // 고른 사진 하나 (화면 읽기 이름으로 찾는다: 한 장이면 "고른 사진", 여러 장이면 웹과 같이 "2번째 사진", JM-152)
+  Finder pickedImage(String label) {
+    return find.byWidgetPredicate(
+      (widget) => widget is Image && widget.semanticLabel == label,
+    );
   }
 
   // 입력 칸 (0 닉네임, 1 비밀번호, 2 메모)
@@ -89,8 +102,10 @@ void main() {
 
       expect(find.text('사진 올리기'), findsOneWidget);
       for (final text in [
-        '사진',
-        'JPEG 또는 PNG, 10MB까지. 올린 사진의 위치 정보(EXIF)는 지우고 저장해요.',
+        // 사진은 4장까지 (JM-152, 웹 글쓰기와 같은 이름과 안내)
+        '사진 (4장까지)',
+        'JPEG 또는 PNG, 한 장에 10MB까지. 첫 장이 피드에 보이고, 글에서는 모두 넘겨 볼 수 있어요. '
+            '올린 사진의 위치 정보(EXIF)는 지우고 저장해요.',
         '칼로리 분석을 위해 위치 정보를 지운 사진을 Google(Gemini)로 보내요.',
         '닉네임',
         '비밀번호',
@@ -134,6 +149,8 @@ void main() {
       await tester.tap(find.text('사진 찍기'));
       await tester.pumpAndSettle();
       expect(picker.asked, [PhotoSource.gallery, PhotoSource.camera]);
+      // 둘 다 4장까지 고르라고 연다 (카메라는 한 장만 찍는다, JM-152)
+      expect(picker.askedLimits, [4, 4]);
       expect(server.received, isEmpty);
       expect(feedChanges, isEmpty);
     },
@@ -251,7 +268,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('올리기'));
     await tester.pumpAndSettle();
-    expect(find.text('사진은 10MB까지 올릴 수 있어요.'), findsOneWidget);
+    expect(find.text('사진은 한 장에 10MB까지 올릴 수 있어요.'), findsOneWidget);
     expect(server.received, isEmpty);
 
     // 딱 10MB(10,485,760바이트)는 보낸다 (서버의 한도도 10MB까지 받는다)
@@ -273,12 +290,112 @@ void main() {
     picker.next = jpeg;
     await tester.tap(find.text('앨범에서 고르기'));
     await tester.pumpAndSettle();
-    expect(find.text('사진은 10MB까지 올릴 수 있어요.'), findsNothing);
+    expect(find.text('사진은 한 장에 10MB까지 올릴 수 있어요.'), findsNothing);
     server.answers[uploadKey] = http.Response('<html>413</html>', 413);
     await tester.tap(find.text('올리기'));
     await tester.pumpAndSettle();
-    expect(find.text('사진은 10MB까지 올릴 수 있어요.'), findsOneWidget);
+    expect(find.text('사진은 한 장에 10MB까지 올릴 수 있어요.'), findsOneWidget);
     expect(server.received, [uploadKey]);
+    expect(feedChanges, isEmpty);
+  });
+
+  // 사진 여러 장 (JM-152): 앨범에서 고른 차례대로 작은 사진을 보이고, 같은 칸 이름(image)으로 차례대로 보낸다
+  testWidgets('앨범에서 여러 장을 고르면 차례대로 작은 사진을 보이고, 올리면 고른 차례대로 모두 보낸다', (
+    tester,
+  ) async {
+    final (:server, :picker, :feedChanges) = await showUpload(tester);
+    final photos = [
+      for (var i = 1; i <= 3; i++)
+        PickedPhoto.of(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0x00, i])),
+    ];
+    picker.nextMany = photos;
+    await tester.tap(find.text('앨범에서 고르기'));
+    await tester.pumpAndSettle();
+
+    // 크게 한 장이 아니라 72 크기의 작은 사진 셋 (웹의 .photo-picks), 고른 차례대로
+    expect(find.byType(Image), findsNWidgets(3));
+    for (var i = 1; i <= 3; i++) {
+      final thumb = tester.widget<Image>(pickedImage('$i번째 사진'));
+      // Image.memory는 줄여 그리려고 ResizeImage로 싼다. 그 안의 바이트가 i번째로 고른 사진이다
+      final memory = (thumb.image as ResizeImage).imageProvider as MemoryImage;
+      expect(memory.bytes, photos[i - 1].bytes);
+    }
+    expect(tester.getSize(find.byType(Image).first), const Size(72, 72));
+
+    await tester.enterText(field(0), '앱러');
+    await tester.enterText(field(1), '1234');
+    server.answerJson(uploadKey, {'id': 41}, status: 201);
+    await tester.tap(find.text('올리기'));
+    await tester.pumpAndSettle();
+
+    final images = multipartPartList(server.requests.single)
+        .where((part) => part.$1 == 'image')
+        .map((part) => part.$2.bytes)
+        .toList();
+    expect(images, [for (final photo in photos) photo.bytes]);
+    expect(find.text('글 41'), findsOneWidget);
+    expect(feedChanges, ['새로 받기']);
+  });
+
+  testWidgets('다시 고르면 고른 사진이 모두 바뀌고(웹과 같다), 고르지 않고 닫으면 그대로다. 카메라는 한 장으로 바꾼다', (
+    tester,
+  ) async {
+    final (:server, :picker, :feedChanges) = await showUpload(tester);
+    picker.nextMany = [jpeg, jpeg, jpeg];
+    await tester.tap(find.text('앨범에서 고르기'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsNWidgets(3));
+
+    picker.nextMany = const [];
+    await tester.tap(find.text('앨범에서 고르기'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsNWidgets(3));
+
+    picker.nextMany = [jpeg, jpeg];
+    await tester.tap(find.text('앨범에서 고르기'));
+    await tester.pumpAndSettle();
+    expect(pickedImage('2번째 사진'), findsOneWidget);
+    expect(pickedImage('3번째 사진'), findsNothing);
+
+    // 카메라로 찍은 한 장은 예전처럼 크게 보인다
+    picker.nextMany = null;
+    picker.next = jpeg;
+    await tester.tap(find.text('사진 찍기'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsOneWidget);
+    expect(pickedImage('고른 사진'), findsOneWidget);
+    expect(server.received, isEmpty);
+    expect(feedChanges, isEmpty);
+  });
+
+  testWidgets('여러 장 가운데 한 장이라도 10MB가 넘으면 보내지 않고, 4장보다 많이 오면 받지 않고 알린다', (
+    tester,
+  ) async {
+    final (:server, :picker, :feedChanges) = await showUpload(tester);
+    picker.nextMany = [jpeg, PickedPhoto.of(Uint8List(10 * 1024 * 1024 + 1))];
+    await tester.tap(find.text('앨범에서 고르기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('올리기'));
+    await tester.pumpAndSettle();
+    expect(find.text('사진은 한 장에 10MB까지 올릴 수 있어요.'), findsOneWidget);
+    expect(server.received, isEmpty);
+
+    // 옛 고르기 창(사진 선택 도구가 없는 안드로이드)은 막지 못해 4장보다 많이 올 수 있다 (가짜 고르기가 TooManyPhotos를 던진다)
+    // 고른 사진을 그대로 두고 웹과 같은 문구를 보인다
+    picker.nextMany = List.filled(5, jpeg);
+    await tester.tap(find.text('앨범에서 고르기'));
+    await tester.pumpAndSettle();
+    expect(find.text('사진은 4장까지 올릴 수 있어요. 다시 골라 주세요.'), findsOneWidget);
+    expect(pickedImage('2번째 사진'), findsOneWidget);
+    expect(pickedImage('3번째 사진'), findsNothing);
+
+    // 4장은 받는다 (문구는 지운다)
+    picker.nextMany = List.filled(4, jpeg);
+    await tester.tap(find.text('앨범에서 고르기'));
+    await tester.pumpAndSettle();
+    expect(find.text('사진은 4장까지 올릴 수 있어요. 다시 골라 주세요.'), findsNothing);
+    expect(pickedImage('4번째 사진'), findsOneWidget);
+    expect(picker.askedLimits, [4, 4, 4]);
     expect(feedChanges, isEmpty);
   });
 
@@ -399,6 +516,42 @@ void main() {
     },
   );
 
+  testWidgets('여러 장은 한 장마다 2분을 기다린다: 3장이면 2분이 지나도 보내고 6분에 끊는다 (JM-152 검토)', (
+    tester,
+  ) async {
+    final (:server, :picker, :feedChanges) = await showUpload(tester);
+    picker.nextMany = [
+      for (var i = 0; i < 3; i++) PickedPhoto.of(Uint8List(200 * 1024)),
+    ];
+    await tester.tap(find.text('앨범에서 고르기'));
+    await tester.pumpAndSettle();
+    expect(ApiClient.uploadTimeoutFor(3), const Duration(minutes: 6));
+
+    // 아주 느린 연결: 100KB를 보낸 뒤 멈춘다. 한 장의 2분이 지나도 끊지 않는다
+    server.cutAfterBytes = 100 * 1024;
+    server.stallInsteadOfCut = true;
+    await tester.tap(find.text('올리기'));
+    await tester.pump(ApiClient.uploadTimeout + const Duration(seconds: 1));
+    expect(find.text('올리는 중…'), findsOneWidget);
+    expect(server.aborted, isEmpty);
+    await tester.pump(
+      ApiClient.uploadTimeoutFor(3) -
+          ApiClient.uploadTimeout -
+          const Duration(seconds: 2),
+    );
+    expect(find.text('올리는 중…'), findsOneWidget);
+    expect(server.aborted, isEmpty);
+    // 6분이 되면 끊는다
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(server.aborted, [uploadKey]);
+    expect(
+      find.text('사진을 다 보내지 못해 글이 올라가지 않았어요. 인터넷 연결을 확인하고 다시 올려 주세요.'),
+      findsOneWidget,
+    );
+    expect(feedChanges, isEmpty);
+  });
+
   testWidgets('답을 받지 못해 다시 누르면 같은 올리기 열쇠를 보내고, 다른 사진을 고르면 새 열쇠를 만든다 (JM-131)', (
     tester,
   ) async {
@@ -446,6 +599,52 @@ void main() {
     expect(keys, everyElement(matches(RegExp(r'^[0-9a-f]{32}$'))));
     expect(keys[1], keys[0]);
     expect(keys[2], isNot(keys[0]));
+  });
+
+  testWidgets('4장보다 많이 와서 받지 않았으면 올리기 열쇠도 그대로다: 다시 누르면 같은 올리기다 (JM-152 검토)', (
+    tester,
+  ) async {
+    final (:server, :picker, :feedChanges) = await showUpload(tester);
+    final two = [
+      jpeg,
+      PickedPhoto.of(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x22])),
+    ];
+    picker.nextMany = two;
+    await tester.tap(find.text('앨범에서 고르기'));
+    await tester.pumpAndSettle();
+    await tester.enterText(field(0), '앱러');
+    await tester.enterText(field(1), '1234');
+
+    // 다 보냈는데 답을 받지 못함
+    final lost = Completer<http.Response>();
+    server.held[uploadKey] = lost.future;
+    await tester.tap(find.text('올리기'));
+    await tester.pump();
+    lost.completeError(http.ClientException('연결이 끊김'));
+    await tester.pumpAndSettle();
+
+    // 5장을 골랐다가 받지 않음: 고른 두 장도 열쇠도 그대로다
+    picker.nextMany = List.filled(5, jpeg);
+    await tester.tap(find.text('앨범에서 고르기'));
+    await tester.pumpAndSettle();
+    expect(find.text('사진은 4장까지 올릴 수 있어요. 다시 골라 주세요.'), findsOneWidget);
+
+    server.answerJson(uploadKey, {'id': 314}, status: 201);
+    await tester.tap(find.text('올리기'));
+    await tester.pumpAndSettle();
+    expect(find.text('글 314'), findsOneWidget);
+
+    final keys = [
+      for (final request in server.requests)
+        multipartParts(request)['uploadKey']!.text,
+    ];
+    expect(keys, hasLength(2));
+    expect(keys[1], keys[0]);
+    final sent = multipartPartList(server.requests.last)
+        .where((part) => part.$1 == 'image')
+        .map((part) => part.$2.bytes)
+        .toList();
+    expect(sent, [for (final photo in two) photo.bytes]);
   });
 
   // 답을 받지 못한 올리기 뒤에 비밀번호를 password로 바꿔 다시 올린다 (글 313이 된다)
@@ -585,22 +784,98 @@ void main() {
     },
   );
 
-  testWidgets('고르기 창이 열려 있는 동안 또 눌러도 창을 하나만 연다 (JM-130 검토)', (tester) async {
-    final (:server, :picker, :feedChanges) = await showUpload(tester);
-    final choosing = Completer<PickedPhoto?>();
-    picker.hold = choosing;
-    await tester.tap(find.text('사진 찍기'));
-    await tester.pump();
-    // 진짜 패키지는 두 번째 부름을 거절해서(already_active) "사진을 가져오지 못했어요"가 된다
-    await tester.tap(find.text('사진 찍기'));
-    await tester.tap(find.text('앨범에서 고르기'));
-    await tester.pump();
-    expect(picker.asked, [PhotoSource.camera]);
+  testWidgets(
+    '고르기 창이 열려 있거나 사진을 가져오는 동안은 "사진을 가져오는 중…"을 보이고 단추를 막는다. 또 눌러도 창을 하나만 연다 (JM-130 검토, JM-152 검토)',
+    (tester) async {
+      final (:server, :picker, :feedChanges) = await showUpload(tester);
+      bool buttonOn(String text) {
+        return tester
+                .widget<PhotoPickButton>(
+                  find.widgetWithText(PhotoPickButton, text),
+                )
+                .onPressed !=
+            null;
+      }
 
-    choosing.complete(jpeg);
+      bool uploadOn() {
+        return tester.widget<GreenButton>(find.byType(GreenButton)).onPressed !=
+            null;
+      }
+
+      expect(find.text('사진을 가져오는 중…'), findsNothing);
+      expect(buttonOn('사진 찍기'), isTrue);
+      expect(uploadOn(), isTrue);
+
+      final choosing = Completer<PickedPhoto?>();
+      picker.hold = choosing;
+      await tester.tap(find.text('사진 찍기'));
+      await tester.pump();
+      // 여러 장이면 창이 닫힌 뒤에도 패키지가 사진을 줄이는 몇 초 동안 답이 오지 않는다
+      expect(find.text('사진을 가져오는 중…'), findsOneWidget);
+      expect(buttonOn('사진 찍기'), isFalse);
+      expect(buttonOn('앨범에서 고르기'), isFalse);
+      expect(uploadOn(), isFalse);
+      // 진짜 패키지는 두 번째 부름을 거절해서(already_active) "사진을 가져오지 못했어요"가 된다
+      await tester.tap(find.text('사진 찍기'));
+      await tester.tap(find.text('앨범에서 고르기'));
+      await tester.pump();
+      expect(picker.asked, [PhotoSource.camera]);
+
+      choosing.complete(jpeg);
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text('사진을 가져오지 못했어요. 다시 골라 주세요.'), findsNothing);
+      expect(find.text('사진을 가져오는 중…'), findsNothing);
+      expect(buttonOn('앨범에서 고르기'), isTrue);
+      expect(uploadOn(), isTrue);
+    },
+  );
+
+  testWidgets('앱이 닫히기 전에 여러 장을 골랐으면 모두 골라져 있어 그대로 올린다 (JM-152 검토)', (
+    tester,
+  ) async {
+    final three = [
+      for (var i = 1; i <= 3; i++)
+        PickedPhoto.of(
+          Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x30 + i]),
+        ),
+    ];
+    final (:server, :picker, :feedChanges) = await showUpload(
+      tester,
+      initialPhotos: three,
+    );
+    for (var i = 1; i <= 3; i++) {
+      expect(pickedImage('$i번째 사진'), findsOneWidget);
+    }
+    await tester.enterText(field(0), '앱러');
+    await tester.enterText(field(1), '1234');
+    server.answerJson(uploadKey, {'id': 315}, status: 201);
+    await tester.tap(find.text('올리기'));
     await tester.pumpAndSettle();
-    expect(find.byType(Image), findsOneWidget);
-    expect(find.text('사진을 가져오지 못했어요. 다시 골라 주세요.'), findsNothing);
+    final sent = multipartPartList(server.requests.single)
+        .where((part) => part.$1 == 'image')
+        .map((part) => part.$2.bytes)
+        .toList();
+    expect(sent, [for (final photo in three) photo.bytes]);
+    expect(find.text('글 315'), findsOneWidget);
+  });
+
+  testWidgets('4장보다 많이 고르던 중에 앱이 닫혔으면 사진 없이 열고 사진 칸에 문구를 보인다 (JM-152 검토)', (
+    tester,
+  ) async {
+    final (:server, :picker, :feedChanges) = await showUpload(
+      tester,
+      initialTooMany: true,
+    );
+    expect(find.text('사진은 4장까지 올릴 수 있어요. 다시 골라 주세요.'), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
+
+    // 다시 고르면 문구가 사라진다
+    picker.nextMany = [jpeg, jpeg];
+    await tester.tap(find.text('앨범에서 고르기'));
+    await tester.pumpAndSettle();
+    expect(find.text('사진은 4장까지 올릴 수 있어요. 다시 골라 주세요.'), findsNothing);
+    expect(pickedImage('2번째 사진'), findsOneWidget);
   });
 
   testWidgets('앱이 닫히기 전에 고른 사진을 넣어 열면 그 사진이 골라져 있다 (JM-130 검토)', (
@@ -615,7 +890,7 @@ void main() {
           picker: FakePicker(),
           detailPage: (id, password) => Text('글 $id'),
           onFeedChanged: () {},
-          initialPhoto: jpeg,
+          initialPhotos: [jpeg],
         ),
       ),
     );

@@ -43,7 +43,7 @@ import backend.post.model.entity.PostPhoto;
 import backend.post.model.repository.PostPhotoRepository;
 import backend.post.model.repository.PostRepository;
 
-// 사진 여러 장 (JM-56): 한 글에 4장까지 올리고, 피드 카드에는 장수, 글 화면과 앱 상세에는 모든 장의 주소가 가는지 본다
+// 사진 여러 장 (JM-56): 한 글에 4장까지 올리고, 피드 카드에는 장수, 글 화면과 앱 상세에는 모든 장의 주소가 가는지 본다 (앱 피드 카드의 장수는 JM-152)
 // 웹 글쓰기와 앱의 글 올리기 API는 같은 칸 이름(image)으로 여러 장을 보낸다
 // @Transactional: 테스트마다 DB에 저장한 내용을 되돌린다
 // @TestPropertySource: 올린 사진은 build/test-uploads/에 저장하고, 업로드 횟수 제한은 넉넉하게 푼다 (PostControllerTest와 같다)
@@ -184,6 +184,30 @@ class MultiPhotoTest {
         assertThat(detail.read("$.imagePath" , String.class)).isEqualTo("/images/" + saved.getImageKey());
         List<String> imagePaths = detail.read("$.imagePaths");
         assertThat(imagePaths).containsExactly("/images/" + saved.getImageKey() , "/images/" + extraKey);
+    }
+
+    // 앱 피드 카드의 사진 수 (JM-152): 웹 피드 카드의 photoCount와 같은 값이다. 한 장인 글은 1
+    // 앱은 2장 이상이면 카드에 여러 장 그림을 얹는다 (앱의 내 글 카드도 같은 값, AppMyApiTest)
+    @Test
+    void 앱_피드_카드는_글의_사진_수를_준다() throws Exception{
+        MockMultipartHttpServletRequestBuilder three = multipart("/api/posts");
+        three.file(photo(300 , 200)).file(photo(320 , 200)).file(photo(340 , 200));
+        three.param("nickname" , "앱여러장");
+        three.param("password" , "1234");
+        mockMvc.perform(three).andExpect(status().isCreated());
+        Post threePhotos = latestPost();
+        MockMultipartHttpServletRequestBuilder one = multipart("/api/posts");
+        one.file(photo(300 , 200));
+        one.param("nickname" , "앱한장");
+        one.param("password" , "1234");
+        mockMvc.perform(one).andExpect(status().isCreated());
+        Post onePhoto = latestPost();
+
+        String body = mockMvc.perform(get("/api/posts")).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+        DocumentContext feed = JsonPath.parse(body);
+        assertThat(feed.<List<Integer>>read("$.posts[?(@.id == " + threePhotos.getId() + ")].photoCount")).containsExactly(3);
+        assertThat(feed.<List<Integer>>read("$.posts[?(@.id == " + onePhoto.getId() + ")].photoCount")).containsExactly(1);
     }
 
     // 폭이 다른 진짜 JPEG. 서버가 파일 내용을 진짜 사진인지 검사하므로 코드로 만든 사진을 넣는다

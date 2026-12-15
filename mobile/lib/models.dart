@@ -57,6 +57,7 @@ class FeedPost {
     required this.createdAt,
     this.mealLabel,
     this.privatePost = false,
+    this.photoCount = 1,
   });
 
   final int id;
@@ -80,6 +81,9 @@ class FeedPost {
   final String? mealLabel;
   // 나만 보기 글인지 (JM-140). 내 글(GET /api/me/posts)에서만 true가 온다 (피드와 검색에는 나만 보기 글이 없다)
   final bool privatePost;
+  // 글의 사진 수 (JM-152, 4장까지). 2장 이상이면 카드 사진 위에 여러 장 그림을 얹는다 (웹 카드와 같다)
+  // 서버가 이 칸을 보내기 전(JM-152 배포 전)에는 1로 읽는다. 그때 카드는 그림 없이 예전과 같다
+  final int photoCount;
 
   factory FeedPost.fromJson(Map<String, dynamic> json) {
     return FeedPost(
@@ -95,6 +99,7 @@ class FeedPost {
       createdAt: DateTime.parse(json['createdAt'] as String),
       mealLabel: json['mealLabel'] as String?,
       privatePost: json['privatePost'] as bool? ?? false,
+      photoCount: (json['photoCount'] as num?)?.toInt() ?? 1,
     );
   }
 
@@ -113,6 +118,7 @@ class FeedPost {
       createdAt: createdAt,
       mealLabel: mealLabel,
       privatePost: privatePost,
+      photoCount: photoCount,
     );
   }
 
@@ -131,6 +137,7 @@ class FeedPost {
       createdAt: createdAt,
       mealLabel: mealLabel,
       privatePost: privatePost,
+      photoCount: photoCount,
     );
   }
 
@@ -155,6 +162,8 @@ class FeedPost {
       createdAt: createdAt,
       mealLabel: post.mealLabel,
       privatePost: post.privatePost,
+      // 사진 수는 올린 뒤에 바뀌지 않는다 (사진을 고치는 칸이 없다). 가린 사진이 되면 카드가 그림을 그리지 않는다
+      photoCount: photoCount,
     );
   }
 }
@@ -166,6 +175,7 @@ class PostDetail {
     required this.nickname,
     required this.memo,
     required this.imagePath,
+    List<String>? imagePaths,
     required this.photoHeld,
     required this.createdAt,
     required this.viewCount,
@@ -177,7 +187,7 @@ class PostDetail {
     this.meal,
     this.eatenOn,
     required this.analysis,
-  });
+  }) : imagePaths = imagePaths ?? (imagePath == null ? const [] : [imagePath]);
 
   final int id;
   final String nickname;
@@ -185,6 +195,10 @@ class PostDetail {
   final String? memo;
   // 큰 사진의 경로 (/images/파일이름). 사진을 가린 글은 null이고 photoHeld가 true다
   final String? imagePath;
+  // 사진 모두의 큰 사진 경로, 올린 차례대로 (JM-152. 서버는 JM-56부터 보낸다). 첫 장은 imagePath와 같다
+  // 2장 이상이면 글 화면이 넘겨 보기로 그린다. 사진을 가린 글은 빈 목록이다
+  // 이 칸이 없는 답(JM-56 배포 전의 서버, 테스트의 짧은 답)은 imagePath 하나로 만든다 (위의 생성자)
+  final List<String> imagePaths;
   final bool photoHeld;
   final DateTime createdAt;
   // 웹 조회수 (앱에서 연 것은 여기에 더하지 않고 따로 센다, 기획서 19.3절)
@@ -220,6 +234,10 @@ class PostDetail {
       nickname: json['nickname'] as String,
       memo: json['memo'] as String?,
       imagePath: json['imagePath'] as String?,
+      // 읽을 때 한 번에 글자로 바꾼다 (cast는 그릴 때 꺼내면서야 틀린 값을 알아, 글을 받지 못한 화면 대신 그리기 오류가 된다. JM-152 검토)
+      imagePaths: (json['imagePaths'] as List<dynamic>?)
+          ?.map((each) => each as String)
+          .toList(),
       photoHeld: json['photoHeld'] as bool,
       createdAt: DateTime.parse(json['createdAt'] as String),
       viewCount: json['viewCount'] as int,
@@ -619,7 +637,7 @@ class PickedPhoto {
 class PostUpload {
   // 로그인한 회원으로 올리면 nickname과 password를 넣지 않는다 (JM-136)
   PostUpload({
-    required this.photo,
+    required this.photos,
     this.nickname,
     this.password,
     required this.memo,
@@ -631,8 +649,9 @@ class PostUpload {
     this.visibility,
   });
 
-  // 고른 사진. 고르지 않았으면 null (서버가 "사진을 골라 주세요."로 답한다)
-  final PickedPhoto? photo;
+  // 고른 사진들, 고른 차례대로 (JM-152, 4장까지. 웹 글쓰기와 같은 칸 이름 image로 한 장씩 보낸다)
+  // 고르지 않았으면 빈 목록 (서버가 "사진을 골라 주세요."로 답한다)
+  final List<PickedPhoto> photos;
   // 비회원의 글의 닉네임. 회원으로 올리면 null이다 (서버가 회원의 닉네임을 쓴다)
   final String? nickname;
   // 비회원의 글을 고치거나 지울 때 필요한 비밀번호 (서버는 해시로만 남긴다). 회원으로 올리면 null이다

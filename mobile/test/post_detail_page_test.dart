@@ -193,6 +193,152 @@ void main() {
     );
   });
 
+  // ---- 사진 여러 장 (JM-152): 넘겨 보기, 웹 글 화면과 같다 ----
+
+  // 글에 사진 3장의 주소를 단다 (서버의 imagePaths, 올린 차례대로)
+  Map<String, dynamic> threePhotos(Map<String, dynamic> json) {
+    json['imagePaths'] = [
+      '/images/big-203.jpg',
+      '/images/big-203-2.jpg',
+      '/images/big-203-3.jpg',
+    ];
+    return json;
+  }
+
+  // 넘겨 보기 안에 지금 그려진 사진들의 주소
+  List<String> shownPhotos(WidgetTester tester) {
+    return tester
+        .widgetList<Image>(
+          find.descendant(
+            of: find.byType(DetailPhotoSlider),
+            matching: find.byType(Image),
+          ),
+        )
+        .map((image) => (image.image as NetworkImage).url)
+        .toList();
+  }
+
+  // 화살표가 보이는지 (끝 장의 화살표는 자리에 남고 보이지 않는다, JM-152 검토)
+  bool arrowShown(WidgetTester tester, String text) {
+    final opacity = tester.widget<Opacity>(
+      find.ancestor(of: find.text(text), matching: find.byType(Opacity)).first,
+    );
+    return opacity.opacity == 1;
+  }
+
+  testWidgets(
+    '사진이 여러 장인 글: 첫 장부터 "1 / 3"이고, 화살표나 손가락으로 넘긴다. 끝에서는 그쪽 화살표가 보이지 않는다 (JM-152)',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      await showPost(tester, threePhotos(confirmedPostJson()));
+
+      final slider = find.byType(DetailPhotoSlider);
+      expect(slider, findsOneWidget);
+      expect(find.byType(DetailPhoto), findsNothing);
+      expect(find.text('1 / 3'), findsOneWidget);
+      expect(arrowShown(tester, '‹'), isFalse);
+      expect(arrowShown(tester, '›'), isTrue);
+      expect(shownPhotos(tester), ['https://test/images/big-203.jpg']);
+      // 화면 읽기 프로그램: 사진은 "음식 사진 3장 중 1번째"(받지 못한 회색 칸도 같은 이름, common_widgets_test),
+      //   이름표는 "사진 3장 중 1번째", 화살표는 "다음 사진" 단추
+      expect(
+        tester
+            .widget<Image>(
+              find.descendant(of: slider, matching: find.byType(Image)),
+            )
+            .semanticLabel,
+        '음식 사진 3장 중 1번째',
+      );
+      expect(
+        tester.widget<Text>(find.text('1 / 3')).semanticsLabel,
+        '사진 3장 중 1번째',
+      );
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('다음 사진')),
+        isSemantics(label: '다음 사진', isButton: true, hasTapAction: true),
+      );
+      // 보이는 동그라미는 36, 칸의 오른쪽 끝에서 8 안쪽. 누르는 자리는 48
+      final circle = tester.getRect(
+        find
+            .ancestor(of: find.text('›'), matching: find.byType(Container))
+            .first,
+      );
+      expect(circle.size, const Size(36, 36));
+      expect(circle.right, moreOrLessEquals(tester.getRect(slider).right - 8));
+      expect(
+        tester
+            .getSize(
+              find
+                  .ancestor(
+                    of: find.text('›'),
+                    matching: find.byType(GestureDetector),
+                  )
+                  .first,
+            )
+            .width,
+        48,
+      );
+      // 사진의 크기를 모르면(이 테스트에서는 받지 못한다) 화면 폭에 맞춘 4:3 칸
+      final box = tester.getSize(slider);
+      expect(box.height, moreOrLessEquals(box.width * 3 / 4));
+
+      // 다음 화살표: 둘째 장, 양쪽 화살표
+      await tester.tap(find.text('›'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 3'), findsOneWidget);
+      expect(arrowShown(tester, '‹'), isTrue);
+      expect(arrowShown(tester, '›'), isTrue);
+      expect(shownPhotos(tester), ['https://test/images/big-203-2.jpg']);
+
+      // 손가락으로 왼쪽으로 밀면 마지막 장: 다음 화살표가 보이지 않는다
+      await tester.fling(slider, const Offset(-300, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(find.text('3 / 3'), findsOneWidget);
+      expect(arrowShown(tester, '›'), isFalse);
+      expect(shownPhotos(tester), ['https://test/images/big-203-3.jpg']);
+
+      // 마지막 장에서 더 밀어도 그대로, 이전 화살표로 돌아간다
+      await tester.fling(slider, const Offset(-300, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(find.text('3 / 3'), findsOneWidget);
+      await tester.tap(find.text('‹'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 3'), findsOneWidget);
+      semantics.dispose();
+    },
+  );
+
+  testWidgets('사진이 한 장인 글은 예전처럼 큰 사진 하나, 넘겨 보기의 이름표와 화살표가 없다 (JM-152)', (
+    tester,
+  ) async {
+    final json = confirmedPostJson();
+    json['imagePaths'] = ['/images/big-203.jpg'];
+    await showPost(tester, json);
+
+    expect(find.byType(DetailPhoto), findsOneWidget);
+    expect(find.byType(DetailPhotoSlider), findsNothing);
+    expect(find.text('1 / 1'), findsNothing);
+    expect(find.text('›'), findsNothing);
+  });
+
+  testWidgets('넘겨 본 뒤 분석이 끝나 글을 다시 받아도 보던 장에 그대로다 (JM-152)', (tester) async {
+    final server = await showPost(
+      tester,
+      threePhotos(withAnalysis({'status': 'PENDING', 'aiTotals': null})),
+    );
+    await tester.tap(find.text('›'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 3'), findsOneWidget);
+
+    server.answerJson('GET /api/posts/203/analysis', {'status': 'DONE'});
+    server.answerJson('GET /api/posts/203', threePhotos(confirmedPostJson()));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('데친굴'), findsOneWidget);
+    expect(find.text('2 / 3'), findsOneWidget);
+    expect(shownPhotos(tester), ['https://test/images/big-203-2.jpg']);
+  });
+
   // ---- 분석 중인 글: 2초마다 분석이 끝났는지 묻는다 (JM-130, 웹 글 상세와 같다) ----
 
   const statusKey = 'GET /api/posts/203/analysis';
