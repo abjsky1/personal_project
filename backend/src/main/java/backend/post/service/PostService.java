@@ -265,13 +265,14 @@ public class PostService {
     // 실제로 올라오는 사진이 얼마나 크고 얼마나 줄었는지, 어느 단계가 느린지 운영 로그(CloudWatch)에서 센다
     // 위치, 촬영 시각, 파일 이름은 남기지 않는다 (위치 제공에 동의했는지와 상관없이 같다)
     // 같은 올리기가 다시 와서 이미 있는 글을 준 경우(JM-131)는 사진을 처리하지 않았으므로 남기지 않는다
+    // 같은 열쇠의 두 요청이 함께 와서 진 쪽(위의 catch)도 남기지 않는다: 같은 사진의 줄은 이긴 쪽이 남긴다
     private void logUploaded(Long postId , List<ProcessedImage> images , long[] saveMs){
         for(int i = 0; i < images.size(); i++){
             ProcessedImage image = images.get(i);
             ImageStats stats = image.stats();
-            log.info("Photo uploaded: postId={}, photo={}/{}, format={}, bytes={}, size={}x{}, orientation={}, readMs={}, resizeMs={}, saveMs={}, savedBytes={}" ,
+            log.info("Photo uploaded: postId={}, photo={}/{}, format={}, bytes={}, size={}x{}, orientation={}, readMs={}, resizeMs={}, saveMs={}, savedBytes={}, sinceStart={}" ,
                     postId , i + 1 , images.size() , stats.format() , stats.originalBytes() , stats.width() , stats.height() ,
-                    stats.orientation() , stats.readMs() , stats.resizeMs() , saveMs[i] , image.savedBytes());
+                    stats.orientation() , stats.readMs() , stats.resizeMs() , saveMs[i] , image.savedBytes() , stats.sinceStart());
         }
     }
 

@@ -361,6 +361,21 @@ class ImageProcessorTest {
     }
 
     @Test
+    void 방향이_1에서_8_밖이면_0으로_남기고_켜진_뒤_몇째_사진인지_센다() throws IOException{
+        // 방향은 1 ~ 8뿐이다. 이상한 값은 로그 분석을 깨지 않게 0(없음)으로 남긴다 (PR 전 검토)
+        // sinceStart: 서버가 켜진 뒤 몇째로 처리한 사진인지. 배포 뒤 첫 장(자바가 코드를 처음 읽어 느리다)을 로그 분석에서 가르는 데 쓴다
+        ImageProcessor fresh = new ImageProcessor(50_000_000 , 150_000_000);
+        byte[] odd = TestImages.withExifOrientation(TestImages.jpeg(200 , 100) , 9);
+
+        ImageStats first = fresh.process(upload(odd)).stats();
+        ImageStats second = fresh.processExtra(upload(TestImages.jpeg(200 , 100))).stats();
+
+        assertThat(first.orientation()).isZero();
+        assertThat(first.sinceStart()).isEqualTo(1);
+        assertThat(second.sinceStart()).isEqualTo(2);
+    }
+
+    @Test
     void 방향이_없는_PNG와_둘째_장도_처리한_숫자를_남긴다() throws IOException{
         // 둘째 장(processExtra)은 큰 사진만 만들어 저장하는 바이트도 큰 사진 하나다
         byte[] png = TestImages.rgbPng(300 , 120);

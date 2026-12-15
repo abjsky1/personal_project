@@ -99,6 +99,8 @@ public class ImageProcessor {
     private final long maxPixels;
     // 펼친 그림의 최대 바이트 (application.properties의 app.image.max-decoded-bytes, JM-105)
     private final long maxDecodedBytes;
+    // 서버가 켜진 뒤 처리를 시작한 사진의 수 (JM-98, ImageStats.sinceStart). synchronized인 process와 processExtra 안에서만 바꾼다
+    private long processedSinceStart;
 
     public ImageProcessor(@Value("${app.image.max-pixels}") long maxPixels ,
             @Value("${app.image.max-decoded-bytes}") long maxDecodedBytes){
@@ -129,6 +131,7 @@ public class ImageProcessor {
     private ProcessedImage process(MultipartFile file , boolean withThumbnails){
         // 단계별 시간을 잰다 (JM-98, ImageStats). nanoTime: 시계를 맞춰도 흔들리지 않는, 시간 차이를 재는 값
         long start = System.nanoTime();
+        long sinceStart = ++processedSinceStart;
         byte[] original = readBytes(file);
         int originalBytes = original.length;
 
@@ -153,7 +156,7 @@ public class ImageProcessor {
         Size size = checkPixelCount(original);
 
         // 4. EXIF를 지우기 전에, 원본에서 위치와 촬영 시각을 꺼내 둔다. (EXIF를 지운 뒤에는 읽을 수 없다)
-        // EXIF의 칸 가운데 위치와 시각 칸 일곱 개만 읽는다 (JM-111, PhotoMetadataReader)
+        // EXIF의 칸 가운데 위치와 시각 칸 일곱 개만 읽는다 (JM-111, PhotoMetadataReader. 로그에만 쓰는 제조사 이름과 방향 칸 둘도)
         MetadataRead read = readMetadata(original);
         PhotoMetadata metadata = read.metadata();
 
@@ -172,14 +175,14 @@ public class ImageProcessor {
             byte[] main = toJpeg(Thumbnails.of(mainImage).scale(1.0));
             if(!withThumbnails){
                 return new ProcessedImage(main , null , null , metadata ,
-                        stats(format , originalBytes , size , read.orientation() , start , decoded));
+                        stats(format , originalBytes , size , read.orientation() , sinceStart , start , decoded));
             }
             byte[] thumbnail = toJpeg(squareThumbnail(rgb , THUMBNAIL_SIZE));
             // 작은 썸네일은 이미 1280으로 줄인 그림에서 만든다 (JM-102). 2560 그림에서 만들면 시간이 더 든다
             // (이 PC에서 한 장 처리에 더해지는 시간 54 ms → 19 ms. 예전 글을 채우는 smallThumbnailOf와 같은 방법이다)
             byte[] smallThumbnail = toJpeg(squareThumbnail(mainImage , SMALL_THUMBNAIL_SIZE));
             return new ProcessedImage(main , thumbnail , smallThumbnail , metadata ,
-                    stats(format , originalBytes , size , read.orientation() , start , decoded));
+                    stats(format , originalBytes , size , read.orientation() , sinceStart , start , decoded));
         }catch(IOException e){
             // 자바의 PNG 읽기(PNGImageReader)는 펼치다 메모리가 모자라면 OutOfMemoryError를 IOException으로 감싸서 던진다 (JM-105에서 찾음).
             // 사진이 잘못된 것이 아니라 서버 메모리가 모자란 것이라, "읽을 수 없는 사진"(400)으로 바꾸지 않는다.
@@ -194,9 +197,10 @@ public class ImageProcessor {
     }
 
     // 처리한 숫자 (JM-98). 줄이기가 끝난 시각은 부르는 때로 잰다. 밀리초로 바꿀 때 1 ms 아래는 버린다
-    private static ImageStats stats(String format , int originalBytes , Size size , int orientation , long start , long decoded){
+    private static ImageStats stats(String format , int originalBytes , Size size , int orientation , long sinceStart , long start ,
+            long decoded){
         long end = System.nanoTime();
-        return new ImageStats(format , originalBytes , size.width() , size.height() , orientation ,
+        return new ImageStats(format , originalBytes , size.width() , size.height() , orientation , sinceStart ,
                 (decoded - start) / 1_000_000 , (end - decoded) / 1_000_000);
     }
 
@@ -305,7 +309,7 @@ public class ImageProcessor {
         return decoded + CONVERSION_BYTES_PER_PIXEL;
     }
 
-    // EXIF에서 GPS 위치와 촬영 시각을 꺼낸다. (PhotoMetadataReader가 칸 일곱 개만 읽고, 값 계산은 metadata-extractor 라이브러리)
+    // EXIF에서 GPS 위치와 촬영 시각을 꺼낸다. (PhotoMetadataReader가 칸 일곱 개와 로그용 둘만 읽고, 값 계산은 metadata-extractor 라이브러리)
     // 사진에 정보가 없거나 읽다가 문제가 생겨도 글은 올라가야 하므로, 예외를 던지지 않고 비어 있는 결과를 돌려준다.
     private MetadataRead readMetadata(byte[] original){
         try{
@@ -340,8 +344,12 @@ public class ImageProcessor {
                     read.blocks() , hasLocation , takenAt != null);
 
             // EXIF 방향 (JM-98): 로그에만 쓴다. 돌리기는 Thumbnailator가 따로 읽어서 한다 (readUpright)
+            // 방향은 1 ~ 8뿐이다. 이상하게 만든 칸은 -1, 65535 같은 값이 나와 로그 분석의 숫자 읽기를 깨므로 0(없음)으로 남긴다 (PR 전 검토)
             ExifIFD0Directory ifd0 = metadata.getFirstDirectoryOfType(ExifIFD0Directory.class);
             Integer orientation = (ifd0 == null) ? null : ifd0.getInteger(ExifIFD0Directory.TAG_ORIENTATION);
+            if(orientation != null && (orientation < 1 || orientation > 8)){
+                orientation = null;
+            }
 
             PhotoMetadata photoMetadata = new PhotoMetadata(
                     hasLocation ? location.getLatitude() : null ,

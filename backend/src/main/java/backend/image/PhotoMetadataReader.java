@@ -32,7 +32,7 @@ import com.drew.metadata.exif.GpsDirectory;
 // 그 읽기는 이 앱이 쓰지 않는 칸과 목록까지 모두 베끼고 만들어서, EXIF를 이상하게 만든 사진은 파일이 작아도
 // 메모리와 시간을 아주 많이 쓸 수 있다.
 // 여기서는 EXIF 한 덩어리만 꺼내 라이브러리의 TIFF 읽기(TiffReader)를 직접 부르고,
-// 칸을 받는 손잡이(NeededTags)가 일곱 칸만 베끼게 한다. 나머지 칸은 베끼지 않고 건너뛴다.
+// 칸을 받는 손잡이(NeededTags)가 일곱 칸(과 로그용 두 칸)만 베끼게 한다. 나머지 칸은 베끼지 않고 건너뛴다.
 // 위치와 시각을 계산하는 일은 전처럼 라이브러리(GpsDirectory, ExifSubIFDDirectory)가 한다 → 보통 사진은 값이 전과 같다.
 // 전과 다른 점 (드물다): 첫 EXIF 덩어리만 읽는다, Photoshop 조각 안의 EXIF는 읽지 않는다,
 //   64바이트가 넘는 값과 64 KB가 넘는 PNG eXIf는 읽지 않는다
@@ -312,7 +312,7 @@ final class PhotoMetadataReader {
                         || tagId == ExifSubIFDDirectory.TAG_TIME_ZONE_ORIGINAL;
             }
             // 첫 목록에서는 제조사 이름(로그의 제조사 칸 이름을 가리는 데만 쓴다)과 방향(올리기 로그에만 쓴다, JM-98)
-            // 방향은 SHORT 하나(2바이트)라 값이 칸 안에 들어 있어 따로 읽을 자리가 없다
+            // 방향은 보통 SHORT 하나(2바이트)라 값이 칸 안에 있다. 개수를 늘려 만든 칸도 다른 칸처럼 64바이트를 넘으면 건너뛴다
             return _currentDirectory instanceof ExifIFD0Directory
                     && (tagId == ExifIFD0Directory.TAG_MAKE || tagId == ExifIFD0Directory.TAG_ORIENTATION);
         }

@@ -109,9 +109,10 @@ class MultiPhotoTest {
                 .toList();
         assertThat(lines).hasSize(2);
         assertThat(lines.get(0)).contains("photo=1/2" , "format=JPEG" , "bytes=" + first.length + "," , "size=300x200" , "orientation=0" ,
-                "readMs=" , "resizeMs=" , "saveMs=" , "savedBytes=");
+                "readMs=" , "resizeMs=" , "saveMs=" , "savedBytes=" , "sinceStart=");
         assertThat(lines.get(1)).contains("photo=2/2" , "size=320x200");
-        assertThat(String.join("\n" , lines)).doesNotContain("37.56" , "126.97" , "food.jpg");
+        // 촬영 시각(2026:10:29 12:30:00)도 남지 않는다. 시각만 찾으면 로그 줄 앞의 지금 시각과 겹칠 수 있어 날짜로 찾는다
+        assertThat(String.join("\n" , lines)).doesNotContain("37.56" , "126.97" , "food.jpg" , "2026:10:29" , "2026-10-29");
     }
 
     // 사진 처리는 서버 전체에서 한 번에 한 장이라, 쓰지 않는 썸네일을 만들면 그만큼 다른 사람의 올리기가 늦어진다 (JM-146)
