@@ -156,6 +156,13 @@ class LoginSession extends ChangeNotifier {
 
   String? get notice => _notice;
 
+  // 서버가 끝났다고 답해 지운 로그인 값 (expire). 다시 로그인하거나 로그아웃하면 잊는다 (JM-154 검토)
+  // 비밀번호를 바꾸는 사이 옛 값으로 보낸 다른 요청의 401이 바꾸기의 답보다 먼저 와 로그인이 지워졌으면,
+  // 바꾸기의 답으로 받은 새 값은 이 휴대폰의 것이라 다시 둔다 (ApiClient.changePassword)
+  String? _endedToken;
+
+  String? get endedToken => _endedToken;
+
   // 앱을 켤 때 휴대폰에 남긴 로그인을 읽는다 (main이 부르고, 이어서 ApiClient.checkLogin이 서버에 묻는다)
   Future<void> restore() async {
     final changes = _changes;
@@ -172,6 +179,7 @@ class LoginSession extends ChangeNotifier {
     _changes++;
     _user = user;
     _notice = null;
+    _endedToken = null;
     notifyListeners();
     await _keep(() => _storage.write(user));
   }
@@ -181,6 +189,7 @@ class LoginSession extends ChangeNotifier {
     _changes++;
     _user = null;
     _notice = null;
+    _endedToken = null;
     notifyListeners();
     await _keep(_storage.clear);
   }
@@ -194,8 +203,20 @@ class LoginSession extends ChangeNotifier {
     _changes++;
     _user = null;
     _notice = endedText;
+    _endedToken = sentToken;
     notifyListeners();
     await _keep(_storage.clear);
+  }
+
+  // 로그인이 끝난 까닭을 더 알맞은 말로 바꾼다 (JM-154): 비밀번호를 바꾸는 답을 받지 못했는데 로그인이 끝났으면, 비밀번호가 바뀌었을 수 있다
+  // null이면 안내를 지운다 (답을 받지 못한 탈퇴가 로그인이 끝난 것으로 마쳐졌을 때. 탈퇴의 204가 clear로 지우는 것과 같다)
+  // 로그인한 동안에는 아무것도 하지 않는다 (마이페이지의 로그인 칸 위에만 보이는 안내다)
+  void explainEnded(String? text) {
+    if (_user != null) {
+      return;
+    }
+    _notice = text;
+    notifyListeners();
   }
 
   // 보관함에 쓰거나 지운다. 실패해도(보관함이 망가짐 등) 앱이 켜져 있는 동안의 로그인 상태는 그대로 쓴다

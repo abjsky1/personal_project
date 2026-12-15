@@ -1372,7 +1372,8 @@ void main() {
       // 탭 화면은 넘어가지 않는다 (몸 탭의 목록만 맨 위의 알림 쪽으로 움직인다)
       expect(tabsOf(tester).index, 3);
       expect(
-        shownText('계정 설정은 아직 웹의 마이페이지에서 할 수 있어요.').hitTestable(),
+        shownText('휴대폰 번호, 끼니 알림, 로그인 기록은 아직 웹의 마이페이지에서 할 수 있어요.')
+            .hitTestable(),
         findsOneWidget,
       );
 
@@ -2028,7 +2029,8 @@ void main() {
         expect(pages, isEmpty);
         expect(tabsOf(tester).index, 3);
         expect(
-          shownText('계정 설정은 아직 웹의 마이페이지에서 할 수 있어요.').hitTestable(),
+          shownText('휴대폰 번호, 끼니 알림, 로그인 기록은 아직 웹의 마이페이지에서 할 수 있어요.')
+              .hitTestable(),
           findsOneWidget,
         );
 

@@ -6,6 +6,7 @@ import 'api_client.dart';
 import 'comment_forms.dart';
 import 'common_widgets.dart';
 import 'login_session.dart';
+import 'my_account_tab.dart';
 import 'my_body_tab.dart';
 import 'my_days_tab.dart';
 import 'my_posts_tab.dart';
@@ -145,16 +146,14 @@ class _MemberTabs extends StatelessWidget {
                   builder: (context, child) =>
                       MyBodyTab(api: api, active: active && tabs.index == 2),
                 ),
-                ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-                  children: [
-                    Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 400),
-                        child: _MemberView(api: api, user: user),
-                      ),
-                    ),
-                  ],
+                // 계정 탭 (JM-154): 닉네임, 비밀번호 바꾸기, 로그아웃, 탈퇴
+                ListenableBuilder(
+                  listenable: tabs,
+                  builder: (context, child) => MyAccountTab(
+                    api: api,
+                    user: user,
+                    active: active && tabs.index == 3,
+                  ),
                 ),
               ],
             );
@@ -316,75 +315,6 @@ class _LoginFormState extends State<LoginForm> {
           const Hint('회원가입과 아이디, 비밀번호 찾기는 웹 화면에서 해요. 마치고 이 앱으로 돌아와 로그인해 주세요.'),
         ],
       ),
-    );
-  }
-}
-
-// 계정 탭: "닉네임 님", 이 앱에서 할 수 있는 것의 안내, [로그아웃] (웹의 계정 화면의 이름 줄과 로그아웃 단추)
-class _MemberView extends StatefulWidget {
-  const _MemberView({required this.api, required this.user});
-
-  final ApiClient api;
-  final LoginUser user;
-
-  @override
-  State<_MemberView> createState() => _MemberViewState();
-}
-
-class _MemberViewState extends State<_MemberView> {
-  // 로그아웃을 서버에 알리는 중인지 (그동안 단추를 막는다)
-  bool _leaving = false;
-
-  // [로그아웃]: 서버에 알리고 휴대폰의 로그인을 지운다. 로그인 상태가 바뀌어 로그인 칸이 보인다 (MyPage가 다시 그린다)
-  Future<void> _logout() async {
-    if (_leaving) {
-      return;
-    }
-    setState(() {
-      _leaving = true;
-    });
-    await widget.api.logout();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // 1. 닉네임 님 (웹의 .account-name: 1.1rem)
-        Text.rich(
-          TextSpan(
-            children: [
-              TextSpan(
-                text: widget.user.nickname,
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              const TextSpan(text: ' 님'),
-            ],
-          ),
-          style: const TextStyle(fontSize: 17.6, color: AppColors.text),
-        ),
-        // 2. 이 앱에서 회원으로 할 수 있는 것
-        const Hint('이 앱에서는 닉네임과 비밀번호 없이 글을 올리고, 내 글은 비밀번호 없이 고치거나 지울 수 있어요.'),
-        const Hint('계정 설정은 아직 웹의 마이페이지에서 할 수 있어요.'),
-        // 3. [로그아웃] (웹의 .plain-button: 흰 바탕, 옅은 테두리, 가득 채움)
-        Padding(
-          padding: const EdgeInsets.only(top: 24),
-          child: OutlinedButton(
-            onPressed: _leaving ? null : _logout,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.text,
-              side: const BorderSide(color: AppColors.backBorder),
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 18),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-              textStyle: const TextStyle(fontSize: 16),
-            ),
-            child: Text(_leaving ? '로그아웃하는 중…' : '로그아웃'),
-          ),
-        ),
-      ],
     );
   }
 }

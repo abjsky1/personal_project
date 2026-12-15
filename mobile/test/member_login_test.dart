@@ -591,15 +591,26 @@ void main() {
         );
         await openAccount(tester);
         expect(find.text('회원시험 님', findRichText: true), findsOneWidget);
+        // 안내는 낱말 가운데에서 줄을 바꾸지 않는다 (보이지 않는 글자 U+2060을 빼고 견준다, JM-154)
         expect(
-          find.text('이 앱에서는 닉네임과 비밀번호 없이 글을 올리고, 내 글은 비밀번호 없이 고치거나 지울 수 있어요.'),
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Text &&
+                widget.data?.replaceAll('\u2060', '') ==
+                    '이 앱에서는 닉네임과 비밀번호 없이 글을 올리고, 내 글은 비밀번호 없이 고치거나 지울 수 있어요.',
+          ),
           findsOneWidget,
         );
-        expect(find.byType(TextField), findsNothing);
+        // 로그인 칸은 없고, 계정 탭의 닉네임 칸 하나에 지금 닉네임이 들어 있다 (JM-154)
+        expect(find.byType(TextField), findsOneWidget);
+        expect(fieldText(tester, 0), '회원시험');
         expect(api.session.token, tokenA);
 
         // 4. 로그아웃: 서버에 알리고 다시 로그인 칸 (지난 칸의 값은 남지 않는다)
         server.answers[logoutKey] = http.Response('', 204);
+        // 계정 탭이 길어져(JM-154) 맨 아래 쪽의 [로그아웃]을 화면 안으로 끌어와 누른다
+        await tester.ensureVisible(find.text('로그아웃'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('로그아웃'));
         await tester.pumpAndSettle();
         expect(authOf(server, logoutKey), 'Bearer $tokenA');
@@ -698,6 +709,8 @@ void main() {
       expect(find.text('회원시험 님', findRichText: true), findsOneWidget);
       // 로그아웃해도 끝났다는 안내는 다시 나오지 않는다
       server.answers[logoutKey] = http.Response('', 204);
+      await tester.ensureVisible(find.text('로그아웃'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('로그아웃'));
       await tester.pumpAndSettle();
       expect(find.text('로그인이 끝났어요. 다시 로그인해 주세요.'), findsNothing);
