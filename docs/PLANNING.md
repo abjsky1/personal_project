@@ -1698,6 +1698,7 @@ S2-2 실제 확인 (2026-11-02): 개발 서버와 Docker 배포 구성 모두에
 
 ## 변경 이력
 
+- 2026-12-15 — AI에 사진을 보내다 연결이 끊긴 것도 연결 실패로 (JM-148, JM-145를 재다가 찾은 것): Gemini를 부르는 두 곳(음식 분석, 결과지 읽기)이 보내는 중에 끊긴 예외(`HttpMessageNotWritableException`, 원인에 `IOException`)도 `NETWORK`로 잡는다. 전에는 글의 분석이 `UNEXPECTED`와 에러 메일, 직접 적은 음식의 계산과 결과지 읽기는 500이었다. 로컬 가짜 Gemini에서 사진 3장 글 `UNEXPECTED` → `NETWORK`, ERROR 줄 1 → 0 (troubleshooting)
 - 2026-12-15 — 앱의 체성분 (JM-147): 앱 API 다섯 `GET /api/me/body/compositions/{id}`, `POST /api/me/body/compositions`, `POST /api/me/body/compositions/{id}`, `POST /api/me/body/compositions/{id}/delete`, `POST /api/me/body/compositions/delete-all` (웹의 체성분과 같은 처리와 문구, 로그인한 회원만). 몸 탭의 답에 측정 목록, 그래프, 체성분의 결과 문구. 앱 몸 탭에 체성분 칸과 측정 화면. 결과지 사진은 아직 웹에서 (13절 몸 줄, 19.1, 19.2, 20.10, 20.11)
 - 2026-12-15 — 사진 여러 장의 둘째 장부터는 썸네일을 만들지 않음 (JM-146, JM-56의 PR 전 검토에서 남긴 것 ⓐ): 둘째 장 한 장에 51 ~ 95 ms를 덜 쓴다 (같은 자바에서 번갈아 잰 벤치). 걱정한 "몰아 보내면 다른 사람이 줄 서서 늦어짐"은 로컬에서 재 보니 1.6 ~ 7.2초라 (잠금이 사진 한 장마다 풀림) IP마다 사진 수 한도는 넣지 않음 (운영자 결정). 6.2
 - 2026-12-14 — AI가 안전 문제로 막은 사진도 가림 (JM-145, JM-56의 PR 전 검토에서 찾은 전부터 있던 빈틈): Gemini가 사진이나 지시문을 안전 문제로 막은 답은 분석 실패(`EMPTY_RESPONSE`, 쓰다 만 답은 `BAD_RESPONSE`)로 끝나 사진이 그대로 보였다. 이제 글을 올릴 때의 분석에서 `NOT_FOOD`로 두어 가리고 운영자 메일 줄을 남긴다 (실패 이유 칸 `BLOCKED`, 다시 부르지 않음). 안전과 관계없이 빈 답(출력 상한 등)은 예전처럼 실패. 로컬 가짜 Gemini로 잰 막힌 답 7가지: 사진이 보인 글 7에서 0, 메일 줄 0에서 7 (PR #160, 20:52 배포, troubleshooting)

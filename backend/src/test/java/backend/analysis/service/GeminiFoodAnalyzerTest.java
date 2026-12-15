@@ -14,6 +14,8 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.net.SocketTimeoutException;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +24,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.http.converter.HttpMessageNotWritableException;
+import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
@@ -40,6 +45,8 @@ class GeminiFoodAnalyzerTest {
 
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
     private final byte[] jpeg = {1, 2, 3};
+    // 보내다 끊기는 시험의 사진 (cutWhileSending의 주석)
+    private static final byte[] BIG_PHOTO = new byte[10_000];
 
     private MockRestServiceServer server;
     private GeminiFoodAnalyzer analyzer;
@@ -403,5 +410,45 @@ class GeminiFoodAnalyzerTest {
         assertThatThrownBy(() -> analyzer.estimateTyped(List.of(jpeg) , List.of("마라샹궈")))
                 .isInstanceOf(FoodAnalysisException.class)
                 .hasMessage("HTTP_503");
+    }
+
+    // ---- 사진을 보내는 중에 연결이 끊김 (JM-148) ----
+    // 예전에는 HttpMessageNotWritableException이 catch를 지나쳐 나가, 분석이 뜻밖의 오류(UNEXPECTED)가 되고 에러 메일이 갔다
+
+    @Test
+    void 사진을_보내는_중에_연결이_끊기면_NETWORK로_실패한다(){
+        GeminiFoodAnalyzer cutAnalyzer = new GeminiFoodAnalyzer(cutWhileSending() , jsonMapper , "test-key" , "test-model");
+
+        assertThatThrownBy(() -> cutAnalyzer.analyze(List.of(BIG_PHOTO)))
+                .isInstanceOf(FoodAnalysisException.class)
+                .hasMessage("NETWORK");
+    }
+
+    @Test
+    void JSON을_쓰지_못한_까닭이_끊김이_아니면_그대로_던져_에러_메일이_가게_둔다(){
+        HttpMessageNotWritableException notCut = new HttpMessageNotWritableException("Could not write JSON");
+        server.expect(requestTo(URL)).andRespond(request -> {
+            throw notCut;
+        });
+
+        assertThatThrownBy(() -> analyzer.analyze(List.of(jpeg))).isSameAs(notCut);
+    }
+
+    // 사진을 보내는 중에 연결이 끊기는 RestClient (JM-148). 요청 본문을 쓰면 IOException이 난다
+    // 운영의 HttpURLConnection이 끊긴 연결에 쓸 때 내는 것과 같은 말을 쓴다.
+    // 본문이 Jackson의 버퍼(8,000바이트)보다 커야 운영과 같은 사슬(DatabindException ← IOException)이 된다. 그래서 사진은 BIG_PHOTO
+    private static RestClient cutWhileSending(){
+        ClientHttpRequestFactory factory = (uri , method) -> new MockClientHttpRequest(method , uri) {
+            @Override
+            public OutputStream getBody(){
+                return new OutputStream() {
+                    @Override
+                    public void write(int b) throws IOException{
+                        throw new IOException("Error writing request body to server");
+                    }
+                };
+            }
+        };
+        return RestClient.builder().baseUrl("https://generativelanguage.googleapis.com/v1beta").requestFactory(factory).build();
     }
 }

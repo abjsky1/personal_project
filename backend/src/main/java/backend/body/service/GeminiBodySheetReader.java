@@ -8,12 +8,14 @@ import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.HttpMessageNotWritableException;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import backend.analysis.service.FoodAnalysisException;
+import backend.analysis.service.GeminiConfig;
 import backend.body.model.dto.SheetAnswer;
 import backend.body.model.dto.SheetReadResponse;
 import backend.body.model.vo.SheetValues;
@@ -153,6 +155,13 @@ public class GeminiBodySheetReader implements BodySheetReader {
         }catch(RestClientException e){
             // 시간 초과, 연결 실패 등 응답 자체를 못 받은 경우
             throw new FoodAnalysisException("NETWORK");
+        }catch(HttpMessageNotWritableException e){
+            // 사진을 보내는 중에 연결이 끊긴 경우도 응답을 못 받은 것이다 (JM-148)
+            // 이 예외는 RestClientException이 아니라서, 예전에는 여기를 지나쳐 뜻밖의 오류가 되고 에러 메일이 갔다
+            if(GeminiConfig.cutWhileSending(e)){
+                throw new FoodAnalysisException("NETWORK");
+            }
+            throw e;
         }
     }
 
