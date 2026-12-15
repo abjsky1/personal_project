@@ -44,6 +44,11 @@ public class AccountController {
 
     // 휴대폰 번호와 비밀번호는 회원마다 하루 20번까지 바꾼다 (MemberLimiter.tryAccountChange)
     static final String LIMITED_TODAY = "오늘은 더 바꿀 수 없어요. 내일 다시 해 주세요.";
+    // 비밀번호를 맞춰 보는 일(비밀번호 바꾸기, 탈퇴)이 로그인과 함께 센 IP의 횟수를 넘었을 때 (MemberLimiter.tryLogin)
+    static final String TOO_OFTEN = "너무 자주 했어요. 잠시 후 다시 해 주세요.";
+    // 바꾼 뒤의 알림. 앱의 계정 API(AppAccountApiController, JM-154)도 같은 문구를 쓴다
+    static final String NICKNAME_CHANGED = "닉네임을 바꿨어요. 다음에는 하루 뒤에 바꿀 수 있어요.";
+    static final String PASSWORD_CHANGED = "비밀번호를 바꿨어요. 다른 기기의 로그인은 모두 끊었어요.";
 
     private final AccountService accountService;
     private final MemberLimiter memberLimiter;
@@ -76,15 +81,12 @@ public class AccountController {
             return "redirect:/login";
         }
         if(!bindingResult.hasErrors()){
-            switch(accountService.changeNickname(me.id() , form.getNickname() , Requester.of(request))){
-                case CHANGED -> {
-                    redirectAttributes.addFlashAttribute("accountNotice" , "닉네임을 바꿨어요. 다음에는 하루 뒤에 바꿀 수 있어요.");
-                    return "redirect:/me/account";
-                }
-                case SAME -> bindingResult.rejectValue("nickname" , "same" , "지금 닉네임과 같아요.");
-                case TAKEN -> bindingResult.rejectValue("nickname" , "taken" , "다른 회원이 쓰고 있는 닉네임이에요.");
-                case TOO_SOON -> bindingResult.rejectValue("nickname" , "tooSoon" , "닉네임은 하루에 한 번 바꿀 수 있어요.");
+            AccountService.NicknameOutcome outcome = accountService.changeNickname(me.id() , form.getNickname() , Requester.of(request));
+            if(outcome == AccountService.NicknameOutcome.CHANGED){
+                redirectAttributes.addFlashAttribute("accountNotice" , NICKNAME_CHANGED);
+                return "redirect:/me/account";
             }
+            rejectNickname(outcome , bindingResult);
         }
         Optional<Member> member = accountService.find(me.id());
         PhoneForm phoneForm = new PhoneForm();
@@ -142,7 +144,7 @@ public class AccountController {
             return "member/account-password";
         }
         if(!memberLimiter.tryLogin(request.getRemoteAddr())){
-            bindingResult.rejectValue("currentPassword" , "limited" , "너무 자주 했어요. 잠시 후 다시 해 주세요.");
+            bindingResult.rejectValue("currentPassword" , "limited" , TOO_OFTEN);
             return "member/account-password";
         }
         if(!memberLimiter.tryAccountChange(me.id())){
@@ -154,7 +156,7 @@ public class AccountController {
         if(checked.outcome() == AccountService.CheckedOutcome.DONE){
             // 이 브라우저도 새 쿠키 값으로 바꾼다 (옛 값의 로그인은 지워졌다)
             MemberCookies.write(request , response , MemberCookies.LOGIN , checked.loginToken() , checked.keep() ? LoginService.KEEP : null);
-            redirectAttributes.addFlashAttribute("accountNotice" , "비밀번호를 바꿨어요. 다른 기기의 로그인은 모두 끊었어요.");
+            redirectAttributes.addFlashAttribute("accountNotice" , PASSWORD_CHANGED);
             return "redirect:/me/account";
         }
         bindingResult.rejectValue("currentPassword" , "wrong" , wrongMessage(checked));
@@ -206,7 +208,7 @@ public class AccountController {
             return "member/account-withdraw";
         }
         if(!memberLimiter.tryLogin(request.getRemoteAddr())){
-            bindingResult.rejectValue("password" , "limited" , "너무 자주 했어요. 잠시 후 다시 해 주세요.");
+            bindingResult.rejectValue("password" , "limited" , TOO_OFTEN);
             return "member/account-withdraw";
         }
         AccountService.Checked checked = accountService.withdraw(me.id() , form.getPassword() , Requester.of(request));
@@ -225,8 +227,19 @@ public class AccountController {
         return Boolean.TRUE.equals(model.getAttribute("withdrawn")) ? "member/account-withdrawn" : "redirect:/";
     }
 
-    // 비밀번호 바꾸기와 탈퇴에서 지금 비밀번호가 맞지 않을 때 (로그인 화면과 같은 말)
-    private static String wrongMessage(AccountService.Checked checked){
+    // 닉네임을 바꾸지 못한 까닭을 닉네임 칸에 적는다 (CHANGED가 아닐 때. 앱의 계정 API도 같은 칸, 같은 문구)
+    static void rejectNickname(AccountService.NicknameOutcome outcome , BindingResult bindingResult){
+        switch(outcome){
+            case SAME -> bindingResult.rejectValue("nickname" , "same" , "지금 닉네임과 같아요.");
+            case TAKEN -> bindingResult.rejectValue("nickname" , "taken" , "다른 회원이 쓰고 있는 닉네임이에요.");
+            case TOO_SOON -> bindingResult.rejectValue("nickname" , "tooSoon" , "닉네임은 하루에 한 번 바꿀 수 있어요.");
+            default -> {
+            }
+        }
+    }
+
+    // 비밀번호 바꾸기와 탈퇴에서 지금 비밀번호가 맞지 않을 때 (로그인 화면과 같은 말. 앱의 계정 API도 같은 문구)
+    static String wrongMessage(AccountService.Checked checked){
         return switch(checked.outcome()){
             case LOCKED -> "비밀번호를 " + LoginService.MAX_FAILURES
                     + "번 틀려서 로그인이 막혀 있어요. 이 기기의 로그인은 그대로예요. 비밀번호 찾기에서 새 비밀번호를 정한 뒤 다시 해 주세요.";
@@ -239,7 +252,11 @@ public class AccountController {
 
     // 닉네임을 바꾼 지 하루가 안 됐으면 다음에 바꿀 수 있는 때를 보여 준다
     private static void addNextNickname(Optional<Member> member , Model model){
-        member.flatMap(found -> AccountService.nextNicknameChange(found , Instant.now()))
-                .ifPresent(next -> model.addAttribute("nextNickname" , NEXT.format(next)));
+        member.map(found -> nextNicknameText(found , Instant.now())).ifPresent(next -> model.addAttribute("nextNickname" , next));
+    }
+
+    // 다음에 닉네임을 바꿀 수 있는 때의 글자 ("12월 8일 18:41"). 지금 바꿀 수 있으면 null (앱의 계정 API도 같은 글자)
+    static String nextNicknameText(Member member , Instant now){
+        return AccountService.nextNicknameChange(member , now).map(NEXT::format).orElse(null);
     }
 }

@@ -119,6 +119,12 @@ class MemberFeatureOffTest {
         mockMvc.perform(multipart("/api/me/body/sheet/read").header(HttpHeaders.AUTHORIZATION , "Bearer " + token)).andExpect(status().isNotFound());
         mockMvc.perform(post("/api/me/body/sheet/save").header(HttpHeaders.AUTHORIZATION , "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"measuredDate\":\"\",\"weightKg\":\"abc\",\"read\":\"x\",\"history\":true}")).andExpect(status().isNotFound());
+        // 앱의 계정 설정도 없는 주소다 (JM-154). 쓰기 셋은 칸 검사에 걸릴 빈 값을 보낸다 (JM-147과 같은 까닭)
+        mockMvc.perform(get("/api/me/account").header(HttpHeaders.AUTHORIZATION , "Bearer " + token)).andExpect(status().isNotFound());
+        for(String path : new String[] {"/api/me/account/nickname" , "/api/me/account/password" , "/api/me/account/withdraw"}){
+            mockMvc.perform(post(path).header(HttpHeaders.AUTHORIZATION , "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"nickname\":\"\",\"password\":\"\"}")).andExpect(status().isNotFound());
+        }
         mockMvc.perform(multipart("/api/posts").header(HttpHeaders.AUTHORIZATION , "Bearer " + token))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("LOGIN_EXPIRED"));
     }

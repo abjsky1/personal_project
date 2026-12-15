@@ -138,13 +138,16 @@ class ApiClient {
     if (token == null) {
       return;
     }
+    final writes = _nicknameWrites;
     try {
       final response = await _client
           .get(Uri.parse('$baseUrl/api/me'), headers: _readHeaders(token))
           .timeout(_timeout);
       final json = _readMemberJson(response, token);
       final nickname = json['nickname'] as String;
-      if (session.token == token && session.user?.nickname != nickname) {
+      if (writes == _nicknameWrites &&
+          session.token == token &&
+          session.user?.nickname != nickname) {
         await session.save(LoginUser(token: token, nickname: nickname));
       }
     } catch (error) {
@@ -196,6 +199,127 @@ class ApiClient {
         .get(uri, headers: _readHeaders(token))
         .timeout(_timeout);
     return MyDay.fromJson(_readMemberJson(response, token));
+  }
+
+  // GET /api/me/account (JM-154). 계정 탭: 지금 닉네임과 다음에 닉네임을 바꿀 수 있는 때. 로그인 값은 fetchMyPosts처럼 싣는다
+  Future<MyAccount> fetchAccount() async {
+    final token = _memberToken();
+    final writes = _nicknameWrites;
+    final response = await _client
+        .get(Uri.parse('$baseUrl/api/me/account'), headers: _readHeaders(token))
+        .timeout(_timeout);
+    final account = MyAccount.fromJson(_readMemberJson(response, token));
+    if (writes == _nicknameWrites) {
+      await _syncNickname(token, account.nickname);
+    }
+    return account;
+  }
+
+  // 닉네임 바꾸기를 보내고 답을 받은 횟수 (보낼 때와 답이 끝날 때 하나씩, JM-154 검토)
+  // 읽기(fetchAccount, checkLogin)는 읽는 사이 이 수가 바뀌었으면 받은 닉네임을 로그인 상태에 넣지 않는다:
+  // 바꾸기 전에 서버가 읽은 옛 닉네임이 바꾸기의 답보다 늦게 와 새 닉네임을 되돌릴 수 있다
+  int _nicknameWrites = 0;
+
+  // POST /api/me/account/nickname (JM-154, 웹 계정 화면의 [닉네임 바꾸기]와 같은 규칙과 문구)
+  // 200이면 바꾼 뒤의 계정 탭을 돌려주고(notice "닉네임을 바꿨어요. …"), 로그인 상태의 닉네임도 바꾼다 (마이페이지의 "닉네임 님")
+  // 200이 아니면 ApiException을 던진다: 바꾸지 못하면 400과 nickname 칸의 문구 (빈 칸, 20자 넘음, 쓸 수 없는 글자, 지금과 같음,
+  // 다른 회원이 씀, 하루가 안 됨), 로그인이 끝났으면 401 LOGIN_EXPIRED (휴대폰의 로그인도 지운다)
+  // 같은 닉네임을 다시 보내면 "지금 닉네임과 같아요."라서, 답을 받지 못해 바뀌었는지 모를 때 다시 눌러도 두 번 바뀌지 않는다
+  Future<MyAccount> changeNickname(String nickname) async {
+    final token = _memberToken();
+    _nicknameWrites++;
+    try {
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/me/account/nickname'),
+            headers: _writeHeaders(token),
+            body: jsonEncode({'nickname': nickname}),
+          )
+          .timeout(_timeout);
+      final account = MyAccount.fromJson(_readMemberJson(response, token));
+      await _syncNickname(token, account.nickname);
+      return account;
+    } finally {
+      _nicknameWrites++;
+    }
+  }
+
+  // POST /api/me/account/password (JM-154, 웹의 비밀번호 바꾸기와 같은 규칙과 문구). 돌려주는 것은 바꾼 뒤의 알림
+  // 서버는 이 회원의 로그인을 모두 끝내고(이 앱이 보낸 값도) 새 로그인 값을 준다. 그 값을 로그인 상태와 휴대폰의 보관함에 둔다
+  // 그사이 로그아웃했거나 다른 계정으로 로그인했으면 새 값을 두지 않고 서버에 그 로그인을 끝내라고 알린다 (남은 로그인이 없게)
+  // 200이 아니면 ApiException을 던진다: 칸이 틀리면 400과 칸의 문구 (currentPassword, password, passwordFits, passwordSame),
+  // 지금 비밀번호가 틀렸거나 막혔거나 너무 자주 했거나 오늘 20번을 넘었으면 400과 currentPassword의 문구,
+  // 로그인이 끝났으면 401 LOGIN_EXPIRED (휴대폰의 로그인도 지운다)
+  // 답을 받지 못했으면 바뀌었는지 모른다: 바뀌었으면 이 휴대폰의 로그인 값도 끝났다 (화면이 checkLogin으로 묻는다)
+  Future<String> changePassword({
+    required String currentPassword,
+    required String password,
+    required String passwordAgain,
+  }) async {
+    final token = _memberToken();
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/me/account/password'),
+          headers: _writeHeaders(token),
+          body: jsonEncode({
+            'currentPassword': currentPassword,
+            'password': password,
+            'passwordAgain': passwordAgain,
+          }),
+        )
+        .timeout(_timeout);
+    final json = _readMemberJson(response, token);
+    final renewed = json['token'] as String;
+    // 보낸 값이 아직 로그인 상태이거나, 그사이 옛 값의 401로만 지워졌으면(다시 로그인하거나 로그아웃하지 않음) 새 값을 둔다
+    if (session.token == token ||
+        (session.token == null && session.endedToken == token)) {
+      await session.save(
+        LoginUser(token: renewed, nickname: json['nickname'] as String),
+      );
+    } else {
+      unawaited(_endLogin(renewed));
+    }
+    return json['notice'] as String;
+  }
+
+  // POST /api/me/account/withdraw (JM-154, 웹의 탈퇴와 같은 규칙과 문구). 지금 비밀번호를 보낸다
+  // 204면 탈퇴했다: 휴대폰의 로그인을 지운다 (서버에서도 이 회원의 로그인이 모두 지워졌다)
+  // 204가 아니면 ApiException을 던진다: 비밀번호가 비었거나 틀렸거나 막혔거나 너무 자주 했으면 400과 password 칸의 문구,
+  // 로그인이 끝났으면 401 LOGIN_EXPIRED (휴대폰의 로그인도 지운다)
+  // 답을 받지 못했으면 탈퇴했는지 모른다: 탈퇴했으면 이 로그인 값도 끝났다 (화면이 checkLogin으로 묻는다)
+  Future<void> withdraw(String password) async {
+    final token = _memberToken();
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/me/account/withdraw'),
+          headers: _writeHeaders(token),
+          body: jsonEncode({'password': password}),
+        )
+        .timeout(_timeout);
+    if (response.statusCode != 204) {
+      throw _memberError(response, token);
+    }
+    if (session.token == token) {
+      await session.clear();
+    }
+  }
+
+  // 받은 닉네임이 로그인 상태의 닉네임과 다르면 맞춘다 (그사이 로그아웃했거나 다른 계정이면 그대로 둔다. _askLogin과 같다)
+  Future<void> _syncNickname(String token, String nickname) async {
+    if (session.token == token && session.user?.nickname != nickname) {
+      await session.save(LoginUser(token: token, nickname: nickname));
+    }
+  }
+
+  // 이 로그인 값을 서버에서 끝낸다 (로그아웃처럼 보낸다. 알리지 못해도 30일이 지나면 끝난다)
+  Future<void> _endLogin(String token) async {
+    try {
+      await _client
+          .post(Uri.parse('$baseUrl/api/logout'), headers: _loginHeaders(token))
+          .timeout(_timeout);
+    } catch (error) {
+      debugPrint('바꾼 비밀번호의 새 로그인을 끝내지 못했다: $error');
+    }
   }
 
   // GET /api/me/body (JM-144). 마이페이지의 몸: 권장량 상자의 문장과 몸 정보 칸의 값 (웹의 몸 탭과 같은 값). 로그인 값은 fetchMyPosts처럼 싣는다

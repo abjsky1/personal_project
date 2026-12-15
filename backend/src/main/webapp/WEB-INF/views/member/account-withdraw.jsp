@@ -1,4 +1,6 @@
-<%-- 탈퇴 (JM-114 넷째 조각): 지워지는 것과 남는 것을 한 번 더 보여 주고 비밀번호를 묻는다 (운영자 결정 12-07) --%>
+<%-- 탈퇴 (JM-114 넷째 조각): 지워지는 것과 남는 것을 한 번 더 보여 주고 비밀번호를 묻는다 (운영자 결정 12-07)
+     목록은 앱의 탈퇴 화면(JM-154)과 같은 글자다 (앱 테스트가 이 파일과 견준다). 체성분 측정(JM-118)과 끼니 알림(JM-120)은 12-15 JM-154에서 더했다
+     (AccountService.deleteMember가 둘 다 지우는데 목록에 없었다) --%>
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
@@ -26,7 +28,8 @@
 		<ul class="withdraw-list">
 			<li>아이디, 이메일, 닉네임, 휴대폰 번호, 비밀번호</li>
 			<li>모든 기기의 로그인</li>
-			<li>몸 정보 (성별, 출생 연도, 키, 몸무게, 활동)</li>
+			<li>몸 정보 (성별, 출생 연도, 키, 몸무게, 활동)와 체성분 측정</li>
+			<li>끼니 알림 (설정, 알림을 받는 기기, 보낸 기록)</li>
 			<li>로그인하고 올린 나만 보기 글</li>
 			<li>로그인하고 올린 글의 위치 정보</li>
 		</ul>

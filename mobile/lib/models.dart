@@ -1774,6 +1774,35 @@ class SheetHistoryRow {
   }
 }
 
+// 계정 탭 (JM-154, GET /api/me/account와 POST /api/me/account/nickname의 답, 서버의 AppAccount)
+// nickname: 지금 닉네임 (닉네임 칸에 넣는다)
+// nextNickname: 다음에 닉네임을 바꿀 수 있는 때 ("12월 8일 18:41", 웹 계정 화면과 같은 글자). 지금 바꿀 수 있으면 null
+// notice: 바꾼 뒤의 알림 ("닉네임을 바꿨어요. 다음에는 하루 뒤에 바꿀 수 있어요."). 계정 탭을 열 때는 null
+class MyAccount {
+  const MyAccount({required this.nickname, this.nextNickname, this.notice});
+
+  final String nickname;
+  final String? nextNickname;
+  final String? notice;
+
+  factory MyAccount.fromJson(Map<String, dynamic> json) {
+    return MyAccount(
+      nickname: json['nickname'] as String,
+      nextNickname: json['nextNickname'] as String?,
+      notice: json['notice'] as String?,
+    );
+  }
+
+  // 닉네임 칸 아래의 안내 (웹 계정 화면의 .hint와 같은 글자)
+  String get nicknameHint {
+    final next = nextNickname;
+    if (next == null) {
+      return '하루에 한 번 바꿀 수 있어요.';
+    }
+    return '$next부터 다시 바꿀 수 있어요.';
+  }
+}
+
 // 서버의 칸 문구들 [{"field": "nickname", "message": "..."}, ...]를 "칸 이름 → 문구들"로 묶는다 (한 칸에 문구가 둘일 수 있다)
 // 오류 답(ApiException)과 결과지를 읽은 답(AppSheet, JM-149)이 같이 쓴다. 모양이 다른 것은 건너뛴다
 Map<String, List<String>> fieldErrorsOf(Object? list) {
