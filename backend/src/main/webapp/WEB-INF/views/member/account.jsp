@@ -56,6 +56,13 @@
 		</section>
 
 		<section class="account-section">
+			<h2>알림</h2>
+			<ul class="account-links">
+				<li><a href="/me/account/reminders">끼니 알림</a></li>
+			</ul>
+		</section>
+
+		<section class="account-section">
 			<h2>보안</h2>
 			<ul class="account-links">
 				<li><a href="/me/account/password">비밀번호 바꾸기</a></li>

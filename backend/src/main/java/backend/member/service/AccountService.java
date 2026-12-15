@@ -26,6 +26,9 @@ import backend.member.model.repository.MemberRepository;
 import backend.member.model.repository.PasswordResetRepository;
 import backend.post.model.entity.PostStatus;
 import backend.post.model.repository.PostRepository;
+import backend.push.model.repository.MealReminderRepository;
+import backend.push.model.repository.MealReminderSendRepository;
+import backend.push.model.repository.PushSubscriptionRepository;
 import backend.userevent.model.entity.UserEvent;
 import backend.userevent.model.entity.UserEventType;
 import backend.userevent.model.repository.UserEventRepository;
@@ -58,6 +61,10 @@ public class AccountService {
     private final PostLocationRepository postLocationRepository;
     private final MemberBodyRepository memberBodyRepository;
     private final BodyCompositionRepository bodyCompositionRepository;
+    // 끼니 알림 (JM-120): 설정, 알림을 받는 기기, 보낸 기록
+    private final MealReminderRepository mealReminderRepository;
+    private final PushSubscriptionRepository pushSubscriptionRepository;
+    private final MealReminderSendRepository mealReminderSendRepository;
     // 결과지 사진의 읽은 값 (JM-119): 서버 메모리에만 있어서 탈퇴하면 따로 지운다
     private final BodySheetService bodySheetService;
     private final LoginService loginService;
@@ -219,6 +226,10 @@ public class AccountService {
         memberBodyRepository.deleteOf(memberId);
         // 체성분 측정 (JM-118): 몸 정보와 같이 DB에서 바로 지운다. 저장 중이던 측정(BodyCompService.save)도 회원 줄을 먼저 잠근다
         bodyCompositionRepository.deleteAllOf(memberId);
+        // 끼니 알림 (JM-120): 설정과 기기(푸시 주소와 열쇠), 보낸 기록을 DB에서 바로 지운다. 저장 중이던 설정과 기기도 회원 줄을 먼저 잠근다
+        mealReminderRepository.deleteOf(memberId);
+        pushSubscriptionRepository.deleteAllOf(memberId);
+        mealReminderSendRepository.deleteOf(memberId);
         // 글 (JM-115, 기획서 20.6): 회원 번호를 비우기 전에 그 회원의 글 위치를 모두 지운다 (PostLocationRepository).
         // 나만 보기 글은 작성자가 지운 글로 바꾼다 (주인이 없어지면 아무도 볼 수 없는 글이라서).
         // 남는 공개 글은 회원 번호를 비운다 (닉네임은 올린 때의 것이 남는다). 그 글은 이제 아무도 고치거나 지울 수 없다 (운영자는 지운다)
