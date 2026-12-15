@@ -32,7 +32,7 @@
 		<input type="file" id="image" name="image" accept="image/jpeg,image/png" multiple>
 		<%-- 고른 사진의 작은 미리보기 (아래 script가 채운다). 사진을 고르기 전에는 숨겨 둔다 --%>
 		<div class="photo-picks" id="photo-picks" hidden></div>
-		<p class="hint">JPEG 또는 PNG, 한 장에 10MB까지. 첫 장이 피드에 보이고, 글에서는 모두 넘겨 볼 수 있어요. 올린 사진의 위치 정보(EXIF)는 지우고 저장해요.</p>
+		<p class="hint">JPEG 또는 PNG. 큰 사진은 보내기 전에 이 화면에서 줄여요 (PNG는 한 장에 10MB까지). 첫 장이 피드에 보이고, 글에서는 모두 넘겨 볼 수 있어요. 올린 사진의 위치 정보(EXIF)는 지우고 저장해요.</p>
 		<p class="hint">칼로리 분석을 위해 위치 정보를 지운 사진을 Google(Gemini)로 보내요.</p>
 		<%-- form:errors: 이 칸에 검사 메시지가 있을 때만 <p class="error">메시지</p>를 만든다. --%>
 		<form:errors path="image" cssClass="error" element="p" />
@@ -126,13 +126,24 @@
 	const imageInput = document.getElementById('image');
 	const photoPicks = document.getElementById('photo-picks');
 
+	// 한 장의 최대 크기. 서버도 10MB에서 거절한다 (spring.servlet.multipart)
+	const MAX_BYTES = 10 * 1024 * 1024;
+	// 보내기 전에 줄이는 긴 변 (JM-103). 서버가 펼칠 때 줄이는 크기(ImageProcessor.READ_MAX_SIZE)와 같다
+	const SEND_MAX_SIDE = 2560;
+	// 줄인 사진의 JPEG 화질 (0 ~ 1). 서버가 한 번 더 줄여 0.85로 저장하므로 그보다 조금 높게 둔다
+	const SEND_QUALITY = 0.9;
+	// 이 화면에서 펼치는 가장 큰 화소 수. 서버가 받는 화소 수(app.image.max-pixels)와 같다
+	const MAX_PIXELS = 50000000;
+
 	form.addEventListener('submit', function (event) {
+		// preventDefault(): form 제출을 멈춘다. 사진을 줄인 뒤(아래 prepareFiles) form.submit()으로 직접 보낸다 (JM-103)
+		// form.submit()은 이 submit 이벤트를 다시 부르지 않는다
+		event.preventDefault();
+		const files = Array.from(imageInput.files);
 		// 10MB가 넘는 사진은 보내기 전에 막는다. 여러 장이면 한 장씩 본다 (JM-56)
 		// 서버도 10MB에서 거절하지만, 큰 파일을 끝까지 다 보낸 뒤에 거절당하면 그동안 기다려야 하므로 먼저 확인한다.
-		const files = Array.from(imageInput.files);
-		if (files.some(function(file){ return file.size > 10 * 1024 * 1024; })) {
-			// preventDefault(): form 제출을 멈춘다.
-			event.preventDefault();
+		// 줄이지 않는 사진(PNG 등)은 줄이기 전에 바로 본다
+		if(files.some(function(file){ return !isShrinkable(file) && file.size > MAX_BYTES; })){
 			alert('사진은 한 장에 10MB까지 올릴 수 있어요.');
 			return;
 		}
@@ -140,8 +151,26 @@
 		// 여러 번 눌러서 같은 글이 여러 개 올라가는 것을 막는다. (휴대폰 테스트에서 5초 동안 9개가 올라간 문제)
 		// 사진을 보내고 처리하는 데 몇 초가 걸리는데, 그동안 화면이 그대로면 사용자가 버튼을 또 누르게 된다.
 		// → 첫 번째 누름에서 버튼을 바로 막고(disabled), 기다리는 중이라는 것을 글자로 보여 준다.
+		// 줄이는 동안에는 사진 칸도 막는다: 그사이 사진을 다시 고르면 미리보기와 보내는 사진이 달라진다
 		button.disabled = true;
-		button.textContent = '올리는 중…';
+		button.textContent = files.length > 0 ? '사진 줄이는 중…' : '올리는 중…';
+		imageInput.disabled = true;
+		// catch: 줄이기에서 생각하지 못한 문제가 나도 버튼이 멈춰 있지 않게, 고른 원본을 그대로 보낸다 (예전과 같다)
+		prepareFiles(files).catch(function(){
+			return files;
+		}).then(function(ready){
+			// 막힌 칸은 보내지 않으므로 보내기 전에 푼다
+			imageInput.disabled = false;
+			// 줄인 뒤에도 10MB가 넘는 사진: 이 브라우저가 펼치지 못한 JPEG
+			if(ready.some(function(file){ return file.size > MAX_BYTES; })){
+				alert('사진은 한 장에 10MB까지 올릴 수 있어요.');
+				button.disabled = false;
+				button.textContent = '올리기';
+				return;
+			}
+			button.textContent = '올리는 중…';
+			form.submit();
+		});
 	});
 
 	// 사진을 고르면 (JM-56): 4장이 넘으면 고르기를 되돌리고, 아니면 고른 차례대로 작은 미리보기를 보여 준다
@@ -174,6 +203,7 @@
 	window.addEventListener('pageshow', function () {
 		button.disabled = false;
 		button.textContent = '올리기';
+		imageInput.disabled = false;
 	});
 
 	// 끼니와 먹은 날을 사진을 찍은 시각으로 다시 고른다 (JM-51, 회원의 글쓰기에만 칸이 있다)
@@ -349,6 +379,201 @@
 			text += String.fromCharCode(view.getUint8(at + i));
 		}
 		return text;
+	}
+
+	// ===== 보내기 전에 사진 줄이기 (JM-103) =====
+	// 휴대폰 사진(1,200만 화소, 3 ~ 5MB)을 그대로 보내면 휴대폰 데이터와 시간이 들고, 10MB가 넘는 사진은 올릴 수 없었다.
+	// 서버는 어차피 긴 변 2560으로 펼쳐 1280으로 줄여 저장하므로, 이 화면에서 먼저 2560으로 줄여 보내도 저장되는 사진의 크기는 같다.
+	// 서버의 검사와 처리(형식, 화소 수, EXIF 지우기, 위치 동의)는 그대로다. 이 화면이 줄이지 못하면 예전처럼 원본을 보낸다.
+
+	// 이 화면에서 줄이는 사진: JPEG와 HEIC (HEIC는 이 브라우저가 펼칠 수 있을 때만 바뀐다)
+	function isShrinkable(file){
+		return file.type === 'image/jpeg' || isHeic(file);
+	}
+
+	function isHeic(file){
+		return /^image\/hei[cf]/.test(file.type) || /\.hei[cf]$/i.test(file.name);
+	}
+
+	// 고른 사진들을 보낼 모양으로 준비하고, 보낼 파일들을 돌려준다
+	// 줄인 사진이 있으면 사진 칸의 파일을 줄인 것으로 바꾼다 (DataTransfer: 파일 목록을 새로 만드는 브라우저 도구)
+	// 바꿀 수 없는 브라우저면 고른 원본을 그대로 보낸다
+	async function prepareFiles(files){
+		const ready = [];
+		for(const file of files){
+			ready.push(await shrinkPhoto(file));
+		}
+		if(ready.every(function(file , index){ return file === files[index]; })){
+			return files;
+		}
+		try{
+			const transfer = new DataTransfer();
+			ready.forEach(function(file){
+				transfer.items.add(file);
+			});
+			imageInput.files = transfer.files;
+			// 바꾸기가 말없이 안 되는 브라우저도 있을 수 있어, 칸에 든 파일의 크기를 하나씩 맞춰 본다
+			const now = Array.from(imageInput.files);
+			if(now.length === ready.length && now.every(function(file , index){ return file.size === ready[index].size; })){
+				return ready;
+			}
+		}catch(e){
+			// 아주 옛 브라우저: 원본을 보낸다
+		}
+		return files;
+	}
+
+	// 긴 변이 2560보다 긴 JPEG를 긴 변 2560의 JPEG로 줄인다. 이 브라우저가 펼칠 수 있는 HEIC(사파리)도 JPEG로 바꾼다
+	// 위치와 찍은 시각은 원본의 EXIF 조각을 새 JPEG에 그대로 옮겨 붙인다 → 서버가 예전처럼 읽고 지운다 (위치는 동의한 경우만 저장)
+	// PNG(그림, 화면 캡처)는 투명한 곳과 글자가 상하지 않게 그대로 보낸다. 줄이다 문제가 생기면 원본을 돌려준다
+	async function shrinkPhoto(file){
+		try{
+			if(!isShrinkable(file)){
+				return file;
+			}
+			// 브라우저가 사진을 EXIF 방향대로 세워서 그리는지 본다 (CSS image-orientation, 요즘 브라우저는 모두 from-image)
+			// 세우지 않는 옛 브라우저에서 그리면 방향 칸을 어떻게 고쳐도 맞추기 어려워 원본을 보낸다
+			if(getComputedStyle(document.documentElement).imageOrientation !== 'from-image'){
+				return file;
+			}
+			const heic = isHeic(file);
+			// EXIF는 파일 맨 앞쪽에 있어 앞 256KB만 읽는다 (사진 전체를 메모리에 올리지 않게)
+			// HEIC의 EXIF는 JPEG 조각 모양이 아니라 옮기지 못한다 (위치와 시각 없이 올라간다. 예전에는 아예 거절됐다)
+			const exif = heic ? null : findExifSegment(new Uint8Array(await file.slice(0 , 256 * 1024).arrayBuffer()));
+			const image = await loadImage(file);
+			const width = image.naturalWidth;
+			const height = image.naturalHeight;
+			const longSide = Math.max(width , height);
+			if(!heic && longSide <= SEND_MAX_SIDE){
+				return file;
+			}
+			// 서버가 받는 화소 수(5,000만, app.image.max-pixels)보다 큰 사진은 펼치지 않는다. 예전에도 거절됐고,
+			// 휴대폰에서 펼치면 메모리가 모자라 화면이 다시 열릴 수 있다. naturalWidth는 머리만 읽은 값이고 실제로 펼치는 것은 drawImage다
+			if(width * height > MAX_PIXELS){
+				return file;
+			}
+			const scale = Math.min(1 , SEND_MAX_SIDE / longSide);
+			const canvas = document.createElement('canvas');
+			canvas.width = Math.round(width * scale);
+			canvas.height = Math.round(height * scale);
+			const context = canvas.getContext('2d');
+			context.imageSmoothingQuality = 'high';
+			context.drawImage(image , 0 , 0 , canvas.width , canvas.height);
+			const blob = await new Promise(function(resolve){
+				canvas.toBlob(resolve , 'image/jpeg' , SEND_QUALITY);
+			});
+			// 캔버스가 쥔 메모리를 바로 돌려준다 (아이폰 사파리는 캔버스 메모리의 합에 한도가 있다)
+			canvas.width = 0;
+			canvas.height = 0;
+			if(!blob){
+				return file;
+			}
+			let bytes = new Uint8Array(await blob.arrayBuffer());
+			if(exif){
+				bytes = withExif(bytes , exifForUpright(exif));
+			}
+			// 줄였는데 오히려 커지면(아주 드물다) 원본을 보낸다
+			if(!heic && bytes.length >= file.size){
+				return file;
+			}
+			const name = file.name.replace(/\.[^.]*$/ , '') + '.jpg';
+			return new File([bytes] , name , {type: 'image/jpeg' , lastModified: file.lastModified});
+		}catch(e){
+			return file;
+		}
+	}
+
+	// 파일을 그림으로 펼친다. image-orientation이 from-image인 브라우저는 펼치면서 EXIF 방향대로 세워 준다 (naturalWidth도 세운 크기)
+	// 펼치지 못하면(크롬의 HEIC, 깨진 파일) 실패 → shrinkPhoto가 원본을 보낸다. 15초 안에 끝나지 않아도 실패로 본다
+	function loadImage(file){
+		return new Promise(function(resolve , reject){
+			const url = URL.createObjectURL(file);
+			const image = new Image();
+			const timer = setTimeout(function(){
+				URL.revokeObjectURL(url);
+				reject(new Error('사진을 펼치는 데 너무 오래 걸림'));
+			} , 15000);
+			image.onload = function(){
+				clearTimeout(timer);
+				URL.revokeObjectURL(url);
+				resolve(image);
+			};
+			image.onerror = function(){
+				clearTimeout(timer);
+				URL.revokeObjectURL(url);
+				reject(new Error('사진을 펼칠 수 없음'));
+			};
+			image.src = url;
+		});
+	}
+
+	// JPEG 앞부분의 조각들을 그림 자료(FF DA) 앞까지 훑어, 첫 EXIF 조각(FF E1 + "Exif" 0 0)을 통째로 돌려준다. 없으면 null
+	// 조각 = FF와 종류 1바이트, 길이 2바이트(길이 칸 포함), 내용. 조각 앞의 채움 바이트(FF가 더 붙은 것)는 건너뛴다 (서버와 같다)
+	// 앞부분만 읽었으므로 조각이 읽은 곳 밖으로 이어지면 옮기지 않는다 (잘린 조각을 붙이면 JPEG가 깨진다)
+	function findExifSegment(bytes){
+		const view = new DataView(bytes.buffer , bytes.byteOffset , bytes.byteLength);
+		if(view.getUint16(0) !== 0xFFD8){
+			return null;
+		}
+		let offset = 2;
+		while(offset + 4 <= view.byteLength){
+			if(view.getUint8(offset) !== 0xFF){
+				return null;
+			}
+			if(view.getUint8(offset + 1) === 0xFF){
+				offset++;
+				continue;
+			}
+			const marker = view.getUint8(offset + 1);
+			if(marker === 0xDA){
+				return null;
+			}
+			const length = view.getUint16(offset + 2);
+			// 0x45786966: 글자 "Exif", 그 뒤 0 0 (서버의 PhotoMetadataReader와 같은 여섯 바이트)
+			if(marker === 0xE1 && offset + 10 <= view.byteLength && view.getUint32(offset + 4) === 0x45786966
+					&& view.getUint16(offset + 8) === 0){
+				if(offset + 2 + length > bytes.length){
+					return null;
+				}
+				return bytes.slice(offset , offset + 2 + length);
+			}
+			offset += 2 + length;
+		}
+		return null;
+	}
+
+	// 옮겨 붙일 EXIF 조각: 그림을 이미 세워서 그렸으므로 방향 칸(0x0112)을 1(그대로)로 바꾼다. 안 바꾸면 서버가 한 번 더 돌린다
+	function exifForUpright(exif){
+		const segment = exif.slice();
+		const view = new DataView(segment.buffer);
+		// 조각 머리 10바이트(FF E1, 길이 2, "Exif" 4, 0 0) 뒤가 TIFF다. 첫 2바이트가 바이트 차례(II면 작은 자리부터)
+		const tiff = 10;
+		const little = view.getUint16(tiff) === 0x4949;
+		const ifd0 = tiff + view.getUint32(tiff + 4 , little);
+		const count = view.getUint16(ifd0 , little);
+		for(let i = 0; i < count; i++){
+			const entry = ifd0 + 2 + i * 12;
+			// 형식 3(SHORT), 개수 1인 방향 칸만 고친다. 값은 칸 안의 앞 2바이트
+			if(view.getUint16(entry , little) === 0x0112 && view.getUint16(entry + 2 , little) === 3
+					&& view.getUint32(entry + 4 , little) === 1){
+				view.setUint16(entry + 8 , 1 , little);
+				break;
+			}
+		}
+		return segment;
+	}
+
+	// 줄인 JPEG에 EXIF 조각을 끼운다. 캔버스가 만든 JPEG는 시작 표시(FF D8) 다음에 JFIF 조각(FF E0)이 오기도 해서, 그 뒤에 둔다
+	function withExif(jpeg , segment){
+		let at = 2;
+		if(jpeg[2] === 0xFF && jpeg[3] === 0xE0){
+			at = 4 + ((jpeg[4] << 8) | jpeg[5]);
+		}
+		const result = new Uint8Array(jpeg.length + segment.length);
+		result.set(jpeg.subarray(0 , at) , 0);
+		result.set(segment , at);
+		result.set(jpeg.subarray(at) , at + segment.length);
+		return result;
 	}
 </script>
 </body>
