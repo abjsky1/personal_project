@@ -115,6 +115,10 @@ class MemberFeatureOffTest {
                 .andExpect(status().isNotFound());
         mockMvc.perform(post("/api/me/body/compositions/delete-all").header(HttpHeaders.AUTHORIZATION , "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"confirm\":false}")).andExpect(status().isNotFound());
+        // 앱의 결과지 사진도 없는 주소다 (JM-149, JM-147과 같은 까닭). 읽기는 사진 없이, 저장은 칸 검사에 걸릴 값을 보낸다
+        mockMvc.perform(multipart("/api/me/body/sheet/read").header(HttpHeaders.AUTHORIZATION , "Bearer " + token)).andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/me/body/sheet/save").header(HttpHeaders.AUTHORIZATION , "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"measuredDate\":\"\",\"weightKg\":\"abc\",\"read\":\"x\",\"history\":true}")).andExpect(status().isNotFound());
         mockMvc.perform(multipart("/api/posts").header(HttpHeaders.AUTHORIZATION , "Bearer " + token))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("LOGIN_EXPIRED"));
     }
