@@ -37,6 +37,7 @@ class ApiClient {
   static const Duration _timeout = Duration(seconds: 15);
   // 글 올리기는 사진(몇 MB)을 보내고 서버가 줄여 저장하기까지 기다리므로 더 길게 둔다 (JM-130)
   // 2MB 사진을 약한 신호(초당 140kbit 정도)에서도 보낼 수 있는 길이. 지나면 보내던 것을 끊는다 (uploadPost)
+  // 결과지 사진 읽기(JM-149)도 이 시간을 쓴다: 가린 사진(1MB 안팎)을 보내고, 서버가 AI의 답(길어야 30초)을 기다린다
   static const Duration uploadTimeout = Duration(seconds: 120);
   // 확정은 직접 적은 음식이 있으면 서버가 AI에게 사진과 그 이름을 보내 답을 기다린다 (JM-135, 웹에서 35초쯤 걸린 적이 있다)
   // 서버가 AI를 기다리는 끝(연결 5초, 답 30초)보다 넉넉하게 둔다
@@ -277,6 +278,62 @@ class ApiClient {
         .post(
           Uri.parse('$baseUrl/api/me/body/compositions/$id/delete'),
           headers: _readHeaders(token),
+        )
+        .timeout(_timeout);
+    return MyBody.fromJson(_readMemberJson(response, token));
+  }
+
+  // POST /api/me/body/sheet/read (JM-149, 웹 결과지 사진의 [가리고 읽기]). 회원번호를 가린 결과지 사진(JPEG)을 업로드 모양(multipart)의 photo로 보낸다
+  // 서버가 사진을 Google(Gemini)로 보내 칸을 읽고, 읽은 값을 잠시 들고 있다가 열쇠(info.token)를 준다. 사진은 저장하지 않는다
+  // 200이면 웹의 결과지 확인 화면과 같은 값(AppSheet)을 돌려준다
+  // 200이 아니면 ApiException을 던진다 (문구는 웹과 같은 서버의 것): 사진이 아니거나 4MB를 넘으면 400 BODY_SHEET_BAD_PHOTO,
+  // 결과지가 아니면 400 BODY_SHEET_NOT_SHEET, 오늘의 상한이면 429 BODY_SHEET_LIMIT, AI가 답하지 못하면 502 BODY_SHEET_FAILED,
+  // 한꺼번에 많으면 503 BODY_SHEET_BUSY, 로그인이 끝났으면 401 LOGIN_EXPIRED (휴대폰의 로그인도 지운다)
+  // 저장은 하지 않으니 답을 받지 못했으면 다시 읽어도 된다 (오늘 읽은 횟수에는 든다)
+  Future<AppSheet> readSheet(Uint8List jpeg) async {
+    final token = _memberToken();
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse('$baseUrl/api/me/body/sheet/read'),
+    );
+    request.headers.addAll(_readHeaders(token));
+    // 파일 이름이 있어야 서버가 글자 칸이 아니라 파일로 받는다 (서버는 이름이 아니라 앞의 바이트로 JPEG인지 본다)
+    request.files.add(
+      http.MultipartFile.fromBytes('photo', jpeg, filename: 'sheet.jpg'),
+    );
+    final response = await _client
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(uploadTimeout);
+    return AppSheet.fromJson(_readMemberJson(response, token));
+  }
+
+  // POST /api/me/body/sheet/save (JM-149, 웹 결과지 확인 화면의 [확인하고 저장]). 체성분 넣기(saveComp)와 같은 칸에 셋이 더 붙는다
+  // read: 읽은 값의 열쇠 (사라졌으면 null). 서버가 읽은 값을 찾으면 AI가 처음 읽은 값과 결과지의 신장을 함께 남긴다
+  // history: 결과지의 지난 측정도 가져올지 (읽은 값이 사라졌으면 가져오지 못한다)
+  // 200이면 저장한 뒤의 몸을 돌려준다 (compNotice "체성분 측정을 저장했어요. 지난 측정 2개도 가져왔어요." 처럼 웹의 알림과 같다)
+  // 200이 아니면 ApiException을 던진다: 400이면 칸마다의 문구와 맞춰 본 결과(body의 "check"), 그리고 다시 구한 결과지의 것
+  // (body의 "sheet". 보낸 검사일로 다시 본 신체변화, 읽은 값이 사라졌으면 열쇠가 null), 로그인이 끝났으면 401 LOGIN_EXPIRED
+  // 답을 받지 못해 다시 눌러도 측정이 둘 생기지 않는다: 같은 검사일시의 측정이 있으면 400과 검사일 칸의 문구 (saveComp와 같다)
+  Future<MyBody> saveSheet(
+    String? read,
+    Map<String, String?> values, {
+    required bool history,
+    required bool consent,
+    required bool accept,
+  }) async {
+    final token = _memberToken();
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/me/body/sheet/save'),
+          headers: _writeHeaders(token),
+          body: jsonEncode({
+            ...values,
+            'read': read,
+            'history': history,
+            'consent': consent,
+            'accept': accept,
+          }),
         )
         .timeout(_timeout);
     return MyBody.fromJson(_readMemberJson(response, token));
@@ -762,25 +819,9 @@ class ApiClient {
       response.statusCode,
       code is String ? code : null,
       message: message is String ? message : null,
-      fieldErrors: _fieldErrors(json['fieldErrors']),
+      fieldErrors: fieldErrorsOf(json['fieldErrors']),
       body: json,
     );
-  }
-
-  // [{"field": "nickname", "message": "..."}, ...]를 "칸 이름 → 문구들"로 묶는다 (한 칸에 문구가 둘일 수 있다)
-  // 모양이 다른 것은 건너뛴다
-  Map<String, List<String>> _fieldErrors(Object? list) {
-    final grouped = <String, List<String>>{};
-    if (list is! List) {
-      return grouped;
-    }
-    for (final item in list) {
-      if (item is Map && item['field'] is String && item['message'] is String) {
-        grouped.putIfAbsent(item['field'] as String, () => []);
-        grouped[item['field'] as String]!.add(item['message'] as String);
-      }
-    }
-    return grouped;
   }
 }
 

@@ -2,7 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'styles.dart';
 
-// 여러 화면이 함께 쓰는 화면 조각: 사진, 가린 사진의 안내, 꼬리표, 안내 글, 안내 화면 (JM-90), 위 막대의 초록 단추 (JM-134)
+// 여러 화면이 함께 쓰는 화면 조각: 사진, 가린 사진의 안내, 꼬리표, 안내 글, 안내 화면 (JM-90), 위 막대의 초록 단추 (JM-134),
+// 사진 찍기와 고르기 단추 (JM-149)
 
 // 한국어 글이 단어 가운데에서 줄이 바뀌지 않게, 글자 사이에 "여기서 줄을 바꾸지 말라"는 보이지 않는 글자(U+2060)를 넣는다
 // 웹의 word-break: keep-all과 같은 일이다. 웹이 keep-all을 쓰는 곳에 쓴다:
@@ -308,6 +309,42 @@ class SectionTitle extends StatelessWidget {
           fontWeight: FontWeight.w700,
           color: AppColors.text,
         ),
+      ),
+    );
+  }
+}
+
+// [사진 찍기], [앨범에서 고르기]: 초록 테두리와 글자, 높이 48 (누르는 자리의 기준)
+// 누를 수 없을 때(보내는 동안)는 글자처럼 테두리도 흐리게 한다. 초록 테두리가 남으면 눌리는 단추로 보인다
+// 사진 올리기 화면(JM-130)과 결과지 사진 화면(JM-149)이 함께 쓴다
+class PhotoPickButton extends StatelessWidget {
+  const PhotoPickButton({
+    super.key,
+    required this.icon,
+    required this.text,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String text;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 20),
+      label: Text(text),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: AppColors.green,
+        side: BorderSide(
+          color: enabled ? AppColors.green : AppColors.disabledLine,
+        ),
+        minimumSize: const Size(0, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        textStyle: const TextStyle(fontSize: 15),
       ),
     );
   }

@@ -2,21 +2,30 @@ package backend.body.controller;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.BindingResult;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import backend.body.model.dto.AppBodyPage;
 import backend.body.model.dto.AppComp;
 import backend.body.model.dto.AppCompDeleteAllForm;
 import backend.body.model.dto.AppCompError;
+import backend.body.model.dto.AppSheet;
+import backend.body.model.dto.AppSheetError;
+import backend.body.model.dto.AppSheetForm;
 import backend.body.model.dto.BodyBasis;
 import backend.body.model.dto.BodyCompForm;
 import backend.body.model.dto.BodyForm;
@@ -26,8 +35,11 @@ import backend.body.model.dto.MyTarget;
 import backend.body.model.entity.BodyCompValues;
 import backend.body.model.entity.BodyComposition;
 import backend.body.model.entity.BodyValues;
+import backend.body.model.vo.BodyCompCheck;
+import backend.body.model.vo.SheetValues;
 import backend.body.service.BodyCompService;
 import backend.body.service.BodyService;
+import backend.body.service.BodySheetService;
 import backend.common.error.BusinessException;
 import backend.common.error.ErrorCode;
 import backend.common.error.FieldErrorResponse;
@@ -42,7 +54,9 @@ import lombok.RequiredArgsConstructor;
 // 웹의 몸 화면(BodyController의 GET /me/body, POST /me/body, POST /me/body/delete)과 같은 BodyService 처리, 같은 칸 검사(BodyForm.check)와
 // 같은 문구를 쓰고, 화면 대신 AppBodyPage를 JSON으로 준다
 // 체성분 (JM-147): 웹의 체성분 화면(BodyCompController)과 같은 BodyCompService 처리, 같은 칸 검사(BodyCompForm.check), 같은 맞춰 보기와 문구.
-// 넣고 고치고 지운 뒤에도 몸 탭(AppBodyPage)을 돌려준다 (웹이 몸 화면의 체성분 칸으로 돌아가는 것과 같다). 결과지 사진으로 넣기는 아직 웹에서만 한다
+// 넣고 고치고 지운 뒤에도 몸 탭(AppBodyPage)을 돌려준다 (웹이 몸 화면의 체성분 칸으로 돌아가는 것과 같다)
+// 결과지 사진으로 넣기 (JM-149): 웹의 결과지 사진(BodySheetController)과 같은 BodySheetService의 읽기와 BodyCompService.savePhoto,
+// 같은 첫 검사와 맞춰 보기, 같은 신체변화의 줄과 문구. 웹이 화면으로 그리는 확인 화면의 값을 JSON으로 준다
 // 로그인한 회원만 쓴다: 앱의 로그인 값(Authorization: Bearer, AppLoginReader)이 없거나 끝났으면 401 LOGIN_EXPIRED (앱은 기기의 로그인을 지운다)
 // 회원 기능이 꺼져 있으면 없는 주소다 (404, 웹의 회원 화면과 앱의 /api/me와 같다)
 // 답은 회원 한 사람의 몸 정보라 중간의 캐시나 기기의 캐시에 남기지 않는다 (no-store, AppMyApiController와 같다)
@@ -58,6 +72,7 @@ public class AppBodyApiController {
     private final AppLoginReader appLoginReader;
     private final BodyService bodyService;
     private final BodyCompService bodyCompService;
+    private final BodySheetService bodySheetService;
 
     // 몸 탭 열기: 지금의 하루 권장량과 칸의 값
     @GetMapping("/api/me/body")
@@ -168,6 +183,69 @@ public class AppBodyApiController {
         return noStore(pageOf(me.id() , null , BodyCompForm.deletedAllNotice(deleted)));
     }
 
+    // 결과지 사진 읽기 (JM-149, 웹의 POST /me/body/compositions/read). 보내는 값: multipart의 photo (회원번호를 가린 JPEG, 4MB까지)
+    // 앱이 고른 사진을 긴 변 2048로 줄이고 회원번호 칸을 검게 칠해 보낸다 (가리지 않은 사진은 휴대폰 밖으로 나가지 않는다. 웹과 같다)
+    // 성공: 200과 결과지 확인의 값 (AppSheet: 읽은 값으로 채운 칸, 처음부터의 칸 검사와 맞춰 보기, 읽은 칸 수, 신장, 신체변화의 줄)
+    // 읽은 값은 확인 화면에서 쓰는 동안만 서버 메모리에 60분 둔다 (BodySheetService). 사진은 DB에도 사진 폴더에도 두지 않는다
+    // (받는 동안만 Tomcat이 임시 파일로 썼다가 요청이 끝나면 지운다. spring.servlet.multipart.file-size-threshold의 기본값이 0B라서다. 웹의 읽기도 같다)
+    // 읽지 못하면 웹과 같은 문구로 답한다 (BodySheetController.errorOf): 사진이 없거나 4MB를 넘거나 JPEG가 아니면 400 BODY_SHEET_BAD_PHOTO,
+    // 결과지가 아니면 400 BODY_SHEET_NOT_SHEET, 오늘의 상한이면 429 BODY_SHEET_LIMIT, AI의 답을 받지 못하면 502 BODY_SHEET_FAILED,
+    // 다른 읽기가 셋 돌고 있으면 503 BODY_SHEET_BUSY. 횟수 제한은 웹처럼 하루 상한과 한꺼번에 셋뿐이다
+    // 이 주소는 본문 64KB 한도에서 뺐다 (ApiBodyLimitConfig). 10MB를 넘는 사진은 Spring이 먼저 413 FILE_TOO_LARGE로 끊는다
+    @PostMapping("/api/me/body/sheet/read")
+    public ResponseEntity<AppSheet> readSheet(@RequestParam(required = false) MultipartFile photo , HttpServletRequest request){
+        LoginMember me = loginMemberOf(request);
+        if(photo == null || photo.isEmpty() || photo.getSize() > BodySheetService.MAX_PHOTO_BYTES){
+            throw new BusinessException(ErrorCode.BODY_SHEET_BAD_PHOTO);
+        }
+        // 사진의 바이트는 읽을 자리를 얻은 뒤에 꺼낸다 (BodySheetService.read)
+        BodySheetService.Outcome outcome = bodySheetService.read(me.id() , photo::getBytes);
+        if(outcome.result() != BodySheetService.ReadResult.READ){
+            throw new BusinessException(BodySheetController.errorOf(outcome.result()));
+        }
+        // 방금 읽은 값 (읽자마자 다른 곳에서 체성분을 모두 지웠을 때만 없다)
+        BodySheetService.Pending pending = bodySheetService.pending(me.id() , outcome.token())
+                .orElseThrow(() -> new BusinessException(ErrorCode.BODY_SHEET_EXPIRED));
+        // 웹의 확인 화면을 처음 열 때와 같다: 읽은 값으로 칸을 채우고, 저장 단추를 눌렀을 때와 같은 검사와 맞춰 보기를 한다
+        BodyCompForm form = BodySheetService.formOf(pending);
+        BindingResult bindingResult = new BeanPropertyBindingResult(form , "bodyCompForm");
+        BodyCompCheck.Result checked = BodySheetController.firstCheck(form , bindingResult , bodyCompService.heightForSheet(me.id() , pending.heightCm()));
+        return noStore(AppSheet.of(form , bindingResult , checked , sheetOf(me.id() , pending , form)));
+    }
+
+    // 결과지 확인하고 저장 (JM-149, 웹의 POST /me/body/compositions/photo). 보내는 값 (AppSheetForm: 직접 입력과 같은 칸에 둘을 더한다):
+    // {"read":"<결과지 읽기의 sheet.token>","history":true,"measuredDate":"2026-12-04","measuredTime":"09:32","weightKg":"68.0", ... ,
+    //  "deviceModel":"InBody270S","consent":true,"accept":false}
+    // 읽은 값이 사라졌어도(배포, 60분이 지남) 회원이 확인한 칸은 저장한다. AI가 처음 읽은 값과 지난 측정만 빠진다 (웹과 같다)
+    // history를 고르면 결과지의 신체변화에서 측정이 없는 날의 줄을 함께 넣는다 (BodyCompService.importHistory)
+    // 성공: 200과 저장한 뒤의 몸 탭 (compNotice는 웹과 같은 알림. "체성분 측정을 저장했어요. 지난 측정 5개도 가져왔어요.")
+    // 저장하지 않으면 400과 칸마다의 문구, 맞춰 본 결과, 다시 구한 결과지의 것 (AppSheetError). 차례와 문구는 직접 입력과 같다:
+    // 칸이 틀리면 칸마다, 맞춰 보기에 걸리면 "form"과 check의 mismatches, 첫 측정인데 동의하지 않았으면 "consent",
+    // 같은 검사일시의 측정이 있으면 "measuredDate", 500개를 넘으면 "form". 그사이 탈퇴한 회원이면 401 LOGIN_EXPIRED
+    @PostMapping("/api/me/body/sheet/save")
+    public ResponseEntity<Object> saveSheet(@RequestBody AppSheetForm form , BindingResult bindingResult , HttpServletRequest request){
+        LoginMember me = loginMemberOf(request);
+        Optional<BodySheetService.Pending> pending = bodySheetService.pending(me.id() , form.getRead());
+        BodyCompValues values = form.check(bindingResult , LocalDateTime.now(KOREA));
+        BodyCompCheck.Result checked = null;
+        if(!bindingResult.hasErrors()){
+            BodyCompService.SheetPart sheet = new BodyCompService.SheetPart(pending.map(BodySheetService.Pending::heightCm).orElse(null) ,
+                    pending.map(bodySheetService::aiReadJson).orElse(null));
+            List<SheetValues.HistoryLine> lines = form.isHistory() && pending.isPresent() ? pending.get().history() : List.of();
+            BodyCompService.Saved saved = bodyCompService.savePhoto(me.id() , values , form.isConsent() , form.isAccept() , sheet , lines);
+            checked = saved.checked();
+            switch(saved.result()){
+                case SAVED -> {
+                    pending.ifPresent(kept -> bodySheetService.finish(me.id() , kept , form , saved.imported()));
+                    return noStore(pageOf(me.id() , null , BodySheetController.savedNotice(saved.imported() , form.isHistory() , pending.isPresent())));
+                }
+                case GONE -> throw new BusinessException(ErrorCode.LOGIN_EXPIRED);
+                default -> BodyCompController.explain(saved.result() , bindingResult);
+            }
+        }
+        return AppSheetError.badRequest(bindingResult , checked , sheetOf(me.id() , pending.orElse(null) , form));
+    }
+
     // 체성분 넣기와 고치기 (id가 null이면 넣기). 웹 BodyCompController.save와 같은 차례: 칸 검사, 저장(맞춰 보기, 동의, 같은 검사일시, 개수)
     private ResponseEntity<Object> saveComp(Long id , BodyCompForm form , BindingResult bindingResult , HttpServletRequest request){
         LoginMember me = loginMemberOf(request);
@@ -200,6 +278,23 @@ public class AppBodyApiController {
         BodyComposition latest = BodyService.latestForTarget(page.comps());
         CompTarget compTarget = BodyService.compTargetOf(latest , myTarget , page.body());
         return AppBodyPage.of(page , basis , myTarget , compTarget , latest != null , MealDay.today().getYear() , notice , compNotice);
+    }
+
+    // 결과지에서 온 것: 웹 BodySheetController.review가 확인 화면에 넣는 것과 같은 값
+    // pending이 null이면 읽은 값이 사라진 것이라 처음 넣는지만 알린다 (웹은 사진과 신체변화 없이 칸만 보인다)
+    // 신체변화의 줄은 칸의 검사일로 본다 (그날은 "지금 측정", 그 뒤의 날, 측정이 이미 있는 날은 넣지 않는다)
+    private AppSheet.Info sheetOf(Long memberId , BodySheetService.Pending pending , BodyCompForm form){
+        boolean hasComps = bodyCompService.hasAny(memberId);
+        if(pending == null){
+            return new AppSheet.Info(null , 0 , null , List.of() , 0 , hasComps);
+        }
+        List<AppSheet.History> history = new ArrayList<>();
+        for(BodySheetController.HistoryRow row : BodySheetController.historyRows(pending.history() , form , bodyCompService.measuredDays(memberId))){
+            history.add(new AppSheet.History(row.when() , row.values() , row.importable() , row.note()));
+        }
+        long importable = history.stream().filter(AppSheet.History::importable).count();
+        return new AppSheet.Info(pending.token() , BodySheetController.readCount(pending) , BodySheetController.heightText(pending) , history , importable ,
+                hasComps);
     }
 
     // 로그인한 회원 (회원 기능이 꺼져 있으면 404, 로그인 값이 없거나 끝났으면 401 LOGIN_EXPIRED. AppMyApiController와 같다)

@@ -9,6 +9,8 @@ import 'package:jjikmuk/api_client.dart';
 import 'package:jjikmuk/comment_forms.dart';
 import 'package:jjikmuk/formats.dart';
 import 'package:jjikmuk/comp_form_page.dart';
+import 'package:jjikmuk/comp_sheet_page.dart';
+import 'package:jjikmuk/common_widgets.dart';
 import 'package:jjikmuk/liked_posts.dart';
 import 'package:jjikmuk/login_session.dart';
 import 'package:jjikmuk/models.dart';
@@ -909,15 +911,8 @@ void main() {
     });
 
     testWidgets(
-      '결과지 사진으로 넣기는 아직 웹에서 (JM-147): 앱 안의 브라우저로 웹의 결과지 사진 화면을 열고, 앱으로 돌아오면 한 번 다시 받는다',
+      '결과지 사진으로 넣기 (JM-149): 앱 안의 결과지 사진 화면을 연다. 그냥 돌아오면 한 번 다시 받고, 거기서 저장하면 받은 몸을 그린다',
       (tester) async {
-        final opened = <Uri>[];
-        final original = openWebPage;
-        openWebPage = (uri) async {
-          opened.add(uri);
-          return true;
-        };
-        addTearDown(() => openWebPage = original);
         final (:server, :api) = loggedIn();
         server.answerJson(bodyKey, myBodyJson());
         await showBodyTab(tester, api);
@@ -938,68 +933,71 @@ void main() {
         expect(shownRich('체중 ', whole: false), findsNothing);
         final reads = server.received.where((key) => key == bodyKey).length;
 
+        // 앱 안의 결과지 사진 화면이 열린다 (웹 화면을 열지 않는다)
         await tapShown(
           tester,
           find.widgetWithText(FilledButton, '결과지 사진으로 넣기'),
         );
-        expect(opened, [Uri.parse('https://test/me/body/compositions/photo')]);
+        expect(find.byType(CompSheetPage), findsOneWidget);
+        expect(
+          find.widgetWithText(PhotoPickButton, '앨범에서 고르기'),
+          findsOneWidget,
+        );
 
-        // 앱 안의 브라우저를 닫고 돌아오면 한 번 다시 받는다 (웹에서 넣은 측정이 보이게)
+        // 그냥 돌아오면(뒤로) 한 번 조용히 다시 받는다 (직접 입력 화면과 같다)
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(CompSheetPage), findsNothing);
+        expect(
+          server.received.where((key) => key == bodyKey).length,
+          reads + 1,
+        );
+
+        // "사진 없이 직접 입력"으로 저장하면 결과지 사진 화면도 닫히고, 받은 몸으로 목록과 체성분의 알림
+        await tapShown(
+          tester,
+          find.widgetWithText(FilledButton, '결과지 사진으로 넣기'),
+        );
+        await tapShown(tester, find.text('사진 없이 직접 입력'));
+        expect(find.byType(CompFormPage), findsOneWidget);
+        expect(find.text('체성분 직접 입력'), findsOneWidget);
         server.answerJson(
-          bodyKey,
+          'POST /api/me/body/compositions',
           myBodyJson(
             hasComps: true,
             compHint: null,
-            comps: [compRowJson(source: '결과지 사진')],
+            comps: [
+              compRowJson(time: null, device: null, muscle: null, fatPct: null),
+            ],
+            compNotice: '체성분 측정을 저장했어요.',
           ),
         );
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.inactive,
+        await tester.enterText(
+          find.descendant(
+            of: find.byWidgetPredicate(
+              (widget) =>
+                  widget is CommentInputField && widget.label == '체중 (kg)',
+            ),
+            matching: find.byType(TextField),
+          ),
+          '70.6',
         );
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.resumed,
-        );
-        await tester.pumpAndSettle();
-        expect(
-          server.received.where((key) => key == bodyKey).length,
-          reads + 1,
-        );
-        expect(shownRich('11월 9일 07:30 InBody270S 결과지 사진'), findsOneWidget);
-        // 그 뒤로 앞에 와도 더 받지 않는다 (웹 화면을 열었을 때만)
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.inactive,
-        );
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.resumed,
-        );
-        await tester.pumpAndSettle();
-        expect(
-          server.received.where((key) => key == bodyKey).length,
-          reads + 1,
-        );
-
-        // 열지 못했다는 답이어도 돌아오면 한 번 다시 받는다 (PR 전 검토: 아이폰의 사파리 보기는 첫 화면을 받지 못해도 열린 채로 남아
-        // 그 안에서 다시 불러 저장할 수 있는데, 답은 false다). 알림은 띄운다
-        openWebPage = (uri) async {
-          opened.add(uri);
-          return false;
-        };
         await tapShown(
           tester,
-          find.widgetWithText(FilledButton, '결과지 사진으로 넣기'),
+          find.descendant(
+            of: find.byType(CompFormPage),
+            matching: find.byType(CheckboxListTile),
+          ),
         );
-        expect(opened, hasLength(2));
-        expect(find.text('웹 화면을 열지 못했어요.'), findsOneWidget);
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.inactive,
-        );
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.resumed,
-        );
-        await tester.pumpAndSettle();
+        await tapShown(tester, find.widgetWithText(FilledButton, '저장'));
+        expect(find.byType(CompFormPage), findsNothing);
+        expect(find.byType(CompSheetPage), findsNothing);
+        expect(shownText('체성분 측정을 저장했어요.'), findsOneWidget);
+        expect(shownRich('11월 9일 직접 입력'), findsOneWidget);
+        // 받은 몸을 그렸으니 더 받지 않았다
         expect(
           server.received.where((key) => key == bodyKey).length,
-          reads + 2,
+          reads + 1,
         );
       },
     );
@@ -1374,8 +1372,7 @@ void main() {
       // 탭 화면은 넘어가지 않는다 (몸 탭의 목록만 맨 위의 알림 쪽으로 움직인다)
       expect(tabsOf(tester).index, 3);
       expect(
-        shownText('계정 설정과 체성분의 결과지 사진으로 넣기는 아직 웹의 마이페이지에서 할 수 있어요.')
-            .hitTestable(),
+        shownText('계정 설정은 아직 웹의 마이페이지에서 할 수 있어요.').hitTestable(),
         findsOneWidget,
       );
 
@@ -2031,8 +2028,7 @@ void main() {
         expect(pages, isEmpty);
         expect(tabsOf(tester).index, 3);
         expect(
-          shownText('계정 설정과 체성분의 결과지 사진으로 넣기는 아직 웹의 마이페이지에서 할 수 있어요.')
-              .hitTestable(),
+          shownText('계정 설정은 아직 웹의 마이페이지에서 할 수 있어요.').hitTestable(),
           findsOneWidget,
         );
 
