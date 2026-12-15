@@ -26,19 +26,20 @@ import com.drew.metadata.exif.GpsDirectory;
 // 첫 목록(IFD0)에서 EXIF 목록(SubIFD)과 GPS 목록의 자리를 가리킨다. 이 앱이 쓰는 칸은 일곱 개뿐이다
 //   EXIF 목록: 촬영 시각 0x9003, 초 아래 자리 0x9291, 시간대 0x9011
 //   GPS 목록: 1 북위/남위, 2 위도, 3 동경/서경, 4 경도
+//   (로그에만 쓰는 칸 둘: 첫 목록의 제조사 이름 0x010F와 방향 0x0112, JM-98)
 //
 // 전에는 metadata-extractor의 ImageMetadataReader로 사진 정보를 통째로 읽었다 (EXIF 말고도 XMP, ICC 등 열 가지가 넘는 읽기).
 // 그 읽기는 이 앱이 쓰지 않는 칸과 목록까지 모두 베끼고 만들어서, EXIF를 이상하게 만든 사진은 파일이 작아도
 // 메모리와 시간을 아주 많이 쓸 수 있다.
 // 여기서는 EXIF 한 덩어리만 꺼내 라이브러리의 TIFF 읽기(TiffReader)를 직접 부르고,
-// 칸을 받는 손잡이(NeededTags)가 일곱 칸만 베끼게 한다. 나머지 칸은 베끼지 않고 건너뛴다.
+// 칸을 받는 손잡이(NeededTags)가 일곱 칸(과 로그용 두 칸)만 베끼게 한다. 나머지 칸은 베끼지 않고 건너뛴다.
 // 위치와 시각을 계산하는 일은 전처럼 라이브러리(GpsDirectory, ExifSubIFDDirectory)가 한다 → 보통 사진은 값이 전과 같다.
 // 전과 다른 점 (드물다): 첫 EXIF 덩어리만 읽는다, Photoshop 조각 안의 EXIF는 읽지 않는다,
 //   64바이트가 넘는 값과 64 KB가 넘는 PNG eXIf는 읽지 않는다
 final class PhotoMetadataReader {
 
     // 읽은 결과
-    // metadata: 첫 목록(IFD0), EXIF 목록, GPS 목록까지만 든 Metadata. 각 목록에는 쓰는 칸만 있다 (첫 목록에는 제조사 이름)
+    // metadata: 첫 목록(IFD0), EXIF 목록, GPS 목록까지만 든 Metadata. 각 목록에는 쓰는 칸만 있다 (첫 목록에는 제조사 이름과 방향, JM-98)
     // blocks: 사진에 들어 있던 정보 덩어리의 이름 (값은 없다). 로그에 남겨 기기, 올린 방법마다 무엇이 지워져 오는지 본다
     //   이름은 전에 쓰던 metadata-extractor의 디렉터리 이름에 맞췄다 (트러블슈팅 2026-10-30의 지표)
     //   예: 아이폰 보관함에서 고른 사진 [JPEG, Exif IFD0, Exif SubIFD, GPS, Apple Makernote, Exif Thumbnail, ICC Profile]
@@ -310,8 +311,10 @@ final class PhotoMetadataReader {
                         || tagId == ExifSubIFDDirectory.TAG_SUBSECOND_TIME_ORIGINAL
                         || tagId == ExifSubIFDDirectory.TAG_TIME_ZONE_ORIGINAL;
             }
-            // 첫 목록에서는 제조사 이름만 (로그의 제조사 칸 이름을 가리는 데만 쓴다)
-            return _currentDirectory instanceof ExifIFD0Directory && tagId == ExifIFD0Directory.TAG_MAKE;
+            // 첫 목록에서는 제조사 이름(로그의 제조사 칸 이름을 가리는 데만 쓴다)과 방향(올리기 로그에만 쓴다, JM-98)
+            // 방향은 보통 SHORT 하나(2바이트)라 값이 칸 안에 있다. 개수를 늘려 만든 칸도 다른 칸처럼 64바이트를 넘으면 건너뛴다
+            return _currentDirectory instanceof ExifIFD0Directory
+                    && (tagId == ExifIFD0Directory.TAG_MAKE || tagId == ExifIFD0Directory.TAG_ORIENTATION);
         }
 
         // 깨진 칸마다 라이브러리가 남기는 오류 문구는 이 앱이 쓰지 않아서 쌓지 않는다 (칸이 아주 많으면 문구만 수만 개가 된다)
