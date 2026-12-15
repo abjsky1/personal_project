@@ -8,6 +8,7 @@ import java.awt.image.BufferedImage;
 import java.awt.image.ComponentColorModel;
 import java.awt.image.DataBuffer;
 import java.awt.image.IndexColorModel;
+import java.awt.image.WritableRaster;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -115,6 +116,78 @@ public final class TestImages {
         IndexColorModel colors = new IndexColorModel(1 , 2 ,
                 new byte[] {(byte) 200, 10} , new byte[] {(byte) 150, 20} , new byte[] {90, (byte) 250});
         return write(new BufferedImage(width , height , BufferedImage.TYPE_BYTE_BINARY , colors) , "png");
+    }
+
+    // 세로 띠 넷을 칠한 팔레트 PNG 파일 내용 (색 형식 3, JM-106). colors는 팔레트의 색마다 {빨강, 초록, 파랑, 투명도}
+    // 띠는 왼쪽부터 팔레트의 0, 1, 2, 3번 색이다. 색이 둘뿐이면(1비트) 0, 1번을 번갈아 칠한다
+    // bits가 8이면 자바는 TYPE_BYTE_INDEXED로, 1, 2, 4면 TYPE_BYTE_BINARY(화소 여럿을 1바이트에 담는 그림)로 펼친다
+    public static byte[] stripedPalettePng(int bits , int width , int height , int[][] colors){
+        int size = 1 << bits;
+        int used = Math.min(size , colors.length);
+        byte[] red = new byte[size];
+        byte[] green = new byte[size];
+        byte[] blue = new byte[size];
+        byte[] alpha = new byte[size];
+        for(int i = 0; i < used; i++){
+            red[i] = (byte) colors[i][0];
+            green[i] = (byte) colors[i][1];
+            blue[i] = (byte) colors[i][2];
+            alpha[i] = (byte) colors[i][3];
+        }
+        IndexColorModel model = new IndexColorModel(bits , size , red , green , blue , alpha);
+        int type = (bits == 8) ? BufferedImage.TYPE_BYTE_INDEXED : BufferedImage.TYPE_BYTE_BINARY;
+        BufferedImage image = new BufferedImage(width , height , type , model);
+        WritableRaster raster = image.getRaster();
+        for(int y = 0; y < height; y++){
+            for(int x = 0; x < width; x++){
+                raster.setSample(x , y , 0 , (x * 4 / width) % used);
+            }
+        }
+        return write(image , "png");
+    }
+
+    // 세로 띠 넷을 칠한 회색 PNG 파일 내용 (JM-106). colors는 띠마다 {회색} 또는 {회색, 투명도}
+    // 투명도가 있으면 색 형식 4(회색 + 투명도, 화소당 2바이트), 없으면 색 형식 0(8비트 회색)
+    public static byte[] stripedGrayPng(int width , int height , int[][] colors){
+        boolean withAlpha = colors[0].length == 2;
+        BufferedImage image;
+        if(withAlpha){
+            ComponentColorModel colorModel = new ComponentColorModel(ColorSpace.getInstance(ColorSpace.CS_GRAY) ,
+                    true , false , Transparency.TRANSLUCENT , DataBuffer.TYPE_BYTE);
+            image = new BufferedImage(colorModel , colorModel.createCompatibleWritableRaster(width , height) , false , null);
+        }
+        else{
+            image = new BufferedImage(width , height , BufferedImage.TYPE_BYTE_GRAY);
+        }
+        WritableRaster raster = image.getRaster();
+        for(int y = 0; y < height; y++){
+            for(int x = 0; x < width; x++){
+                int[] color = colors[x * 4 / width];
+                for(int band = 0; band < color.length; band++){
+                    raster.setSample(x , y , band , color[band]);
+                }
+            }
+        }
+        return write(image , "png");
+    }
+
+    // 세로 띠 넷을 칠한 1, 2, 4비트 회색 PNG 파일 내용 (JM-106, 투명색 없음). levels는 띠마다 회색 단계 (0 ~ 2의 bits제곱 - 1)
+    // 자바의 PNG 쓰기는 팔레트가 검정에서 흰색까지 고르게 올라가는 회색이면 팔레트 PNG가 아니라 회색 PNG(색 형식 0)로 쓴다
+    public static byte[] stripedLowBitGrayPng(int bits , int width , int height , int[] levels){
+        int size = 1 << bits;
+        byte[] ramp = new byte[size];
+        for(int i = 0; i < size; i++){
+            ramp[i] = (byte) (i * 255 / (size - 1));
+        }
+        IndexColorModel model = new IndexColorModel(bits , size , ramp , ramp , ramp);
+        BufferedImage image = new BufferedImage(width , height , BufferedImage.TYPE_BYTE_BINARY , model);
+        WritableRaster raster = image.getRaster();
+        for(int y = 0; y < height; y++){
+            for(int x = 0; x < width; x++){
+                raster.setSample(x , y , 0 , levels[x * 4 / width]);
+            }
+        }
+        return write(image , "png");
     }
 
     // 8비트 팔레트 PNG 파일 내용 (색 형식 3, 256색). 자바는 TYPE_BYTE_INDEXED(화소당 1바이트)로 펼친다
