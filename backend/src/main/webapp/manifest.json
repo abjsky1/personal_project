@@ -1,0 +1,18 @@
+{
+  "name": "찍먹",
+  "short_name": "찍먹",
+  "description": "먹은 사진을 올리면 AI가 칼로리를 알려줘요",
+  "lang": "ko",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    {
+      "src": "/brand/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}
