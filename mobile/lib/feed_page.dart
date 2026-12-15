@@ -82,21 +82,28 @@ class _FeedPageState extends State<FeedPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _recoverLostPhoto());
   }
 
-  // 안드로이드가 사진을 찍거나 고르는 동안 찍먹을 닫았다가 다시 열었으면, 그 사진으로 사진 올리기 화면을 다시 연다 (JM-130 검토)
+  // 안드로이드가 사진을 찍거나 고르는 동안 찍먹을 닫았다가 다시 열었으면, 그 사진들로 사진 올리기 화면을 다시 연다 (JM-130 검토)
+  // 여러 장을 고르던 중이었으면 고른 사진 모두 (JM-152. 고른 차례는 지키지 못한다, PhotoPicker.recoverLost)
+  // 4장보다 많이 고르던 중이었으면(옛 고르기 창) 사진 없이 열고, 올리기 화면이 사진 칸에 문구를 보인다 (JM-152 검토)
   // 그때 쓰던 닉네임과 메모는 앱이 닫히며 사라져 다시 써야 한다. 사진만이라도 다시 찍지 않게 한다
   // 찾지 못해도 피드는 그대로 쓴다 (개발 로그에만 남긴다)
   Future<void> _recoverLostPhoto() async {
-    final PickedPhoto? photo;
+    final List<PickedPhoto> photos;
     try {
-      photo = await widget.picker.recoverLost();
+      photos = await widget.picker.recoverLost(limit: UploadPage.maxPhotos);
+    } on TooManyPhotos {
+      if (mounted) {
+        _openUpload(tooMany: true);
+      }
+      return;
     } catch (error) {
       debugPrint('닫히기 전에 고른 사진을 찾지 못했다: $error');
       return;
     }
-    if (photo == null || !mounted) {
+    if (photos.isEmpty || !mounted) {
       return;
     }
-    _openUpload(photo: photo);
+    _openUpload(photos: photos);
   }
 
   @override
@@ -372,8 +379,12 @@ class _FeedPageState extends State<FeedPage> {
 
   // 위 막대의 [사진 올리기]: 사진 올리기 화면을 연다 (JM-130)
   // 올리면 그 화면이 방금 올린 글의 상세로 바뀌고, 뒤로 가면 피드로 온다
-  // photo: 처음부터 골라 둘 사진 (앱이 닫히기 전에 고른 사진, _recoverLostPhoto)
-  void _openUpload({PickedPhoto? photo}) {
+  // photos: 처음부터 골라 둘 사진들 (앱이 닫히기 전에 고른 사진, _recoverLostPhoto). 보통은 빈 목록
+  // tooMany: 앱이 닫히기 전에 4장보다 많이 고르던 중이었다 (_recoverLostPhoto)
+  void _openUpload({
+    List<PickedPhoto> photos = const [],
+    bool tooMany = false,
+  }) {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => UploadPage(
@@ -382,7 +393,8 @@ class _FeedPageState extends State<FeedPage> {
           detailPage: (id, password) =>
               _detailPage(id, recordView: false, password: password),
           onFeedChanged: _showNewPost,
-          initialPhoto: photo,
+          initialPhotos: photos,
+          initialTooMany: tooMany,
         ),
       ),
     );
@@ -960,9 +972,12 @@ class FeedCard extends StatelessWidget {
   }
 
   // 올린 때: 사진의 오른쪽 위에 얹는 반투명 띠 ("방금 전", "3시간 전", "12.3", "26.12.04", formatCardWhen)
-  // 카드의 맨 위가 사진이라 카드의 오른쪽 위가 곧 사진의 오른쪽 위다. 왼쪽과 오른쪽을 4씩 띄운 폭 안에서 오른쪽에 붙인다(Align)
-  //   → 글자를 아주 크게 키워도 사진 밖으로 나가지 않고 끝을 …로 줄인다
+  // 카드의 맨 위가 사진이라 카드의 오른쪽 위가 곧 사진의 오른쪽 위다. 왼쪽과 오른쪽을 4씩 띄운 폭 안에서 오른쪽에 붙인다
+  //   → 글자를 아주 크게 키워도 사진 밖으로 나가지 않고 끝을 …로 줄인다 (Flexible)
+  // 사진이 여러 장인 글은 띠의 왼쪽에 여러 장 그림을 둔다 (JM-152, _multiPhoto). 웹 카드는 오른쪽 위에 그림만 있고
+  //   올린 때는 글자 줄에 있다. 앱 카드는 오른쪽 위에 이미 띠가 있어서 둘을 나란히 둔다
   // Stack의 마지막에 두어서 화면 읽기 프로그램은 예전처럼 닉네임, 칼로리, 숫자 다음에 읽는다. 날짜는 "12월 3일"처럼 읽는다 (speakCardWhen)
+  //   여러 장인 글은 그 앞에 "사진 여러 장"을 읽는다
   // 지난 시간은 카드를 다시 그릴 때(내렸다 올리기, 다음 쪽, 검색 막대 등) 그때의 시각으로 정해지고, 저절로 바뀌지는 않는다
   // 글자 크기는 휴대폰 설정을 따르되 1.3배까지만 키운다: 더 키우면 "26.12.04"가 …로 줄고 띠가 사진을 많이 가린다
   Widget _when(BuildContext context) {
@@ -971,15 +986,36 @@ class FeedCard extends StatelessWidget {
       top: 4,
       left: 4,
       right: 4,
-      child: Align(
-        alignment: Alignment.topRight,
-        child: _band(
-          context,
-          formatCardWhen(post.createdAt, now),
-          semanticsLabel: speakCardWhen(post.createdAt, now),
-        ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          // 그림은 줄의 높이에 들지 않게 높이 0의 칸에 넘쳐 그린다 (JM-152 검토): 글자를 작게 줄여 띠가 그림(16)보다 낮아져도
+          // 띠가 사진 한 장인 카드와 같은 자리에 남는다. 그림의 가운데는 띠의 가운데에 온다
+          if (_multiPhoto()) ...[
+            const SizedBox(
+              width: 16,
+              height: 0,
+              child: OverflowBox(maxHeight: 16, child: MultiPhotoMark()),
+            ),
+            const SizedBox(width: 3),
+          ],
+          Flexible(
+            child: _band(
+              context,
+              formatCardWhen(post.createdAt, now),
+              semanticsLabel: speakCardWhen(post.createdAt, now),
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  // 여러 장 그림을 그릴지 (JM-152): 사진이 2장 이상이고 사진 자리에 안내 글이 없을 때 (웹 카드와 같다)
+  // 안내 글은 가린 사진이거나 썸네일 주소가 없을 때 나온다 (_photo). 둘을 같이 본다 (JM-152 검토:
+  //   가렸다 풀린 글을 열고 돌아오면 photoHeld는 풀렸는데 썸네일 주소는 아직 비어 있어 안내 글 위에 그림이 얹혔다)
+  bool _multiPhoto() {
+    return post.photoCount > 1 && !post.photoHeld && post.thumbnailPath != null;
   }
 
   // 사진의 왼쪽 아래에 얹는 글자 (JM-140): 나만 보기 글이면 "나만 보기", 회원의 글이면 끼니 ("저녁"). 없으면 빈 목록

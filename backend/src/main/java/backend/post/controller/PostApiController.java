@@ -52,7 +52,7 @@ public class PostApiController {
     private final Validator validator;
 
     // 앱의 글 올리기 (JM-130, 기획서 19.2). 웹 글쓰기 폼(PostController.create)과 같은 칸, 같은 검사, 같은 저장(PostService.create)이다
-    // 보내는 값(multipart): image(사진. 같은 이름으로 4장까지 보낼 수 있다, JM-56. 지금 앱은 한 장), nickname, password, memo(선택), locationConsent(선택, true면 위치와 촬영 시각 제공에 동의),
+    // 보내는 값(multipart): image(사진. 같은 이름으로 4장까지 보낼 수 있다, JM-56. 앱도 고른 차례대로 4장까지 보낸다, JM-152), nickname, password, memo(선택), locationConsent(선택, true면 위치와 촬영 시각 제공에 동의),
     // confirmMode(선택, AUTO 또는 USER, 없으면 AUTO). 앱은 사진 올리기 화면의 "칼로리 확정 방식"에서 고른 값을 보낸다 (JM-135, 웹 글쓰기와 같은 두 가지)
     // 회원 (JM-136): 로그인 값을 실으면 그 회원의 글이 된다. 닉네임과 비밀번호는 보내지 않는다 (보내도 보지 않는다, 웹의 회원 글쓰기와 같다).
     //   끼니(meal, 예: LUNCH)와 먹은 날(eatenOn, 예: 2026-12-09), 공개(visibility, PUBLIC 또는 PRIVATE)는 웹 글쓰기와 같은 칸이다 (JM-143부터 앱이 보낸다).

@@ -1,9 +1,13 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'styles.dart';
 
 // 여러 화면이 함께 쓰는 화면 조각: 사진, 가린 사진의 안내, 꼬리표, 안내 글, 안내 화면 (JM-90), 위 막대의 초록 단추 (JM-134),
-// 사진 찍기와 고르기 단추 (JM-149)
+// 사진 찍기와 고르기 단추 (JM-149), 사진 여러 장의 그림과 넘겨 보기 (JM-152)
 
 // 한국어 글이 단어 가운데에서 줄이 바뀌지 않게, 글자 사이에 "여기서 줄을 바꾸지 말라"는 보이지 않는 글자(U+2060)를 넣는다
 // 웹의 word-break: keep-all과 같은 일이다. 웹이 keep-all을 쓰는 곳에 쓴다:
@@ -76,6 +80,432 @@ class DetailPhoto extends StatelessWidget {
       ),
     );
   }
+}
+
+// 사진 여러 장의 글 화면 (JM-152, 웹 글 화면의 넘겨 보기 .photo-slider와 같다): 손가락으로 옆으로 밀어 한 장씩 넘긴다
+// - 칸의 높이: 화면 폭에 맞춘 사진들 가운데 가장 긴 사진의 높이, 화면의 80%까지 (웹도 가로로 늘어놓은 사진 가운데 가장 긴 것에 맞춘다)
+//   아직 오지 않았거나 받지 못한 사진은 4:3으로 친다 (DetailPhoto, 웹의 aspect-ratio: auto 4 / 3과 같다. JM-152 검토)
+//   그래서 칸은 4:3에서 시작해 긴 사진이 오면 늘고, 4:3보다 낮아지는 것은 모두 온 뒤다 (오는 사이에 줄었다 늘었다 하지 않는다)
+//   짧은 사진은 위아래를 비우고 다 보이게 줄인다
+// - 오른쪽 위에 지금 몇 번째인지 "1 / 3" (웹의 .photo-now: 흰 바탕의 둥근 이름표)
+// - 양옆에 이전과 다음 사진 화살표 (웹의 .photo-prev, .photo-next). 첫 장에서는 이전이, 마지막 장에서는 다음이 보이지 않는다
+//   웹은 PC를 위해 두었다. 앱에서는 손가락으로 밀기 어려운 사람과 화면 읽기 프로그램이 누를 수 있게 둔다
+//   보이지 않는 화살표도 자리에 두고 쓸 수 없다고만 알린다 (JM-152 검토): 눌러서 끝 장에 닿아도 화면 읽기 프로그램의 초점이 사라지지 않게
+//   (웹은 반대쪽 화살표로 초점을 옮긴다. 앱은 초점을 옮기는 방법이 없다)
+// - 장이 바뀌면 화면 읽기 프로그램에 "사진 3장 중 2번째"를 알린다 (초점이 누른 화살표에 남아 "1 / 3" 이름표를 다시 읽지 않으므로)
+// - 늘 첫 장부터 열린다 (웹과 같다). 글 화면을 다시 그려도(분석이 끝남, 좋아요), 아래로 내렸다 올라와도 사람이 넘긴 장에 그대로 남는다
+// 사진은 모두 바로 받는다 (웹과 같다: 넘길 때 받으면 회색 칸이 먼저 보이고, 칸의 높이를 재려면 모든 사진의 크기를 알아야 한다)
+class DetailPhotoSlider extends StatefulWidget {
+  const DetailPhotoSlider({
+    super.key,
+    required this.urls,
+    this.headers,
+    this.imageOf = _networkImage,
+  });
+
+  // 사진 주소들, 올린 차례대로 (2장 이상)
+  final List<String> urls;
+  // CardPhoto의 headers와 같다
+  final Map<String, String>? headers;
+  // 주소와 머리글로 사진을 받을 곳을 만든다. 앱은 NetworkImage, 테스트는 크기를 정해 둔 사진을 넣어 칸의 높이를 본다
+  final ImageProvider Function(String url, Map<String, String>? headers)
+  imageOf;
+
+  @override
+  State<DetailPhotoSlider> createState() => _DetailPhotoSliderState();
+}
+
+// 앱의 사진 받기: 주소에서 받는다 (머리글은 나만 보기 글의 사진에만 있다)
+ImageProvider _networkImage(String url, Map<String, String>? headers) {
+  return NetworkImage(url, headers: headers);
+}
+
+class _DetailPhotoSliderState extends State<DetailPhotoSlider>
+    with AutomaticKeepAliveClientMixin {
+  // 몇 번째 장을 보이는지 정하고 알려 주는 것 (처음은 0, 첫 장)
+  final PageController _pages = PageController();
+  // 지금 보이는 사진의 차례 (0부터)
+  int _index = 0;
+  // 사진마다 받을 곳 (화면의 Image와 크기를 재는 쪽이 같은 것을 써서 한 번만 받는다)
+  List<ImageProvider> _images = const [];
+  // 사진마다 폭 나누기 높이. 아직 오지 않았거나 받지 못했으면 null
+  List<double?> _ratios = const [];
+  // 크기를 재려고 지켜보는 사진들 (화면이 닫히면 그만 본다)
+  final List<(ImageStream, ImageStreamListener)> _watching = [];
+
+  // 글 화면(ListView)은 화면 밖으로 멀리 나간 칸을 버렸다가 다시 만든다. 이 칸은 남겨 두어 넘긴 장을 잃지 않는다 (JM-152 검토)
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _watch();
+  }
+
+  @override
+  void didUpdateWidget(DetailPhotoSlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 같은 글을 다시 받아 그리면 주소와 머리글이 같다. 바뀌었을 때만 받을 곳을 새로 만든다
+    // 머리글만 바뀌었으면(공개와 나만 보기를 바꿈, JM-143) 같은 사진이라 잰 크기는 둔다 (JM-152 검토:
+    //   전에는 머리글을 보지 않아, 받지 못했던 사진을 나만 보기로 바꾼 뒤 로그인 값 없이 다시 받으려다 거절당했다)
+    final urlsChanged = !listEquals(oldWidget.urls, widget.urls);
+    if (urlsChanged || !mapEquals(oldWidget.headers, widget.headers)) {
+      _unwatch();
+      _watch(keepRatios: !urlsChanged);
+      if (_index >= widget.urls.length) {
+        _index = 0;
+        _pages.jumpToPage(0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _unwatch();
+    _pages.dispose();
+    super.dispose();
+  }
+
+  // 사진마다 받기 시작하고, 받으면 크기를 적는다 (setState로 칸의 높이를 다시 잰다)
+  // 받은 사진 정보(ImageInfo)는 지켜보는 쪽마다 따로 주는 복사본이라 크기만 읽고 바로 놓는다 (dispose)
+  // keepRatios: 같은 사진들을 머리글만 바꿔 다시 받을 때 잰 크기를 그대로 둔다
+  void _watch({bool keepRatios = false}) {
+    _images = [
+      for (final url in widget.urls) widget.imageOf(url, widget.headers),
+    ];
+    if (!keepRatios) {
+      _ratios = List<double?>.filled(widget.urls.length, null);
+    }
+    for (var i = 0; i < _images.length; i++) {
+      final stream = _images[i].resolve(ImageConfiguration.empty);
+      final listener = ImageStreamListener(
+        (info, synchronousCall) {
+          final ratio = info.image.width / info.image.height;
+          info.dispose();
+          if (mounted && _ratios[i] != ratio) {
+            setState(() {
+              _ratios[i] = ratio;
+            });
+          }
+        },
+        // 받지 못한 사진은 크기를 모르는 채로 둔다 (그 장은 회색 칸, 아래 errorBuilder)
+        onError: (error, stackTrace) {},
+      );
+      stream.addListener(listener);
+      _watching.add((stream, listener));
+    }
+  }
+
+  void _unwatch() {
+    for (final (stream, listener) in _watching) {
+      stream.removeListener(listener);
+    }
+    _watching.clear();
+  }
+
+  // 화살표: 한 장 앞이나 뒤로 넘긴다 (손가락으로 넘길 때와 같은 움직임)
+  void _go(int index) {
+    _pages.animateToPage(
+      index,
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOut,
+    );
+  }
+
+  // 넘긴 장을 적고, 화면 읽기 프로그램이 켜져 있으면 몇 번째인지 알린다 (JM-152 검토)
+  // 글을 다시 받아 장수가 줄어 첫 장으로 돌아갈 때(didUpdateWidget)는 _index를 먼저 0으로 두어 알리지 않는다
+  void _changed(int index) {
+    if (index == _index) {
+      return;
+    }
+    setState(() {
+      _index = index;
+    });
+    if (MediaQuery.accessibleNavigationOf(context)) {
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        '사진 ${widget.urls.length}장 중 ${index + 1}번째',
+        Directionality.of(context),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.8;
+    final count = widget.urls.length;
+    // LayoutBuilder: 이 칸이 쓸 수 있는 폭(화면 폭에서 좌우 여백을 뺀 것)을 알아낸다
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 가장 긴 사진 = 폭 나누기 높이가 가장 작은 사진. 아직 오지 않았거나 받지 못한 사진은 4:3으로 친다
+        //   모두 온 가로 사진들이면 4:3보다 낮아진다 (16:9 사진만 있으면 16:9)
+        final narrowest = _ratios.isEmpty
+            ? 4 / 3
+            : _ratios.map((ratio) => ratio ?? 4 / 3).reduce(math.min);
+        final height = math.min(constraints.maxWidth / narrowest, maxHeight);
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: ColoredBox(
+            color: AppColors.detailPhotoBack,
+            child: SizedBox(
+              height: height,
+              child: Stack(
+                children: [
+                  PageView.builder(
+                    controller: _pages,
+                    itemCount: count,
+                    onPageChanged: _changed,
+                    // 화면 읽기 프로그램은 "음식 사진 3장 중 1번째"로 읽는다 ("1/3"은 분수로 읽힐 수 있다, JM-152 검토)
+                    // 받지 못한 장(회색 칸)도 같은 이름으로 읽는다: errorBuilder가 돌려준 것에는 Image의 이름이 붙지 않는다
+                    // gaplessPlayback: 머리글이 바뀌어 다시 받는 동안 받아 둔 사진을 그대로 보인다
+                    itemBuilder: (context, i) {
+                      final label = '음식 사진 $count장 중 ${i + 1}번째';
+                      return Image(
+                        image: _images[i],
+                        width: double.infinity,
+                        height: double.infinity,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        semanticLabel: label,
+                        errorBuilder: (context, error, stackTrace) => Semantics(
+                          image: true,
+                          label: label,
+                          child: const SizedBox.expand(),
+                        ),
+                      );
+                    },
+                  ),
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: _PhotoNow(index: _index, count: count),
+                  ),
+                  // 보이는 동그라미가 칸의 끝에서 8 안쪽에 오게 둔다 (누르는 자리의 둘레 6을 뺀 2)
+                  // 끝 장에서는 그 쪽 화살표를 감추고 쓸 수 없게 한다 (onTap이 null. 자리는 남는다)
+                  Positioned(
+                    left: 2,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: _PhotoArrow(
+                        text: '‹',
+                        label: '이전 사진',
+                        onTap: _index > 0 ? () => _go(_index - 1) : null,
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    right: 2,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: _PhotoArrow(
+                        text: '›',
+                        label: '다음 사진',
+                        onTap: _index < count - 1
+                            ? () => _go(_index + 1)
+                            : null,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+// 넘겨 보기의 "1 / 3" (웹의 .photo-now: 흰 94%의 둥근 이름표, 진한 회색 굵은 글자, 옅은 그림자)
+// 화면 읽기 프로그램은 "사진 3장 중 1번째"로 읽는다. 글자는 휴대폰 설정을 따르되 1.3배까지만 키운다 (카드의 띠와 같다)
+class _PhotoNow extends StatelessWidget {
+  const _PhotoNow({required this.index, required this.count});
+
+  final int index;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 1),
+      decoration: BoxDecoration(
+        color: const Color(0xF0FFFFFF),
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x33000000),
+            offset: Offset(0, 1),
+            blurRadius: 3,
+          ),
+        ],
+      ),
+      child: Text(
+        '${index + 1} / $count',
+        semanticsLabel: '사진 $count장 중 ${index + 1}번째',
+        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3),
+        style: const TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+          height: 1.5,
+          color: Color(0xFF333333),
+        ),
+      ),
+    );
+  }
+}
+
+// 넘겨 보기의 화살표 (웹의 .photo-prev, .photo-next: 36 크기의 흰 85% 동그라미에 ‹ 또는 ›, 그림자)
+// 누르는 자리는 둘레로 6씩 넓혀 48이다 (보이는 동그라미는 36 그대로, 좋아요 단추와 같은 까닭, JM-127)
+// 화면 읽기 프로그램에는 이름이 있는 단추 하나로 알린다. 두 번 눌러도 넘어간다 (Semantics의 onTap)
+// onTap이 null이면(끝 장) 보이지 않고 눌리지 않는다. 화면 읽기 프로그램에는 쓸 수 없는 단추로 남는다 (JM-152 검토)
+class _PhotoArrow extends StatelessWidget {
+  const _PhotoArrow({
+    required this.text,
+    required this.label,
+    required this.onTap,
+  });
+
+  final String text;
+  // 화면 읽기 프로그램이 읽을 이름 ("이전 사진", "다음 사진". 웹의 aria-label과 같다)
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: enabled,
+      label: label,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: IgnorePointer(
+        ignoring: !enabled,
+        child: Opacity(opacity: enabled ? 1 : 0, child: _arrow()),
+      ),
+    );
+  }
+
+  // 누르는 자리(48)와 보이는 동그라미(36)
+  Widget _arrow() {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.all(6),
+        child: Container(
+          width: 36,
+          height: 36,
+          alignment: Alignment.center,
+          decoration: const BoxDecoration(
+            color: Color(0xD9FFFFFF),
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: Color(0x40000000),
+                offset: Offset(0, 1),
+                blurRadius: 4,
+              ),
+            ],
+          ),
+          child: Text(
+            text,
+            textScaler: TextScaler.noScaling,
+            style: const TextStyle(
+              fontSize: 22.4,
+              height: 1,
+              color: Color(0xFF222222),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// 사진 여러 장 그림 (JM-152): 웹 카드의 .card-multi와 같은 모양. 뒤에 겹친 사각형의 테두리(위와 오른쪽)와 앞의 흰 사각형
+// 웹 SVG(24칸 좌표)와 같은 좌표를 size에 맞게 늘려 그린다. 그림자도 웹과 같다 (아래로 1, 번짐 2, 검정 55%)
+// 화면 읽기 프로그램은 "사진 여러 장"으로 읽는다 (웹의 sr-only 글자와 같다)
+// 크기 16 (웹은 20): 옆에 놓는 올린 때 띠(글자 크기 그대로일 때 높이 17)보다 조금 작게 둔다
+// 띠의 자리는 카드가 지킨다: 그림을 높이 0의 칸에 넘쳐 그려 줄의 높이에 들지 않게 한다 (feed_page의 _when, JM-152 검토)
+class MultiPhotoMark extends StatelessWidget {
+  const MultiPhotoMark({super.key, this.size = 16});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: '사진 여러 장',
+      child: CustomPaint(
+        size: Size.square(size),
+        painter: const _MultiPhotoPainter(),
+      ),
+    );
+  }
+}
+
+class _MultiPhotoPainter extends CustomPainter {
+  const _MultiPhotoPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = size.width / 24;
+    // 1. 웹 SVG의 두 모양을 24칸 좌표로 만들고 크기에 맞게 늘린다
+    //    뒤 사각형: (8, 3.5)에서 오른쪽으로, 모서리를 반지름 2로 돌아 (20.5, 16)까지 내려오는 선
+    //    앞 사각형: (3.5, 7.5)에서 13 × 13, 모서리 반지름 2.5, 흰색으로 채움
+    final back =
+        (Path()
+              ..moveTo(8, 3.5)
+              ..lineTo(18.5, 3.5)
+              ..arcToPoint(
+                const Offset(20.5, 5.5),
+                radius: const Radius.circular(2),
+              )
+              ..lineTo(20.5, 16))
+            .transform(Matrix4.diagonal3Values(scale, scale, 1).storage);
+    final front = RRect.fromLTRBR(
+      3.5 * scale,
+      7.5 * scale,
+      16.5 * scale,
+      20.5 * scale,
+      Radius.circular(2.5 * scale),
+    );
+    // 2. 그림자: 같은 모양을 아래로 1 옮겨 흐린 검정으로 먼저 그린다 (웹의 drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55)))
+    //    번짐 2는 흐림 정도(sigma) 1과 같다
+    const shadow = Color(0x8C000000);
+    const blur = MaskFilter.blur(BlurStyle.normal, 1);
+    canvas.save();
+    canvas.translate(0, 1);
+    canvas.drawPath(back, _line(scale, shadow)..maskFilter = blur);
+    canvas.drawRRect(
+      front,
+      Paint()
+        ..color = shadow
+        ..maskFilter = blur,
+    );
+    canvas.restore();
+    // 3. 흰 모양
+    canvas.drawPath(back, _line(scale, Colors.white));
+    canvas.drawRRect(front, Paint()..color = Colors.white);
+  }
+
+  // 뒤 사각형의 선: 굵기 2(24칸 기준), 끝이 둥근 선 (웹의 stroke-width="2" stroke-linecap="round")
+  Paint _line(double scale, Color color) {
+    return Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2 * scale
+      ..strokeCap = StrokeCap.round;
+  }
+
+  @override
+  bool shouldRepaint(_MultiPhotoPainter oldDelegate) => false;
 }
 
 // AI가 음식이 아니라고 본 사진(JM-80)은 운영자가 올리기 전까지 사진 대신 이 안내를 보여 준다 (웹과 같은 글)

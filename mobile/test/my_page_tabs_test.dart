@@ -1189,6 +1189,56 @@ void main() {
     );
 
     testWidgets(
+      '나만 보기 글의 사진이 여러 장이면 넘겨 보는 장마다 로그인 값을 싣고 받는다. 공개로 바뀌면 싣지 않고 다시 받는다 (JM-152 검토)',
+      (tester) async {
+        final (:server, :api) = loggedIn();
+        Map<String, dynamic> threePhotos(bool privatePost) {
+          return confirmedPostJson()
+            ..['mine'] = true
+            ..['privatePost'] = privatePost
+            ..['imagePaths'] = [
+              '/images/big-203.jpg',
+              '/images/big-203-2.jpg',
+              '/images/big-203-3.jpg',
+            ];
+        }
+
+        server.answerJson('GET /api/posts/203', threePhotos(true));
+        tester.view.physicalSize = const Size(800, 3000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          MaterialApp(home: PostDetailPage(api: api, postId: 203)),
+        );
+        await tester.pumpAndSettle();
+        final login = {'Authorization': 'Bearer $token'};
+        expect(
+          photoHeadersByUrl(tester)['https://test/images/big-203.jpg'],
+          login,
+        );
+        await tester.tap(find.text('›'));
+        await tester.pumpAndSettle();
+        expect(
+          photoHeadersByUrl(tester)['https://test/images/big-203-2.jpg'],
+          login,
+        );
+
+        // 웹에서 공개로 바꿨다: 당기면 같은 사진을 로그인 값 없이 다시 받는다 (보던 장은 그대로)
+        server.answerJson('GET /api/posts/203', threePhotos(false));
+        server.answerJson('GET /api/posts/203/comments', commentPageJson([]));
+        tester
+            .state<RefreshIndicatorState>(find.byType(RefreshIndicator))
+            .show();
+        await tester.pumpAndSettle();
+        expect(find.text('2 / 3'), findsOneWidget);
+        expect(
+          photoHeadersByUrl(tester),
+          containsPair('https://test/images/big-203-2.jpg', isNull),
+        );
+      },
+    );
+
+    testWidgets(
       '로그인한 채 글이 없다는 답(404)을 받으면 로그인을 서버에 다시 묻는다. 끝났으면 휴대폰의 로그인을 지운다',
       (tester) async {
         // 로그인이 끝난 회원이 자기 나만 보기 글을 열면, 서버는 손님으로 읽어 404로 답한다

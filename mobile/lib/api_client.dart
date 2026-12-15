@@ -37,8 +37,19 @@ class ApiClient {
   static const Duration _timeout = Duration(seconds: 15);
   // 글 올리기는 사진(몇 MB)을 보내고 서버가 줄여 저장하기까지 기다리므로 더 길게 둔다 (JM-130)
   // 2MB 사진을 약한 신호(초당 140kbit 정도)에서도 보낼 수 있는 길이. 지나면 보내던 것을 끊는다 (uploadPost)
+  // 여러 장은 한 장마다 이만큼 기다린다 (uploadTimeoutFor, JM-152 검토)
   // 결과지 사진 읽기(JM-149)도 이 시간을 쓴다: 가린 사진(1MB 안팎)을 보내고, 서버가 AI의 답(길어야 30초)을 기다린다
   static const Duration uploadTimeout = Duration(seconds: 120);
+
+  // 사진 photos장을 올릴 때 기다릴 시간: 한 장마다 uploadTimeout (4장이면 8분)
+  // 여러 장도 한 요청으로 보내므로, 한 장의 2분에 묶으면 약한 신호에서는 다시 눌러도 늘 다 보내지 못하고 끊긴다 (JM-152 검토)
+  static Duration uploadTimeoutFor(int photos) {
+    if (photos < 2) {
+      return uploadTimeout;
+    }
+    return uploadTimeout * photos;
+  }
+
   // 확정은 직접 적은 음식이 있으면 서버가 AI에게 사진과 그 이름을 보내 답을 기다린다 (JM-135, 웹에서 35초쯤 걸린 적이 있다)
   // 서버가 AI를 기다리는 끝(연결 5초, 답 30초)보다 넉넉하게 둔다
   static const Duration confirmTimeout = Duration(seconds: 60);
@@ -397,11 +408,11 @@ class ApiClient {
     return _readJson(response)['status'] as String;
   }
 
-  // POST /api/posts (JM-130). 웹 글쓰기 폼과 같은 칸을 업로드 모양(multipart)으로 보낸다: 사진(image)과 글자 칸들
+  // POST /api/posts (JM-130). 웹 글쓰기 폼과 같은 칸을 업로드 모양(multipart)으로 보낸다: 사진(image, 4장까지. JM-152)과 글자 칸들
   // 201이면 새 글의 번호를 돌려준다. 아니면 ApiException을 던진다:
-  // 칸 검사나 사진 검사에 걸리면 400과 칸마다의 문구(fieldErrors, 웹 폼이 칸 아래에 보여 주는 문구),
-  // 사진이 10MB를 넘으면 413 FILE_TOO_LARGE, 너무 자주 올리면 429 (웹과 같은 횟수 제한, 문구는 message)
-  // 답을 받지 못하면(끊긴 연결, 2분 넘김) UploadInterrupted를 던진다. 본문을 다 보냈는지(sentAll)를 담는다
+  // 칸 검사나 사진 검사에 걸리면 400과 칸마다의 문구(fieldErrors, 웹 폼이 칸 아래에 보여 주는 문구. 4장을 넘으면 사진 칸의 문구),
+  // 사진 한 장이 10MB를 넘으면 413 FILE_TOO_LARGE, 너무 자주 올리면 429 (웹과 같은 횟수 제한, 문구는 message)
+  // 답을 받지 못하면(끊긴 연결, 2분 넘김. 여러 장이면 한 장마다 2분) UploadInterrupted를 던진다. 본문을 다 보냈는지(sentAll)를 담는다
   // 한글이 든 글자 칸은 http 패키지가 UTF-8이라고 적어 보낸다
   // 회원으로 올리면(JM-136) 로그인 값을 싣는다. 로그인이 끝났으면 401 LOGIN_EXPIRED (글은 저장되지 않는다)
   Future<int> uploadPost(PostUpload upload) async {
@@ -410,8 +421,10 @@ class ApiClient {
     // 1. 2분이 지나면 보내던 것을 끊는다 (abortTrigger). 끊으면 아직 연결에 넘기지 않은 바이트는 더 보내지 않는다 (JM-130 검토)
     //    다만 이미 넘긴 바이트는 휴대폰 운영체제가 끊은 뒤에도 마저 보낸다. 안드로이드 에뮬레이터는 1MB 사진을 처음에 다 받아 두었고,
     //    앱이 끊고 2분 26초 뒤에 서버에 다 닿아 글이 생겼다 (JM-130 draft2). 그래서 다 넘긴 뒤 끊기면 "올라갔는지 모른다"로 본다 (sentAll)
+    //    여러 장이면 한 장마다 2분을 기다린다 (uploadTimeoutFor, JM-152 검토)
+    final limit = uploadTimeoutFor(upload.photos.length);
     final deadline = Completer<void>();
-    final timer = Timer(uploadTimeout, deadline.complete);
+    final timer = Timer(limit, deadline.complete);
     final request = _UploadRequest(
       Uri.parse('$baseUrl/api/posts'),
       abortTrigger: deadline.future,
@@ -421,8 +434,8 @@ class ApiClient {
       request.headers.addAll(_loginHeaders(token));
     }
     request.fields.addAll(upload.fields());
-    final photo = upload.photo;
-    if (photo != null) {
+    // 사진은 고른 차례대로 같은 칸 이름(image)으로 한 장씩 (JM-152, 웹 글쓰기와 같다. 서버는 받은 차례를 그대로 지킨다)
+    for (final photo in upload.photos) {
       // 파일 이름이 있어야 서버가 글자 칸이 아니라 파일로 받는다
       request.files.add(
         http.MultipartFile.fromBytes(
@@ -433,13 +446,13 @@ class ApiClient {
       );
     }
     // 2. 보내기 시작해서 답을 다 받을 때까지를 한 번에 잰다
-    //    timeout은 끊기를 따르지 않는 연결(테스트의 가짜 서버)에서도 2분에 멈추게 한다
+    //    timeout은 끊기를 따르지 않는 연결(테스트의 가짜 서버)에서도 같은 때에 멈추게 한다
     final http.Response response;
     try {
       response = await _client
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(uploadTimeout);
+          .timeout(limit);
     } catch (error) {
       throw UploadInterrupted(sentAll: request.sentAll, cause: error);
     } finally {
