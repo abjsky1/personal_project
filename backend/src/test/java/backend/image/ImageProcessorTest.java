@@ -343,6 +343,39 @@ class ImageProcessorTest {
     }
 
     @Test
+    void 처리한_숫자에_원본_크기와_돌리기_전_가로_세로와_방향을_남긴다() throws IOException{
+        // 올리기 로그(JM-98)에 쓰는 숫자. 방향 6인 JPEG는 돌려서 저장하지만, 가로 세로는 파일에 적힌 그대로(200 x 100) 남긴다
+        byte[] photo = TestImages.withExifOrientation(TestImages.jpeg(200 , 100) , 6);
+
+        ProcessedImage result = processor.process(upload(photo));
+
+        ImageStats stats = result.stats();
+        assertThat(stats.format()).isEqualTo("JPEG");
+        assertThat(stats.originalBytes()).isEqualTo(photo.length);
+        assertThat(stats.width()).isEqualTo(200);
+        assertThat(stats.height()).isEqualTo(100);
+        assertThat(stats.orientation()).isEqualTo(6);
+        assertThat(stats.readMs()).isNotNegative();
+        assertThat(stats.resizeMs()).isNotNegative();
+        assertThat(result.savedBytes()).isEqualTo(result.main().length + result.thumbnail().length + result.smallThumbnail().length);
+    }
+
+    @Test
+    void 방향이_없는_PNG와_둘째_장도_처리한_숫자를_남긴다() throws IOException{
+        // 둘째 장(processExtra)은 큰 사진만 만들어 저장하는 바이트도 큰 사진 하나다
+        byte[] png = TestImages.rgbPng(300 , 120);
+
+        ProcessedImage result = processor.processExtra(upload(png));
+
+        assertThat(result.stats().format()).isEqualTo("PNG");
+        assertThat(result.stats().originalBytes()).isEqualTo(png.length);
+        assertThat(result.stats().width()).isEqualTo(300);
+        assertThat(result.stats().height()).isEqualTo(120);
+        assertThat(result.stats().orientation()).isZero();
+        assertThat(result.savedBytes()).isEqualTo(result.main().length);
+    }
+
+    @Test
     void 사진이_아닌_파일은_INVALID_IMAGE로_거절한다(){
         // 형식은 image/jpeg라고 알려 왔지만 내용은 사진이 아니다 (확장자만 바꾼 파일 같은 경우)
         MockMultipartFile fake = new MockMultipartFile("image" , "fake.jpg" , "image/jpeg" , "not an image".getBytes());

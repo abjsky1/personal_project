@@ -36,6 +36,7 @@ import backend.common.web.PageNav;
 import backend.member.model.dto.LoginMember;
 import backend.member.model.repository.MemberRepository;
 import backend.image.ImageProcessor;
+import backend.image.ImageStats;
 import backend.image.ImageStorage;
 import backend.image.PhotoMetadata;
 import backend.image.ProcessedImage;
@@ -146,13 +147,20 @@ public class PostService {
 
         // 첫 장은 큰 사진과 썸네일 둘(600, 400)을 저장하고, 파일 이름(key)을 받는다.
         // (DB 저장이 실패하면 파일만 남을 수 있지만, 쓰이지 않는 파일일 뿐이라 MVP에서는 그대로 둔다)
+        // 장마다 저장(배포 서버에서는 S3)에 걸린 시간을 잰다 (JM-98, 아래 logUploaded)
+        long[] saveMs = new long[images.size()];
+        long saveStart = System.nanoTime();
         String imageKey = imageStorage.saveJpeg(image.main());
         String thumbnailKey = imageStorage.saveJpeg(image.thumbnail());
         String smallThumbnailKey = imageStorage.saveJpeg(image.smallThumbnail());
+        saveMs[0] = (System.nanoTime() - saveStart) / 1_000_000;
         // 둘째 장부터는 큰 사진만 저장한다: 글 화면의 넘겨 보기에만 나온다 (피드 카드는 첫 장의 썸네일, PostPhoto)
-        List<String> extraImageKeys = images.subList(1 , images.size()).stream()
-                .map(extra -> imageStorage.saveJpeg(extra.main()))
-                .toList();
+        List<String> extraImageKeys = new ArrayList<>();
+        for(int i = 1; i < images.size(); i++){
+            saveStart = System.nanoTime();
+            extraImageKeys.add(imageStorage.saveJpeg(images.get(i).main()));
+            saveMs[i] = (System.nanoTime() - saveStart) / 1_000_000;
+        }
 
         // 위치, 촬영 시각은 사용자가 동의했을 때만 쓴다. 동의하지 않았으면 사진에 있었더라도 빈 값으로 취급한다.
         // 여러 장이면 첫 장의 것을 쓴다 (JM-56). 둘째 장부터의 위치와 시각은 읽기만 하고 버린다 (EXIF는 모든 장에서 지운다)
@@ -212,6 +220,8 @@ public class PostService {
             return winner;
         }
 
+        logUploaded(postId , images , saveMs);
+
         // 분석은 트랜잭션이 끝난(DB에 확정된) 뒤에 시작한다. 먼저 시작하면 일꾼이 아직 확정되지 않은 글을 찾지 못한다.
         startAnalysis(postId , imageKey);
         return postId;
@@ -249,6 +259,20 @@ public class PostService {
             return null;
         }
         return postRepository.findIdByUploadKey(uploadKey).orElse(null);
+    }
+
+    // 올린 사진마다 로그 한 줄 (JM-98): 원본 바이트, 가로 세로, 방향, 단계별 시간(읽기, 줄이기, 저장), 저장한 바이트
+    // 실제로 올라오는 사진이 얼마나 크고 얼마나 줄었는지, 어느 단계가 느린지 운영 로그(CloudWatch)에서 센다
+    // 위치, 촬영 시각, 파일 이름은 남기지 않는다 (위치 제공에 동의했는지와 상관없이 같다)
+    // 같은 올리기가 다시 와서 이미 있는 글을 준 경우(JM-131)는 사진을 처리하지 않았으므로 남기지 않는다
+    private void logUploaded(Long postId , List<ProcessedImage> images , long[] saveMs){
+        for(int i = 0; i < images.size(); i++){
+            ProcessedImage image = images.get(i);
+            ImageStats stats = image.stats();
+            log.info("Photo uploaded: postId={}, photo={}/{}, format={}, bytes={}, size={}x{}, orientation={}, readMs={}, resizeMs={}, saveMs={}, savedBytes={}" ,
+                    postId , i + 1 , images.size() , stats.format() , stats.originalBytes() , stats.width() , stats.height() ,
+                    stats.orientation() , stats.readMs() , stats.resizeMs() , saveMs[i] , image.savedBytes());
+        }
     }
 
     // 둘째 장부터의 사진 이름을 차례(2, 3, 4)와 함께 저장한다 (JM-56). 한 장이면 아무것도 하지 않는다

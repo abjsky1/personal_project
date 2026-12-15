@@ -32,6 +32,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.drew.lang.GeoLocation;
 import com.drew.metadata.Metadata;
+import com.drew.metadata.exif.ExifIFD0Directory;
 import com.drew.metadata.exif.ExifSubIFDDirectory;
 import com.drew.metadata.exif.GpsDirectory;
 
@@ -126,7 +127,10 @@ public class ImageProcessor {
     // 사진 한 장의 처리. withThumbnails가 false면 썸네일 둘을 만들지 않는다
     // synchronized인 위의 두 메서드만 부른다 (한 번에 한 장)
     private ProcessedImage process(MultipartFile file , boolean withThumbnails){
+        // 단계별 시간을 잰다 (JM-98, ImageStats). nanoTime: 시계를 맞춰도 흔들리지 않는, 시간 차이를 재는 값
+        long start = System.nanoTime();
         byte[] original = readBytes(file);
+        int originalBytes = original.length;
 
         // 1. 파일 내용이 진짜 JPEG, PNG인지 검사한다.
         if(!startsWith(original , JPEG_SIGNATURE) && !startsWith(original , PNG_SIGNATURE)){
@@ -134,6 +138,7 @@ public class ImageProcessor {
             log.warn("Unsupported image: contentType={}, bytes={}" , file.getContentType() , original.length);
             throw new BusinessException(ErrorCode.INVALID_IMAGE);
         }
+        String format = startsWith(original , JPEG_SIGNATURE) ? "JPEG" : "PNG";
 
         // 2. PNG면 그림을 펼치는 데 필요한 조각과 촬영 정보 조각(eXIf)만 남긴다 (JM-108, PngChunks). 아래 단계는 모두 남긴 파일로 한다.
         // 글자나 색 정보 같은 조각은 이 앱이 쓰지 않는데, 압축한 조각은 풀면 수백 MB가 되기도 한다.
@@ -144,33 +149,37 @@ public class ImageProcessor {
         }
 
         // 3. 사진 전체를 펼치기 전에 머리 부분만 먼저 읽어서, 화소가 너무 많거나 펼치면 너무 큰 사진을 거절한다.
-        // 통과하면 긴 변의 길이를 받아 둔다 (5에서 줄여 읽을지 정할 때 쓴다).
-        int longSide = checkPixelCount(original);
+        // 통과하면 가로와 세로를 받아 둔다 (긴 변은 5에서 줄여 읽을지 정할 때, 가로와 세로는 로그에 쓴다).
+        Size size = checkPixelCount(original);
 
         // 4. EXIF를 지우기 전에, 원본에서 위치와 촬영 시각을 꺼내 둔다. (EXIF를 지운 뒤에는 읽을 수 없다)
         // EXIF의 칸 가운데 위치와 시각 칸 일곱 개만 읽는다 (JM-111, PhotoMetadataReader)
-        PhotoMetadata metadata = readMetadata(original);
+        MetadataRead read = readMetadata(original);
+        PhotoMetadata metadata = read.metadata();
 
         try{
             // 5. 사진을 펼치면서 EXIF의 방향 정보를 반영한다.
             // 휴대폰은 세로 사진도 가로로 저장하고 "90도 돌려서 보여 줘"라는 방향 정보만 EXIF에 적어 둔다.
             // EXIF를 지우기 전에 이 방향대로 실제로 돌려 두지 않으면, 세로 사진이 눕혀져 보인다.
             // 큰 사진은 펼치면서 긴 변 2560으로 줄이고, 줄인 그림을 돌린다 (readUpright).
-            BufferedImage upright = readUpright(original , longSide);
+            BufferedImage upright = readUpright(original , size.longSide());
             BufferedImage rgb = removeTransparency(upright);
+            long decoded = System.nanoTime();
 
             // 6. 크기를 줄여 JPEG로 새로 저장한다.
             // 그림(픽셀)만 새 파일로 쓰고 EXIF는 옮겨 적지 않으므로, 이 과정에서 위치 정보 등이 모두 사라진다.
             BufferedImage mainImage = fitWithin(rgb , MAIN_MAX_SIZE).asBufferedImage();
             byte[] main = toJpeg(Thumbnails.of(mainImage).scale(1.0));
             if(!withThumbnails){
-                return new ProcessedImage(main , null , null , metadata);
+                return new ProcessedImage(main , null , null , metadata ,
+                        stats(format , originalBytes , size , read.orientation() , start , decoded));
             }
             byte[] thumbnail = toJpeg(squareThumbnail(rgb , THUMBNAIL_SIZE));
             // 작은 썸네일은 이미 1280으로 줄인 그림에서 만든다 (JM-102). 2560 그림에서 만들면 시간이 더 든다
             // (이 PC에서 한 장 처리에 더해지는 시간 54 ms → 19 ms. 예전 글을 채우는 smallThumbnailOf와 같은 방법이다)
             byte[] smallThumbnail = toJpeg(squareThumbnail(mainImage , SMALL_THUMBNAIL_SIZE));
-            return new ProcessedImage(main , thumbnail , smallThumbnail , metadata);
+            return new ProcessedImage(main , thumbnail , smallThumbnail , metadata ,
+                    stats(format , originalBytes , size , read.orientation() , start , decoded));
         }catch(IOException e){
             // 자바의 PNG 읽기(PNGImageReader)는 펼치다 메모리가 모자라면 OutOfMemoryError를 IOException으로 감싸서 던진다 (JM-105에서 찾음).
             // 사진이 잘못된 것이 아니라 서버 메모리가 모자란 것이라, "읽을 수 없는 사진"(400)으로 바꾸지 않는다.
@@ -182,6 +191,25 @@ public class ImageProcessor {
             log.warn("Unreadable image: {}, cause={}" , e.getMessage() , String.valueOf(e.getCause()));
             throw new BusinessException(ErrorCode.INVALID_IMAGE);
         }
+    }
+
+    // 처리한 숫자 (JM-98). 줄이기가 끝난 시각은 부르는 때로 잰다. 밀리초로 바꿀 때 1 ms 아래는 버린다
+    private static ImageStats stats(String format , int originalBytes , Size size , int orientation , long start , long decoded){
+        long end = System.nanoTime();
+        return new ImageStats(format , originalBytes , size.width() , size.height() , orientation ,
+                (decoded - start) / 1_000_000 , (end - decoded) / 1_000_000);
+    }
+
+    // 원본의 가로와 세로 (checkPixelCount가 머리에서 읽는다, JM-98)
+    private record Size(int width , int height) {
+
+        int longSide(){
+            return Math.max(width , height);
+        }
+    }
+
+    // 정보 읽기의 결과: 위치와 시각, 그리고 로그에만 쓰는 EXIF 방향 (없으면 0, JM-98)
+    private record MetadataRead(PhotoMetadata metadata , int orientation) {
     }
 
     // 파일 앞부분이 서명과 같은지 비교한다.
@@ -203,8 +231,8 @@ public class ImageProcessor {
     // 2. 한 변이 65,535를 넘거나, 펼친 크기(가로 × 세로 × 화소 하나의 바이트)가 한도를 넘으면 IMAGE_DECODED_TOO_LARGE (JM-105)
     //    화소 수가 같아도 형식에 따라 펼친 크기가 다르다. 5,000만 화소 JPEG는 1억 5천만 바이트지만,
     //    같은 화소의 투명 PNG는 2억, 16비트 투명 PNG는 4억 바이트라 운영 서버의 힙(512 MB)에서는 펼치다 메모리가 모자란다.
-    // 한도 안이면 긴 변의 길이(가로와 세로 중 긴 쪽)를 돌려준다.
-    private int checkPixelCount(byte[] data){
+    // 한도 안이면 가로와 세로를 돌려준다.
+    private Size checkPixelCount(byte[] data){
         try(ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(data))){
             Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
             if(!readers.hasNext()){
@@ -238,7 +266,7 @@ public class ImageProcessor {
                             width , height , bytesPerPixel , type.getBufferedImageType());
                     throw new BusinessException(ErrorCode.IMAGE_DECODED_TOO_LARGE);
                 }
-                return Math.max(width , height);
+                return new Size(width , height);
             }finally{
                 // 사진을 읽는 도구가 잡고 있던 자원을 돌려준다.
                 reader.dispose();
@@ -279,7 +307,7 @@ public class ImageProcessor {
 
     // EXIF에서 GPS 위치와 촬영 시각을 꺼낸다. (PhotoMetadataReader가 칸 일곱 개만 읽고, 값 계산은 metadata-extractor 라이브러리)
     // 사진에 정보가 없거나 읽다가 문제가 생겨도 글은 올라가야 하므로, 예외를 던지지 않고 비어 있는 결과를 돌려준다.
-    private PhotoMetadata readMetadata(byte[] original){
+    private MetadataRead readMetadata(byte[] original){
         try{
             // Metadata: 사진 안의 정보 묶음. 그 안에 GPS, EXIF 같은 "디렉터리"(정보 종류별 칸)가 들어 있다.
             // 여기서는 목록 셋(첫 목록 IFD0, EXIF 목록, GPS 목록)까지만 들어 있고, 각 목록에는 쓰는 칸만 있다
@@ -311,15 +339,20 @@ public class ImageProcessor {
             log.info("Photo metadata: directories={}, gps={}, takenAt={}" ,
                     read.blocks() , hasLocation , takenAt != null);
 
-            return new PhotoMetadata(
+            // EXIF 방향 (JM-98): 로그에만 쓴다. 돌리기는 Thumbnailator가 따로 읽어서 한다 (readUpright)
+            ExifIFD0Directory ifd0 = metadata.getFirstDirectoryOfType(ExifIFD0Directory.class);
+            Integer orientation = (ifd0 == null) ? null : ifd0.getInteger(ExifIFD0Directory.TAG_ORIENTATION);
+
+            PhotoMetadata photoMetadata = new PhotoMetadata(
                     hasLocation ? location.getLatitude() : null ,
                     hasLocation ? location.getLongitude() : null ,
                     takenAt);
+            return new MetadataRead(photoMetadata , (orientation == null) ? 0 : orientation);
         }catch(RuntimeException e){
             // 깨진 EXIF는 PhotoMetadataReader가 이미 처리하므로, 여기까지 오는 것은 생각하지 못한 예외다.
             // 그래도 글은 정보 없이 올라가게 하고, 원인을 찾을 수 있게 스택까지 남긴다 (WARN이라 에러 알림은 가지 않는다)
             log.warn("Unreadable photo metadata: {}" , String.valueOf(e) , e);
-            return PhotoMetadata.EMPTY;
+            return new MetadataRead(PhotoMetadata.EMPTY , 0);
         }
     }
 

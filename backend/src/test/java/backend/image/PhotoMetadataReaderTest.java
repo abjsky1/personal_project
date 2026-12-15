@@ -82,6 +82,14 @@ class PhotoMetadataReaderTest {
     }
 
     @Test
+    void 첫_목록의_방향도_읽는다(){
+        // 올리기 로그에 쓰는 방향 (JM-98). 돌리기는 Thumbnailator가 따로 읽어서 한다
+        Metadata needed = PhotoMetadataReader.read(TestImages.withExifOrientation(TestImages.jpeg(200 , 100) , 6)).metadata();
+
+        assertThat(needed.getFirstDirectoryOfType(ExifIFD0Directory.class).getInteger(ExifIFD0Directory.TAG_ORIENTATION)).isEqualTo(6);
+    }
+
+    @Test
     void 초_아래_자리와_시간대가_있으면_그대로_반영한다(){
         Metadata needed = PhotoMetadataReader.read(TestImages.withExifTiff(TestImages.jpeg(200 , 100) , timeWithSubsecondAndZone())).metadata();
 
