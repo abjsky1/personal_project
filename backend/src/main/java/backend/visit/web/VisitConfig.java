@@ -15,7 +15,7 @@ public class VisitConfig implements WebMvcConfigurer {
     // 두 기록이 같은 범위를 써야 방문 수와 흐름의 방문이 맞는다. 로그인한 회원 찾기(JM-114, MemberConfig)도 이 범위를 쓴다
     // /brand/**: 탭 아이콘, 머리의 로고, 링크 미리보기 그림 (JM-133, common/head.jspf)
     public static final String[] EXCLUDED = {"/admin", "/admin/**", "/api/**", "/images/**", "/css/**", "/js/**", "/favicon.ico",
-            "/brand/**", "/actuator/**", "/error"};
+            "/brand/**", "/actuator/**", "/error", "/sw.js", "/manifest.json"};
 
     private final VisitCountInterceptor visitCountInterceptor;
     private final PageFlowInterceptor pageFlowInterceptor;

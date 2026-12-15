@@ -11,6 +11,8 @@
 <link rel="icon" type="image/png" sizes="16x16" href="<c:url value='/brand/favicon-16.png' />">
 <%-- 아이폰 "홈 화면에 추가"의 아이콘 (180픽셀, 앱 아이콘과 같은 그림). 모서리는 아이폰이 둥글게 깎는다 --%>
 <link rel="apple-touch-icon" href="<c:url value='/brand/apple-touch-icon.png' />">
+<%-- 웹 앱 정보 (JM-120): 아이폰은 "홈 화면에 추가"한 찍먹을 이 파일의 standalone으로 열어야 끼니 알림(웹 푸시)을 받을 수 있다 (iOS 16.4부터) --%>
+<link rel="manifest" href="/manifest.json">
 <%-- 링크 미리보기: 카카오톡 같은 곳에 주소를 보내면 이 태그(og)를 읽어 그림과 글을 보여 준다. 모든 화면이 같은 그림 한 장을 쓴다.
      글의 사진은 미리보기로 쓰지 않는다: 카카오톡은 미리보기를 그림 주소로 기억해서, 글을 지워도 사진이 채팅방에 남는다 (JM-95와 같은 문제) --%>
 <meta property="og:type" content="website">
