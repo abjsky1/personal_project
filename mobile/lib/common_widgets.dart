@@ -267,3 +267,48 @@ class BarButton extends StatelessWidget {
     );
   }
 }
+
+// 위에 옅은 선을 긋고 나눈 칸 (웹의 .account-section: 선 위로 top, 선 아래 16. 몸 탭과 체성분 화면, JM-144, JM-147)
+class LineSection extends StatelessWidget {
+  const LineSection({super.key, required this.top, required this.children});
+
+  final double top;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: EdgeInsets.only(top: top),
+      padding: const EdgeInsets.only(top: 16),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: AppColors.line)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
+  }
+}
+
+// 나눈 칸의 제목: 체성분, 몸 정보 지우기, 이 측정 지우기 (웹의 .account-section h2: 여백 없이 16 굵게)
+class SectionTitle extends StatelessWidget {
+  const SectionTitle(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      header: true,
+      child: Text(
+        text,
+        style: const TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          color: AppColors.text,
+        ),
+      ),
+    );
+  }
+}

@@ -72,13 +72,7 @@ public class BodyCompController {
         }
         BodyCompService.CompView view = bodyCompService.view(me.id() , id).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         BodyCompForm form = BodyCompForm.from(view.comp());
-        // 저장 단추를 눌렀을 때와 똑같이 맞춰 본다: 서버가 채웠던 칸은 고치기 화면처럼 비우고, 지금의 키로 다시 채운다
-        // (몸 정보의 키를 바꾸거나 지운 뒤에, 넣지도 않은 BMI가 노랗게 되거나 사라질 BMI를 "계산한 값"으로 보이지 않게)
-        BodyCompValues stored = view.comp().values();
-        List<String> computed = view.comp().computedList();
-        BodyCompValues entered = stored.withComputed(computed.contains("fatFreeMassKg") ? null : stored.fatFreeMassKg() ,
-                computed.contains("bodyFatPct") ? null : stored.bodyFatPct() , computed.contains("bmi") ? null : stored.bmi());
-        BodyCompCheck.Result checked = BodyCompCheck.check(entered , view.heightCm());
+        BodyCompCheck.Result checked = recheck(view);
         model.addAttribute("bodyCompForm" , form);
         model.addAttribute("checked" , checked);
         model.addAttribute("compId" , id);
@@ -100,7 +94,7 @@ public class BodyCompController {
             return "redirect:/login";
         }
         boolean deleted = bodyCompService.delete(me.id() , id);
-        redirectAttributes.addFlashAttribute("compNotice" , deleted ? "측정을 지웠어요." : "지울 측정이 없어요.");
+        redirectAttributes.addFlashAttribute("compNotice" , deleted ? BodyCompForm.DELETED_NOTICE : BodyCompForm.NOTHING_TO_DELETE_NOTICE);
         return BACK;
     }
 
@@ -112,11 +106,11 @@ public class BodyCompController {
             return "redirect:/login";
         }
         if(!confirm){
-            redirectAttributes.addFlashAttribute("compNotice" , "모두 지우려면 확인 칸에 표시해 주세요.");
+            redirectAttributes.addFlashAttribute("compNotice" , BodyCompForm.CONFIRM_MESSAGE);
             return BACK;
         }
         int deleted = bodyCompService.deleteAll(me.id());
-        redirectAttributes.addFlashAttribute("compNotice" , deleted > 0 ? "체성분 측정 " + deleted + "개를 모두 지웠어요." : "지울 측정이 없어요.");
+        redirectAttributes.addFlashAttribute("compNotice" , BodyCompForm.deletedAllNotice(deleted));
         return BACK;
     }
 
@@ -133,7 +127,7 @@ public class BodyCompController {
             model.addAttribute("checked" , saved.checked());
             switch(saved.result()){
                 case SAVED -> {
-                    redirectAttributes.addFlashAttribute("compNotice" , id == null ? "체성분 측정을 저장했어요." : "측정을 고쳤어요.");
+                    redirectAttributes.addFlashAttribute("compNotice" , id == null ? BodyCompForm.SAVED_NOTICE : BodyCompForm.CHANGED_NOTICE);
                     return BACK;
                 }
                 case NOT_FOUND -> throw new BusinessException(ErrorCode.NOT_FOUND);
@@ -148,6 +142,17 @@ public class BodyCompController {
         model.addAttribute("hasComps" , id != null || bodyCompService.hasAny(me.id()));
         addOpen(model , form , bindingResult , (BodyCompCheck.Result) model.getAttribute("checked"));
         return "member/body-composition";
+    }
+
+    // 저장한 측정을 저장 단추를 눌렀을 때와 똑같이 맞춰 본다 (고치기 화면, 앱의 측정 하나 JM-147)
+    // 서버가 채웠던 칸은 고치기 화면처럼 비우고, 지금의 키로 다시 채운다
+    // (몸 정보의 키를 바꾸거나 지운 뒤에, 넣지도 않은 BMI가 노랗게 되거나 사라질 BMI를 "계산한 값"으로 보이지 않게)
+    static BodyCompCheck.Result recheck(BodyCompService.CompView view){
+        BodyCompValues stored = view.comp().values();
+        List<String> computed = view.comp().computedList();
+        BodyCompValues entered = stored.withComputed(computed.contains("fatFreeMassKg") ? null : stored.fatFreeMassKg() ,
+                computed.contains("bodyFatPct") ? null : stored.bodyFatPct() , computed.contains("bmi") ? null : stored.bmi());
+        return BodyCompCheck.check(entered , view.heightCm());
     }
 
     // 저장하지 않은 까닭을 화면의 문구로 (결과지 사진으로 넣기도 같은 문구를 쓴다, JM-119). SAVED, NOT_FOUND, GONE은 부른 쪽이 다룬다

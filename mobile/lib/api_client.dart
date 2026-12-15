@@ -226,6 +226,78 @@ class ApiClient {
     return MyBody.fromJson(_readMemberJson(response, token));
   }
 
+  // GET /api/me/body/compositions/{id} (JM-147, 웹의 체성분 측정 화면). 고치기 화면의 칸과 맞춰 본 결과 (노란 칸, 계산한 값)
+  // 200이 아니면 ApiException을 던진다: 다른 회원의 측정이거나 그사이 지웠으면 404 BODY_COMP_NOT_FOUND (문구는 서버의 것을 그대로 보인다),
+  // 로그인이 끝났으면 401 LOGIN_EXPIRED (휴대폰의 로그인도 지운다)
+  Future<CompDetail> fetchComp(int id) async {
+    final token = _memberToken();
+    final response = await _client
+        .get(
+          Uri.parse('$baseUrl/api/me/body/compositions/$id'),
+          headers: _readHeaders(token),
+        )
+        .timeout(_timeout);
+    return CompDetail.fromJson(_readMemberJson(response, token));
+  }
+
+  // 체성분 넣기 (id가 null이면 POST /api/me/body/compositions) 와 고치기 (POST /api/me/body/compositions/{id}) (JM-147, 웹 체성분 화면의 [저장])
+  // values: 칸 이름 → 칸에 쓴 그대로 (검사일 "2026-12-14", 검사 시각 "07:30"이나 null, 숫자 칸과 기종은 쓴 글자). 맞는 값인지는 서버가 웹과 같은 규칙으로 본다
+  // consent: 처음 넣을 때의 동의 칸. accept: 맞춰 보기에 걸린 뒤 [이대로 저장]을 눌렀는지
+  // 200이면 저장한 뒤의 몸을 돌려준다 (compNotice "체성분 측정을 저장했어요." 또는 "측정을 고쳤어요.")
+  // 200이 아니면 ApiException을 던진다: 400이면 칸마다의 문구(fieldErrors. 폼 전체는 "form")와 맞춰 본 결과(body의 "check".
+  // 칸 검사에 걸려 맞춰 보기 전에 멈췄으면 null), 고치는 측정이 없으면 404 BODY_COMP_NOT_FOUND, 로그인이 끝났으면 401 LOGIN_EXPIRED
+  // 넣기는 답을 받지 못해 같은 값으로 다시 눌러도 측정이 둘 생기지 않는다: 같은 검사일시의 측정이 있으면 서버가 400과 검사일 칸의 문구를 준다.
+  // 그 문구는 앞서 보낸 것이 저장된 것일 수 있어서, 측정 화면이 몸 탭의 목록을 보라고 함께 알린다 (compMaybeSaved, JM-147 PR 전 검토)
+  Future<MyBody> saveComp(
+    int? id,
+    Map<String, String?> values, {
+    required bool consent,
+    required bool accept,
+  }) async {
+    final token = _memberToken();
+    final path = id == null
+        ? '/api/me/body/compositions'
+        : '/api/me/body/compositions/$id';
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl$path'),
+          headers: _writeHeaders(token),
+          body: jsonEncode({...values, 'consent': consent, 'accept': accept}),
+        )
+        .timeout(_timeout);
+    return MyBody.fromJson(_readMemberJson(response, token));
+  }
+
+  // POST /api/me/body/compositions/{id}/delete (JM-147, 웹의 "측정 지우기"). 본문은 없다
+  // 200이면 지운 뒤의 몸을 돌려준다 (compNotice "측정을 지웠어요.", 이미 없었으면 "지울 측정이 없어요.")
+  // 200이 아니면 ApiException을 던진다: 로그인이 끝났으면 401 LOGIN_EXPIRED
+  Future<MyBody> deleteComp(int id) async {
+    final token = _memberToken();
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/me/body/compositions/$id/delete'),
+          headers: _readHeaders(token),
+        )
+        .timeout(_timeout);
+    return MyBody.fromJson(_readMemberJson(response, token));
+  }
+
+  // POST /api/me/body/compositions/delete-all (JM-147, 웹의 "체성분 모두 지우기". 동의를 거두는 것과 같다)
+  // confirm: "모두 지울게요" 칸에 표시했는지. 표시하지 않았으면 서버가 지우지 않고 400과 "confirm"의 문구를 준다
+  // 200이면 지운 뒤의 몸을 돌려준다 (compNotice "체성분 측정 3개를 모두 지웠어요.", 지울 것이 없었으면 "지울 측정이 없어요.")
+  // 200이 아니면 ApiException을 던진다: 로그인이 끝났으면 401 LOGIN_EXPIRED
+  Future<MyBody> deleteAllComps({required bool confirm}) async {
+    final token = _memberToken();
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl/api/me/body/compositions/delete-all'),
+          headers: _writeHeaders(token),
+          body: jsonEncode({'confirm': confirm}),
+        )
+        .timeout(_timeout);
+    return MyBody.fromJson(_readMemberJson(response, token));
+  }
+
   // GET /api/posts/{id}. 없는 글이나 지운 글이면 ApiException(404)을 던진다
   // 로그인했으면 로그인 값을 싣는다 (JM-136): 서버가 내 글인지(mine) 알려 준다
   // 끝난 로그인 값이어도 서버는 401로 막지 않고 로그인하지 않은 것으로 본다 (읽기는 누구나 할 수 있다)
@@ -691,6 +763,7 @@ class ApiClient {
       code is String ? code : null,
       message: message is String ? message : null,
       fieldErrors: _fieldErrors(json['fieldErrors']),
+      body: json,
     );
   }
 
@@ -718,6 +791,7 @@ class ApiException implements Exception {
     this.code, {
     this.message,
     this.fieldErrors = const {},
+    this.body,
   });
 
   // HTTP 상태 (예: 404)
@@ -728,6 +802,8 @@ class ApiException implements Exception {
   final String? message;
   // 칸 검사에 걸린 쓰기의 칸마다의 문구 ("nickname" → ["닉네임을 입력해 주세요."]). 없으면 빈 Map (JM-129)
   final Map<String, List<String>> fieldErrors;
+  // 오류 JSON 전체. 앞의 셋 말고 더 붙은 값을 읽을 때 쓴다 (체성분 저장의 맞춰 본 결과 "check", JM-147). JSON이 아니면 null
+  final Map<String, dynamic>? body;
 
   // 없거나 지운 것인지 (글 화면에서는 글, 댓글 쓰기에서는 글이나 댓글. 어느 것인지는 code가 가른다)
   bool get notFound => statusCode == 404;

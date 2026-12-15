@@ -366,7 +366,7 @@ class _MemberViewState extends State<_MemberView> {
         ),
         // 2. 이 앱에서 회원으로 할 수 있는 것
         const Hint('이 앱에서는 닉네임과 비밀번호 없이 글을 올리고, 내 글은 비밀번호 없이 고치거나 지울 수 있어요.'),
-        const Hint('체성분과 계정 설정은 아직 웹의 마이페이지에서 할 수 있어요.'),
+        const Hint('계정 설정과 체성분의 결과지 사진으로 넣기는 아직 웹의 마이페이지에서 할 수 있어요.'),
         // 3. [로그아웃] (웹의 .plain-button: 흰 바탕, 옅은 테두리, 가득 채움)
         Padding(
           padding: const EdgeInsets.only(top: 24),

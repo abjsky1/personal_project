@@ -104,6 +104,17 @@ class MemberFeatureOffTest {
         mockMvc.perform(post("/api/me/body").header(HttpHeaders.AUTHORIZATION , "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"sex\":\"MALE\",\"consent\":true}")).andExpect(status().isNotFound());
         mockMvc.perform(post("/api/me/body/delete").header(HttpHeaders.AUTHORIZATION , "Bearer " + token)).andExpect(status().isNotFound());
+        // 앱의 체성분도 없는 주소다 (JM-147). 넣기와 고치기는 칸 검사에 걸릴 값, 모두 지우기는 confirm이 false인 값을 보낸다:
+        // 꺼짐을 보기 전에 칸이나 confirm을 먼저 보면 400이 되어 걸린다 (PR 전 검토. 본문이 JSON으로 읽혀야 처리기까지 온다)
+        mockMvc.perform(get("/api/me/body/compositions/1").header(HttpHeaders.AUTHORIZATION , "Bearer " + token)).andExpect(status().isNotFound());
+        for(String path : new String[] {"/api/me/body/compositions" , "/api/me/body/compositions/1"}){
+            mockMvc.perform(post(path).header(HttpHeaders.AUTHORIZATION , "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"measuredDate\":\"\",\"weightKg\":\"abc\"}")).andExpect(status().isNotFound());
+        }
+        mockMvc.perform(post("/api/me/body/compositions/1/delete").header(HttpHeaders.AUTHORIZATION , "Bearer " + token))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/me/body/compositions/delete-all").header(HttpHeaders.AUTHORIZATION , "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"confirm\":false}")).andExpect(status().isNotFound());
         mockMvc.perform(multipart("/api/posts").header(HttpHeaders.AUTHORIZATION , "Bearer " + token))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("LOGIN_EXPIRED"));
     }

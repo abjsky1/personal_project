@@ -1,22 +1,23 @@
-import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api_client.dart';
 import 'comment_forms.dart';
 import 'common_widgets.dart';
+import 'comp_form_page.dart';
 import 'formats.dart';
 import 'models.dart';
 import 'my_page.dart';
 import 'my_posts_tab.dart';
 import 'styles.dart';
 
-// 마이페이지의 몸 (JM-144): 맨 위의 하루 권장량 상자, 몸 정보 칸과 [저장], 체성분 안내, 몸 정보 지우기
+// 마이페이지의 몸 (JM-144): 맨 위의 하루 권장량 상자, 몸 정보 칸과 [저장], 체성분 (JM-147), 몸 정보 지우기
 // 웹의 몸 탭(member/my-body.jsp)과 같은 칸, 같은 문구, 같은 차례다 (모양은 app.css의 .body-target, .body-form 등)
 // 긴 글은 웹의 회원 화면(.member-page의 word-break: keep-all)처럼 낱말 가운데에서 줄을 바꾸지 않는다 (keepWords)
 // 권장량 상자의 문장(칼로리 아래 두 줄, 어떻게 구했는지, 목표의 문구, 체성분 기준 줄)은 서버가 웹과 같은 글자로 보내고, 앱은 받은 그대로 그린다
 // 칸 검사(모든 칸이 빈 폼, 칸마다의 값, 처음 저장의 동의)도 서버가 웹과 같은 규칙으로 하고, 앱은 서버가 준 문구를 그 칸 아래에 보여 준다
-// 체성분 측정(목록, 직접 입력, 결과지 사진)은 아직 웹에서 넣는다 (뒤의 조각). 넣은 측정은 권장량 상자의 체성분 기준 줄로 여기에도 보인다
-// 저장하거나 지우면 서버가 돌려준 몸으로 상자와 칸을 다시 그리고, 맨 위의 알림이 보이게 화면을 올린다 (웹은 저장한 뒤 화면을 처음부터 다시 연다)
+// 체성분 (JM-147): 웹의 몸 탭 아래쪽과 같은 변화 그래프, 측정 목록, 모두 지우기. [직접 입력]과 측정 줄은 체성분 화면(CompFormPage)을 연다
+// 결과지 사진으로 넣기는 아직 웹에만 있어 앱 안의 브라우저로 웹의 화면을 연다 (닫고 돌아오면 조용히 다시 받는다)
+// 저장하거나 지우면 서버가 돌려준 몸으로 상자와 칸을 다시 그리고, 알림이 보이게 화면을 움직인다 (웹은 저장한 뒤 화면을 처음부터 다시 연다)
 class MyBodyTab extends StatefulWidget {
   const MyBodyTab({super.key, required this.api, required this.active});
 
@@ -67,9 +68,17 @@ class _MyBodyTabState extends State<MyBodyTab>
   // 첫 문구를 그린 자리 (실패하면 이 문구가 보이게 화면을 움직인다)와 맨 위 알림의 자리 (저장하거나 지운 뒤)
   final GlobalKey _messageKey = GlobalKey();
   final GlobalKey _noticeKey = GlobalKey();
-  // 체성분 안내 뒤의 링크 (글 안의 링크라 TextSpan에 단다. 화면을 닫을 때 버린다)
-  late final TapGestureRecognizer _webTap = TapGestureRecognizer()
-    ..onTap = _openWeb;
+  // 체성분 (JM-147): 넣고 고치고 지운 뒤의 알림 (체성분 칸 맨 위). 다시 받거나 다시 보내면 지운다
+  // 알림을 띄울 때는 체성분 칸의 제목을 화면 맨 위로 옮긴다 (웹은 #body-comps로 돌아와 제목이 맨 위에 온다, _revealComps)
+  String? _compNotice;
+  final GlobalKey _compTopKey = GlobalKey();
+  // "체성분 측정 N개를 모두 지울게요" 칸, 모두 지우는 중, [체성분 모두 지우기] 아래의 문구
+  bool _confirmAll = false;
+  bool _deletingAll = false;
+  String? _deleteAllFailure;
+  // 결과지 사진으로 넣는 웹 화면을 열었는지. 그 화면을 닫고 앱으로 돌아오면 한 번 조용히 다시 받는다 (웹에서 넣은 측정이 보이게)
+  bool _reloadOnResume = false;
+  late final AppLifecycleListener _lifecycle;
 
   // 문구를 보일 칸의 이름, 위에서부터 (서버의 BodyForm.check와 같은 차례. 폼 전체의 문구는 폼 맨 위, 동의는 [저장] 바로 위)
   static const List<String> _shownFields = [
@@ -91,6 +100,7 @@ class _MyBodyTabState extends State<MyBodyTab>
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _resumed);
     _load(pull: false);
   }
 
@@ -109,11 +119,11 @@ class _MyBodyTabState extends State<MyBodyTab>
     _birthYear.dispose();
     _height.dispose();
     _weight.dispose();
-    _webTap.dispose();
+    _lifecycle.dispose();
     super.dispose();
   }
 
-  bool get _busy => _saving || _deleting;
+  bool get _busy => _saving || _deleting || _deletingAll;
 
   // 몸을 받아 상자와 칸을 받은 값으로 바꾼다
   // 칸에 쓰거나 고른 것이 있거나(_edited) keepFields면 칸과 칸의 문구는 그대로 두고 상자와 안내(받은 몸)만 바꾼다
@@ -130,6 +140,10 @@ class _MyBodyTabState extends State<MyBodyTab>
         if (_body != null && (keepFields || _edited)) {
           _body = body;
           _notice = null;
+          _compNotice = null;
+          _confirmAll = false;
+          // 체성분 칸은 받은 목록으로 새로 그리므로 모두 지우기의 문구도 지운다 (JM-147 PR 전 검토. 몸 정보 칸의 문구는 칸과 함께 둔다)
+          _deleteAllFailure = null;
         } else {
           _show(body);
         }
@@ -186,6 +200,9 @@ class _MyBodyTabState extends State<MyBodyTab>
     _fieldErrors = {};
     _saveFailure = null;
     _deleteFailure = null;
+    _compNotice = body.compNotice;
+    _confirmAll = false;
+    _deleteAllFailure = null;
   }
 
   // 칸에 쓰거나 고른 것이 받은 몸의 값과 다른지 (동의 칸에 표시한 것도 고친 것이다)
@@ -225,9 +242,11 @@ class _MyBodyTabState extends State<MyBodyTab>
     setState(() {
       _saving = true;
       _notice = null;
+      _compNotice = null;
       _fieldErrors = {};
       _saveFailure = null;
       _deleteFailure = null;
+      _deleteAllFailure = null;
     });
     final values = BodyValues(
       sex: _sex,
@@ -293,9 +312,11 @@ class _MyBodyTabState extends State<MyBodyTab>
     setState(() {
       _deleting = true;
       _notice = null;
+      _compNotice = null;
       _fieldErrors = {};
       _saveFailure = null;
       _deleteFailure = null;
+      _deleteAllFailure = null;
     });
     try {
       final deleted = await widget.api.deleteBody();
@@ -335,12 +356,137 @@ class _MyBodyTabState extends State<MyBodyTab>
     });
   }
 
-  // 체성분은 아직 웹의 마이페이지에서 넣는다: 앱 안의 브라우저로 웹의 몸 탭을 연다
-  Future<void> _openWeb() async {
-    final opened = await openWebPage(widget.api.webPage('/me/body'));
+  // 체성분을 넣거나 고치거나 지운 뒤: 웹이 #body-comps로 돌아오는 것처럼 체성분 칸의 제목을 화면 맨 위로 옮긴다
+  // 그 아래로 알림, 단추, 그래프, 측정 줄이 이어진다 (몸 탭의 끝에 가까워 더 올릴 수 없으면 끝까지만)
+  // 움직이는 것은 이 탭의 목록뿐이다 (그 목록의 자리에만 맞춘다). Scrollable.ensureVisible은 바깥의 탭 화면(PageView)까지 맞춰,
+  // 모두 지우는 사이 다른 탭으로 가 있으면 답이 올 때 몸 탭으로 끌고 돌아왔다 (JM-147 PR 전 검토)
+  void _revealComps() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final top = _compTopKey.currentContext;
+      final box = top?.findRenderObject();
+      if (!mounted || top == null || box == null) {
+        return;
+      }
+      Scrollable.of(top).position.ensureVisible(
+        box,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  // [결과지 사진으로 넣기]: 사진을 가리고 AI가 읽는 화면은 아직 웹에만 있어, 앱 안의 브라우저로 웹의 화면을 연다
+  // 닫고 돌아오면 한 번 조용히 다시 받는다 (_resumed)
+  // 열지 못했다는 답(false)이어도 다시 받기는 남겨 둔다 (JM-147 PR 전 검토): 아이폰의 사파리 보기는 첫 화면을 다 받기 전에 닫거나
+  // 첫 화면을 받지 못해도(인터넷이 꺼짐) false다. 받지 못한 때는 사파리가 열린 채로 남아, 그 안에서 다시 불러 저장할 수 있다.
+  // 한 번 더 조용히 받는 것은 값이 싸다
+  Future<void> _openPhoto() async {
+    _reloadOnResume = true;
+    final opened = await openWebPage(
+      widget.api.webPage('/me/body/compositions/photo'),
+    );
     if (!opened && mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('웹 화면을 열지 못했어요.')));
+    }
+  }
+
+  // 앱이 다시 앞에 왔을 때 (앱 안의 브라우저를 닫았을 때도). 결과지 사진의 웹 화면을 열었었으면 한 번 조용히 다시 받는다
+  // 저장하거나 지우는 중이면 받지 않는다 (그 답이 곧 상자와 목록을 바꾼다)
+  void _resumed() {
+    if (_reloadOnResume && _body != null && !_busy) {
+      _reloadOnResume = false;
+      _load(pull: false);
+    }
+  }
+
+  // [직접 입력]이나 측정 줄: 체성분 화면을 연다 (id가 null이면 넣기, 아니면 그 측정의 고치기)
+  // 저장하거나 지우고 돌아오면 서버가 돌려준 몸을 그리고 체성분의 알림이 보이게 화면을 움직인다
+  // 그냥 돌아오면(뒤로) 조용히 다시 받는다 (그사이 다른 곳에서 바뀌었거나, 답을 받지 못해 저장됐는지 모를 때도 목록이 맞게)
+  Future<void> _openComp({int? id}) async {
+    final body = _body;
+    if (body == null || _busy) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    final changed = await Navigator.of(context).push<MyBody>(
+      MaterialPageRoute(
+        builder: (context) =>
+            CompFormPage(api: widget.api, hasComps: body.hasComps, compId: id),
+      ),
+    );
+    if (!mounted) {
+      return;
+    }
+    if (changed == null) {
+      if (!_busy) {
+        _load(pull: false);
+      }
+      return;
+    }
+    _generation++;
+    setState(() {
+      _applyComp(changed);
+    });
+    _revealComps();
+  }
+
+  // 체성분을 넣거나 고치거나 지운 뒤 서버가 돌려준 몸을 그린다
+  // 몸 정보 칸에 쓰거나 고른 것이 있으면 칸은 그대로 두고 상자와 체성분만 바꾼다 (체성분 기준 줄과 몸무게 칸 아래 안내도 바뀐다)
+  void _applyComp(MyBody body) {
+    if (_edited) {
+      _body = body;
+      _notice = null;
+    } else {
+      _show(body);
+    }
+    _compNotice = body.compNotice;
+    _confirmAll = false;
+    _deleteAllFailure = null;
+  }
+
+  // [체성분 모두 지우기]: 웹처럼 "모두 지울게요" 칸에 표시해야 지운다 (표시하지 않았으면 서버가 지우지 않고 문구를 준다)
+  // 지우면 빈 목록과 체성분의 알림 (몸 정보는 남는다. 동의를 거두는 것과 같아 다음에 넣을 때 다시 묻는다)
+  Future<void> _deleteAllComps() async {
+    if (_body == null || _busy) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    _generation++;
+    setState(() {
+      _deletingAll = true;
+      _notice = null;
+      _compNotice = null;
+      _fieldErrors = {};
+      _saveFailure = null;
+      _deleteFailure = null;
+      _deleteAllFailure = null;
+    });
+    try {
+      final deleted = await widget.api.deleteAllComps(confirm: _confirmAll);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _deletingAll = false;
+        _applyComp(deleted);
+      });
+      _revealComps();
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _deletingAll = false;
+        // 칸에 표시하지 않았으면 서버가 준 칸의 문구 ("모두 지우려면 확인 칸에 표시해 주세요."), 아니면 실패의 문구
+        final confirm = error is ApiException
+            ? error.fieldErrors['confirm']
+            : null;
+        _deleteAllFailure = confirm != null && confirm.isNotEmpty
+            ? confirm.join('\n')
+            : compFailureText(error, deleting: true);
+      });
+      _reveal(_messageKey);
     }
   }
 
@@ -414,7 +560,7 @@ class _MyBodyTabState extends State<MyBodyTab>
                       children: _form(body),
                     ),
                   ),
-                  // 4. 체성분 (아직 웹에서)
+                  // 4. 체성분 (그래프, 목록, 모두 지우기)
                   _compSection(body),
                   // 5. 몸 정보 지우기 (저장한 몸 정보가 있을 때만. 웹과 같다)
                   if (body.hasBody) _deleteSection(body),
@@ -713,66 +859,136 @@ class _MyBodyTabState extends State<MyBodyTab>
     ];
   }
 
-  // 체성분 (웹의 몸 탭 아래쪽 .body-comps): 앱에서는 아직 넣지 못한다는 안내와 웹의 몸 탭을 여는 링크 (앱 안의 체성분은 뒤의 조각)
-  // 그 아래 웹의 측정 목록 아래와 같은 안내 (측정이 없다, 체성분 기준이 왜 없는지. 서버가 웹과 같은 조건으로 고른다)
+  // 체성분 (웹의 몸 탭 아래쪽 .body-comps): 알림, 안내, [결과지 사진으로 넣기]와 [직접 입력], 변화 그래프, 측정 목록,
+  // 목록 아래의 안내 (측정이 없다, 체성분 기준이 왜 없는지. 서버가 웹과 같은 조건으로 고른다), 모두 지우기
   Widget _compSection(MyBody body) {
+    final compNotice = _compNotice;
+    final chart = body.compChart;
     final compHint = body.compHint;
-    return _Section(
+    return LineSection(
       top: 24,
       children: [
-        const _SectionTitle('체성분'),
-        Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: keepWords('인바디 같은 체성분 결과지의 값은 아직 웹의 마이페이지에서 넣고 고쳐요. '),
-                ),
-                TextSpan(
-                  text: keepWords('웹에서 열기'),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.green,
-                    decoration: TextDecoration.underline,
+        // 제목과, 넣고 고치고 지운 뒤의 알림 (웹의 .notice: 위 8, 초록 글자)
+        Column(
+          key: _compTopKey,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SectionTitle('체성분'),
+            if (compNotice != null)
+              Semantics(
+                liveRegion: true,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    keepWords(compNotice),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      color: AppColors.green,
+                    ),
                   ),
-                  recognizer: _webTap,
                 ),
-              ],
-            ),
-            style: const TextStyle(fontSize: 13.6, color: AppColors.hint),
+              ),
+          ],
+        ),
+        _hint(
+          '인바디 같은 체성분 결과지의 값을 넣으면 변화를 보고, 체성분 기준 하루 칼로리를 함께 볼 수 있어요. 나만 봐요. 결과지 사진으로 넣을 때만 회원번호를 가린 사진을 AI가 읽어요.',
+        ),
+        // 넣는 두 단추 (웹의 .comp-add: 위 8, 사이 8, 글자 폭만큼. 좁으면 다음 줄로)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              GreenButton(text: '결과지 사진으로 넣기', onPressed: _openPhoto),
+              PlainButton(
+                text: '직접 입력',
+                onPressed: _busy ? null : () => _openComp(),
+              ),
+            ],
           ),
         ),
+        if (chart != null) _CompCharts(chart),
+        if (body.comps.isNotEmpty)
+          // 측정 목록 (웹의 .comp-rows: 위 12, 줄 사이 옅은 선). 줄을 누르면 그 측정의 화면 (고치기와 지우기)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < body.comps.length; i++)
+                  Container(
+                    decoration: i == 0
+                        ? null
+                        : const BoxDecoration(
+                            border: Border(
+                              top: BorderSide(color: AppColors.line),
+                            ),
+                          ),
+                    child: InkWell(
+                      onTap: _busy
+                          ? null
+                          : () => _openComp(id: body.comps[i].id),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: _CompRowView(body.comps[i]),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         if (compHint != null) _hint(compHint),
+        if (body.comps.isNotEmpty) ...[
+          // 모두 지우기 (칸에 표시해야 지운다). 웹은 .comp-delete-all의 위 16과 칸(label.checkbox)의 위 24가 겹쳐 위 24이고,
+          // 칸 안의 위아래 8은 그 몫으로 친다 (몸 정보의 동의 칸과 같다). 그래서 위 16, 단추는 칸의 아래 8만큼 (웹의 button 위 8)
+          Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: CheckboxListTile(
+              value: _confirmAll,
+              onChanged: _busy
+                  ? null
+                  : (checked) => setState(() => _confirmAll = checked ?? false),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              activeColor: AppColors.green,
+              title: Text(
+                keepWords(
+                  '체성분 측정 ${body.comps.length}개를 모두 지울게요 (동의를 거두는 것과 같아요)',
+                ),
+                style: const TextStyle(fontSize: 16, color: AppColors.text),
+              ),
+            ),
+          ),
+          PlainButton(
+            text: _deletingAll ? '지우는 중…' : '체성분 모두 지우기',
+            onPressed: _busy ? null : _deleteAllComps,
+          ),
+          FieldErrors(
+            _deleteAllFailure == null ? null : [keepWords(_deleteAllFailure!)],
+            key: _deleteAllFailure != null ? _messageKey : null,
+          ),
+        ],
       ],
     );
   }
 
-  // 몸 정보 지우기 (웹의 .body-delete: 위에 옅은 선, 안내, 흰 단추). 체성분 측정이 있으면 따로 지운다고 덧붙인다
-  // (웹은 위의 "체성분 모두 지우기"를 가리키지만, 앱에는 아직 체성분 칸이 없어 웹의 마이페이지라고 쓴다)
+  // 몸 정보 지우기 (웹의 .body-delete: 위에 옅은 선, 안내, 흰 단추). 체성분 측정이 있으면 위의 "체성분 모두 지우기"로 따로 지운다고 덧붙인다
   Widget _deleteSection(MyBody body) {
-    return _Section(
+    return LineSection(
       top: 32,
       children: [
-        const _SectionTitle('몸 정보 지우기'),
+        const SectionTitle('몸 정보 지우기'),
         _hint(
           '넣은 몸 정보를 모두 바로 지워요. 동의를 거두는 것과 같아요. 올린 글과 내 기록은 그대로 남아요.'
-          '${body.hasComps ? ' 체성분 측정은 따로 동의했으니 웹의 마이페이지에서 따로 지워요.' : ''}',
+          '${body.hasComps ? ' 체성분 측정은 따로 동의했으니 위의 "체성분 모두 지우기"로 따로 지워요.' : ''}',
         ),
         Padding(
           padding: const EdgeInsets.only(top: 24),
-          child: OutlinedButton(
+          child: PlainButton(
+            text: _deleting ? '지우는 중…' : '몸 정보 지우기',
             onPressed: _busy ? null : _delete,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.text,
-              side: const BorderSide(color: AppColors.backBorder),
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 18),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-              textStyle: const TextStyle(fontSize: 16),
-            ),
-            child: Text(_deleting ? '지우는 중…' : '몸 정보 지우기'),
           ),
         ),
         FieldErrors(
@@ -804,6 +1020,236 @@ String bodyFailureText(Object error, {required bool deleting}) {
         : '몸 정보를 저장하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.';
   }
 }
+
+// 체성분 변화 그래프 (웹의 .comp-charts: 위 16). 체중, 골격근량, 체지방률 가운데 값이 둘 이상인 것마다 하나 (단위가 달라 겹치지 않는다)
+// 맨 아래에 가로축 양 끝의 날 (웹의 .comp-axis: 양 끝, 회색 12.8. 좁으면 두 날이 각자 줄을 바꾼다)
+class _CompCharts extends StatelessWidget {
+  const _CompCharts(this.chart);
+
+  final CompChart chart;
+
+  @override
+  Widget build(BuildContext context) {
+    const axisStyle = TextStyle(fontSize: 12.8, color: AppColors.gray);
+    return Semantics(
+      container: true,
+      label: '체성분 변화 (최근 측정 8번까지)',
+      child: Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final series in chart.series) _CompChart(series),
+            // 두 날은 한 줄에 다 들어가지 않으면 각자 줄어 제 칸 안에서 줄을 바꾼다 (웹의 flex 칸과 같다. JM-147 PR 전 검토:
+            // 해를 단 날에 글자가 크면 넘쳤다)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Flexible(child: Text(chart.firstDay, style: axisStyle)),
+                Flexible(child: Text(chart.lastDay, style: axisStyle)),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// 그래프 하나 (웹의 figure.comp-chart: 아래 12). 이름, 가장 최근 값(굵게), 첫 점과의 차이(작은 회색)와 그 아래 선 그래프
+// 웹은 사이를 빈칸과 왼쪽 4로 띄운다. 앱은 빈칸의 글자 사이를 4 넓혀 같은 폭을 띄운다
+class _CompChart extends StatelessWidget {
+  const _CompChart(this.series);
+
+  final CompSeries series;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: series.name),
+                _gap,
+                TextSpan(
+                  text: series.latest,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                _gap,
+                TextSpan(
+                  text: series.change,
+                  style: const TextStyle(fontSize: 12, color: AppColors.gray),
+                ),
+              ],
+            ),
+            style: const TextStyle(fontSize: 14.4, color: AppColors.text),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: _CompPlot(series.dots),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// 선 그래프 (웹의 .comp-plot: 높이 56, 아래 옅은 선). 점의 자리는 서버가 준 % 그대로 (왼쪽 위가 0)
+// 선은 점을 잇는 초록 2 (끝과 꺾인 곳은 둥글게), 점은 지름 8에 흰 테 2. 점을 누르면 날짜와 값 (웹은 마우스를 올리면)
+class _CompPlot extends StatelessWidget {
+  const _CompPlot(this.dots);
+
+  final List<CompDot> dots;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 56,
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppColors.barBack)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          final height = constraints.maxHeight;
+          final points = [
+            for (final dot in dots)
+              Offset(width * dot.x / 100, height * dot.y / 100),
+          ];
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: CustomPaint(painter: _CompLinePainter(points)),
+              ),
+              // 누를 자리는 점보다 넓게 (24, 웹의 .comp-dot::after와 같다)
+              for (var i = 0; i < dots.length; i++)
+                Positioned(
+                  left: points[i].dx - 12,
+                  top: points[i].dy - 12,
+                  width: 24,
+                  height: 24,
+                  child: Tooltip(
+                    message: dots[i].label,
+                    triggerMode: TooltipTriggerMode.tap,
+                    child: Center(
+                      child: Container(
+                        width: 12,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppColors.green,
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+// 점들을 잇는 선 (웹의 polyline: 초록 2, 끝과 꺾인 곳은 둥글게)
+class _CompLinePainter extends CustomPainter {
+  _CompLinePainter(this.points);
+
+  final List<Offset> points;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.length < 2) {
+      return;
+    }
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    for (final point in points.skip(1)) {
+      path.lineTo(point.dx, point.dy);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = AppColors.green
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CompLinePainter oldDelegate) {
+    return oldDelegate.points.length != points.length ||
+        Iterable.generate(points.length)
+            .any((i) => oldDelegate.points[i] != points[i]);
+  }
+}
+
+// 측정 목록의 한 줄 (웹의 .comp-rows li): 날(굵게)과 시각, 기종과 넣은 방법(회색 13.6), 걸린 채 저장했으면 "확인"
+// 그 아래 체중, 골격근량, 체지방률 (#444 14.4, 비웠으면 "-")
+class _CompRowView extends StatelessWidget {
+  const _CompRowView(this.row);
+
+  final CompRow row;
+
+  @override
+  Widget build(BuildContext context) {
+    const smallStyle = TextStyle(fontSize: 13.6, color: AppColors.gray);
+    final weight = row.weight == null ? '-' : '${row.weight} kg';
+    final muscle = row.muscle == null ? '-' : '${row.muscle} kg';
+    final fatPct = row.fatPct == null ? '-' : '${row.fatPct}%';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: row.day,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              if (row.time != null) TextSpan(text: ' ${row.time}'),
+              if (row.device != null) ...[
+                _gap,
+                TextSpan(text: row.device, style: smallStyle),
+              ],
+              _gap,
+              TextSpan(text: row.source, style: smallStyle),
+              if (row.flagged) ...[
+                const TextSpan(text: ' '),
+                // WidgetSpan은 안의 화면을 글자 크기 배율만큼 키운다. 안의 글자가 한 번 더 커지지 않게 배율을 뺀다
+                WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: MediaQuery.withNoTextScaling(
+                    child: const CompFlagTag(),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          style: const TextStyle(fontSize: 16, color: AppColors.text),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Text(
+            '체중 $weight, 골격근량 $muscle, 체지방률 $fatPct',
+            style: const TextStyle(fontSize: 14.4, color: AppColors.compValues),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// 빈칸 하나에 왼쪽 4를 더 띄운 사이 (웹의 빈칸과 margin-left: 4px)
+const TextSpan _gap = TextSpan(text: ' ', style: TextStyle(letterSpacing: 4));
 
 // 칼로리 옆의 목표 이름 (웹의 .body-goal: 옅은 초록 알약, 진한 초록 굵은 글자 13.6)
 class _GoalTag extends StatelessWidget {
@@ -946,51 +1392,6 @@ class _Heading extends StatelessWidget {
             fontWeight: FontWeight.w700,
             color: AppColors.text,
           ),
-        ),
-      ),
-    );
-  }
-}
-
-// 위에 옅은 선을 긋고 나눈 칸 (웹의 .account-section: 선 위로 top, 선 아래 16)
-class _Section extends StatelessWidget {
-  const _Section({required this.top, required this.children});
-
-  final double top;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: EdgeInsets.only(top: top),
-      padding: const EdgeInsets.only(top: 16),
-      decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: AppColors.line)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: children,
-      ),
-    );
-  }
-}
-
-// 나눈 칸의 제목: 체성분, 몸 정보 지우기 (웹의 .account-section h2: 여백 없이 16 굵게)
-class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      header: true,
-      child: Text(
-        text,
-        style: const TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.w700,
-          color: AppColors.text,
         ),
       ),
     );

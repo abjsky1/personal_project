@@ -1284,6 +1284,9 @@ class MyBody {
     required this.adultAge,
     required this.choices,
     required this.notice,
+    required this.comps,
+    required this.compChart,
+    required this.compNotice,
   });
 
   // 지금의 하루 권장량. 몸 정보가 모자라거나 19세 아래면 null ("아직 권장량이 없어요")
@@ -1311,6 +1314,12 @@ class MyBody {
   final BodyChoices choices;
   // 저장하거나 지운 뒤의 알림 ("몸 정보를 저장했어요."). 그냥 받을 때는 null
   final String? notice;
+  // 체성분 측정 목록 (JM-147, 최근부터. 웹 몸 화면의 측정 목록과 같은 줄)
+  final List<CompRow> comps;
+  // 체성분 변화 그래프. 측정이 둘보다 적거나 값이 둘 이상인 그래프가 없으면 null
+  final CompChart? compChart;
+  // 체성분을 넣고 고치고 지운 뒤의 알림 ("체성분 측정을 저장했어요."). 그 밖에는 null
+  final String? compNotice;
 
   factory MyBody.fromJson(Map<String, dynamic> json) {
     final target = json['target'] as Map<String, dynamic>?;
@@ -1328,6 +1337,13 @@ class MyBody {
       adultAge: (json['adultAge'] as num).toInt(),
       choices: BodyChoices.fromJson(json['choices'] as Map<String, dynamic>),
       notice: json['notice'] as String?,
+      comps: (json['comps'] as List<dynamic>)
+          .map((row) => CompRow.fromJson(row as Map<String, dynamic>))
+          .toList(),
+      compChart: json['compChart'] == null
+          ? null
+          : CompChart.fromJson(json['compChart'] as Map<String, dynamic>),
+      compNotice: json['compNotice'] as String?,
     );
   }
 }
@@ -1475,6 +1491,174 @@ class BodyChoices {
       exerciseBand: listOf('exerciseBand'),
       strengthTraining: listOf('strengthTraining'),
       goal: listOf('goal'),
+    );
+  }
+}
+
+// 체성분 측정 목록의 한 줄 (JM-147, 서버의 CompRow. 웹 몸 화면의 목록 한 줄과 같은 값)
+// day: 검사일 ("12월 7일", 올해가 아니면 "2025년 12월 7일") / time: 검사 시각 ("07:30", 넣지 않았으면 null)
+// weight, muscle, fatPct: 체중, 골격근량, 체지방률 (소수 첫째 자리 "70.0", 비웠으면 null. 화면은 "-")
+// device: 기종 (없으면 null) / source: 넣은 방법 ("직접 입력", "결과지 사진", "지난 측정") / flagged: 맞춰 보기에 걸린 채로 저장했는지 ("확인")
+class CompRow {
+  CompRow({
+    required this.id,
+    required this.day,
+    required this.time,
+    required this.weight,
+    required this.muscle,
+    required this.fatPct,
+    required this.device,
+    required this.source,
+    required this.flagged,
+  });
+
+  final int id;
+  final String day;
+  final String? time;
+  final String? weight;
+  final String? muscle;
+  final String? fatPct;
+  final String? device;
+  final String source;
+  final bool flagged;
+
+  factory CompRow.fromJson(Map<String, dynamic> json) {
+    return CompRow(
+      id: (json['id'] as num).toInt(),
+      day: json['day'] as String,
+      time: json['time'] as String?,
+      weight: json['weight'] as String?,
+      muscle: json['muscle'] as String?,
+      fatPct: json['fatPct'] as String?,
+      device: json['device'] as String?,
+      source: json['source'] as String,
+      flagged: json['flagged'] as bool,
+    );
+  }
+}
+
+// 체성분 변화 그래프 (JM-147, 서버의 AppBodyPage.Chart): 가로축 양 끝의 날과 그래프들 (체중, 골격근량, 체지방률 가운데 값이 둘 이상인 것)
+class CompChart {
+  CompChart({
+    required this.firstDay,
+    required this.lastDay,
+    required this.series,
+  });
+
+  final String firstDay;
+  final String lastDay;
+  final List<CompSeries> series;
+
+  factory CompChart.fromJson(Map<String, dynamic> json) {
+    return CompChart(
+      firstDay: json['firstDay'] as String,
+      lastDay: json['lastDay'] as String,
+      series: (json['series'] as List<dynamic>)
+          .map((one) => CompSeries.fromJson(one as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+// 그래프 하나: 이름 ("체중"), 가장 최근 값 ("68.0 kg"), 첫 점과 견준 문구 ("12월 1일보다 -2.1 kg"), 점들 (왼쪽이 오래된 측정)
+class CompSeries {
+  CompSeries({
+    required this.name,
+    required this.latest,
+    required this.change,
+    required this.dots,
+  });
+
+  final String name;
+  final String latest;
+  final String change;
+  final List<CompDot> dots;
+
+  factory CompSeries.fromJson(Map<String, dynamic> json) {
+    return CompSeries(
+      name: json['name'] as String,
+      latest: json['latest'] as String,
+      change: json['change'] as String,
+      dots: (json['dots'] as List<dynamic>)
+          .map((dot) => CompDot.fromJson(dot as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+// 그래프의 점: 그래프 상자 안의 자리 (x, y는 %, 왼쪽 위가 0)와 날짜와 값 ("12월 5일 68.0 kg")
+class CompDot {
+  CompDot({required this.x, required this.y, required this.label});
+
+  final double x;
+  final double y;
+  final String label;
+
+  factory CompDot.fromJson(Map<String, dynamic> json) {
+    return CompDot(
+      x: (json['x'] as num).toDouble(),
+      y: (json['y'] as num).toDouble(),
+      label: json['label'] as String,
+    );
+  }
+}
+
+// 체성분 측정 하나 (JM-147, GET /api/me/body/compositions/{id}): 고치기 화면의 칸과 맞춰 본 결과
+// form: 칸 이름 → 웹 화면의 칸과 같은 글자 (비운 칸은 null. 서버가 계산해 채운 칸도 비워 두고 check.computed로 보인다)
+class CompDetail {
+  CompDetail({required this.id, required this.form, required this.check});
+
+  final int id;
+  final Map<String, String?> form;
+  final CompCheck check;
+
+  factory CompDetail.fromJson(Map<String, dynamic> json) {
+    return CompDetail(
+      id: (json['id'] as num).toInt(),
+      form: (json['form'] as Map<String, dynamic>).map(
+        (name, value) => MapEntry(name, value as String?),
+      ),
+      check: CompCheck.fromJson(json['check'] as Map<String, dynamic>),
+    );
+  }
+}
+
+// 칸을 채우고 맞춰 본 결과 (서버의 AppComp.Check. 웹 화면의 노란 칸, 어긋난 검사의 상자, "비워 두어 계산한 값"의 값)
+// computed: 비워 두어 서버가 계산한 칸의 값 (칸 이름 → "20.9") / mismatches: 어긋난 검사
+class CompCheck {
+  CompCheck({required this.computed, required this.mismatches});
+
+  final Map<String, String> computed;
+  final List<CompMismatch> mismatches;
+
+  // 노랗게 하고 "확인"을 붙일 칸인지 (어긋난 검사 가운데 하나라도 그 칸을 가리키면)
+  bool flagged(String field) {
+    return mismatches.any((mismatch) => mismatch.fields.contains(field));
+  }
+
+  factory CompCheck.fromJson(Map<String, dynamic> json) {
+    return CompCheck(
+      computed: (json['computed'] as Map<String, dynamic>).map(
+        (name, value) => MapEntry(name, value as String),
+      ),
+      mismatches: (json['mismatches'] as List<dynamic>)
+          .map((one) => CompMismatch.fromJson(one as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+// 어긋난 검사 하나: 문구와 노랗게 할 칸들
+class CompMismatch {
+  CompMismatch({required this.message, required this.fields});
+
+  final String message;
+  final List<String> fields;
+
+  factory CompMismatch.fromJson(Map<String, dynamic> json) {
+    return CompMismatch(
+      message: json['message'] as String,
+      fields: _strings(json['fields']),
     );
   }
 }

@@ -309,7 +309,9 @@ void main() {
             .having((e) => e.fieldErrors, 'fieldErrors', {
               'password': ['비밀번호는 4~20자로 입력해 주세요.', '두 번째 문구'],
               'nickname': ['닉네임을 입력해 주세요.'],
-            }),
+            })
+            // 오류 JSON 전체도 둔다 (체성분 저장의 맞춰 본 결과 "check"를 읽는다, JM-147)
+            .having((e) => e.body?['traceId'], 'body', 'abc'),
       ),
     );
     await expectLater(
@@ -319,7 +321,8 @@ void main() {
             .having((e) => e.statusCode, 'statusCode', 405)
             .having((e) => e.code, 'code', isNull)
             .having((e) => e.message, 'message', isNull)
-            .having((e) => e.fieldErrors, 'fieldErrors', isEmpty),
+            .having((e) => e.fieldErrors, 'fieldErrors', isEmpty)
+            .having((e) => e.body, 'body', isNull),
       ),
     );
     await expectLater(

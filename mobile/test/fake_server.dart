@@ -733,6 +733,7 @@ Map<String, dynamic> macroRowJson(
 // 모양은 서버의 AppBodyPage와 같다 (AppBodyApiTest가 칸 이름을 본다). 기본은 몸 정보도 체성분 측정도 없는 회원이다
 // form은 칸 이름과 저장한 값 (넘기지 않은 칸은 null). 출생 연도 칸의 범위는 2026년의 값이다
 // compHint의 기본은 측정이 없는 회원의 안내다 (측정이 있으면 서버의 AppBodyPage.compHintOf가 고르는 문장이나 null을 넘긴다)
+// 체성분 측정의 줄은 compRowJson, 그래프는 compChartJson으로 만든다 (JM-147)
 Map<String, dynamic> myBodyJson({
   Map<String, dynamic>? target,
   String? nextHint = '몸 정보를 넣으면 하루 권장량과 견줘 볼 수 있어요.',
@@ -743,6 +744,9 @@ Map<String, dynamic> myBodyJson({
   bool hasComps = false,
   String? compHint = '아직 넣은 측정이 없어요.',
   String? notice,
+  List<Map<String, dynamic>> comps = const [],
+  Map<String, dynamic>? compChart,
+  String? compNotice,
 }) {
   return {
     'target': target,
@@ -794,8 +798,102 @@ Map<String, dynamic> myBodyJson({
       ],
     },
     'notice': notice,
+    'comps': comps,
+    'compChart': compChart,
+    'compNotice': compNotice,
   };
 }
+
+// 체성분 측정 목록의 한 줄 (JM-147, 서버의 CompRow). 기본은 11월 9일 07:30의 InBody270S 직접 입력
+Map<String, dynamic> compRowJson({
+  int id = 140,
+  String day = '11월 9일',
+  String? time = '07:30',
+  String? weight = '70.6',
+  String? muscle = '30.4',
+  String? fatPct = '21.8',
+  String? device = 'InBody270S',
+  String source = '직접 입력',
+  bool flagged = false,
+}) {
+  return {
+    'id': id,
+    'day': day,
+    'time': time,
+    'weight': weight,
+    'muscle': muscle,
+    'fatPct': fatPct,
+    'device': device,
+    'source': source,
+    'flagged': flagged,
+  };
+}
+
+// 체성분 변화 그래프 (JM-147, 서버의 AppBodyPage.Chart). 기본은 측정 둘의 체중 그래프 하나 (AppBodyCompApiTest의 점 자리와 같은 모양)
+Map<String, dynamic> compChartJson({
+  String firstDay = '10월 12일',
+  String lastDay = '11월 9일',
+  List<Map<String, dynamic>>? series,
+}) {
+  return {
+    'firstDay': firstDay,
+    'lastDay': lastDay,
+    'series':
+        series ??
+        [
+          {
+            'name': '체중',
+            'latest': '70.6 kg',
+            'change': '10월 12일보다 -0.8 kg',
+            'dots': [
+              {'x': 4.0, 'y': 14.0, 'label': '10월 12일 71.4 kg'},
+              {'x': 96.0, 'y': 86.0, 'label': '11월 9일 70.6 kg'},
+            ],
+          },
+        ],
+  };
+}
+
+// 체성분 측정 하나 (JM-147, GET /api/me/body/compositions/{id}, 서버의 AppComp). form에 넘긴 칸만 값이 있다
+// check의 기본은 맞춰 본 결과가 깨끗한 측정 (계산한 칸도 어긋난 검사도 없다)
+Map<String, dynamic> compDetailJson({
+  int id = 140,
+  Map<String, String> form = const {
+    'measuredDate': '2026-11-09',
+    'measuredTime': '07:30',
+    'weightKg': '70.6',
+  },
+  Map<String, dynamic>? check,
+}) {
+  return {
+    'id': id,
+    'form': {for (final name in compFormFields) name: form[name]},
+    'check':
+        check ?? {'computed': <String, String>{}, 'mismatches': <Object>[]},
+  };
+}
+
+// 체성분 칸의 이름 (서버의 AppComp.FIELDS와 같은 차례)
+const List<String> compFormFields = [
+  'measuredDate',
+  'measuredTime',
+  'weightKg',
+  'skeletalMuscleKg',
+  'bodyFatKg',
+  'bodyFatPct',
+  'fatFreeMassKg',
+  'bmrKcal',
+  'visceralFatLevel',
+  'waistCm',
+  'waistHipRatio',
+  'totalBodyWaterL',
+  'proteinKg',
+  'mineralKg',
+  'bmi',
+  'inbodyScore',
+  'phaseAngleDeg',
+  'deviceModel',
+];
 
 // 하루 권장량 (서버의 AppBodyPage.Target). 기본은 AppBodyApiTest의 감량 회원과 같은 문장이다:
 // 40세 남 173.4 cm 68.0 kg, 근력운동 주 2회 이상, 감량 2,000 kcal

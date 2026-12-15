@@ -23,6 +23,14 @@ import lombok.Setter;
 @Setter
 public class BodyCompForm {
 
+    // 넣기, 고치기, 지우기의 결과 문구 (웹 몸 화면의 체성분 칸 알림과 앱의 compNotice, JM-147에서 한곳으로 모았다)
+    public static final String SAVED_NOTICE = "체성분 측정을 저장했어요.";
+    public static final String CHANGED_NOTICE = "측정을 고쳤어요.";
+    public static final String DELETED_NOTICE = "측정을 지웠어요.";
+    public static final String NOTHING_TO_DELETE_NOTICE = "지울 측정이 없어요.";
+    // 모두 지우기의 확인 칸에 표시하지 않았을 때 (웹은 체성분 칸의 알림, 앱은 그 칸 아래의 문구)
+    public static final String CONFIRM_MESSAGE = "모두 지우려면 확인 칸에 표시해 주세요.";
+
     // 검사일은 2000년부터 (그 전의 결과지는 받지 않는다)
     static final LocalDate OLDEST_DAY = LocalDate.of(2000 , 1 , 1);
     private static final String DEVICE = "[A-Za-z0-9가-힣 ._()\\-]{1,30}";
@@ -79,6 +87,11 @@ public class BodyCompForm {
         form.inbodyScore = v.inbodyScore() == null ? null : String.valueOf(v.inbodyScore());
         form.phaseAngleDeg = text(v.phaseAngleDeg());
         return form;
+    }
+
+    // 모두 지운 뒤의 문구 (지운 것이 없었으면 NOTHING_TO_DELETE_NOTICE)
+    public static String deletedAllNotice(int deleted){
+        return deleted > 0 ? "체성분 측정 " + deleted + "개를 모두 지웠어요." : NOTHING_TO_DELETE_NOTICE;
     }
 
     // 칸을 검사해 값으로 바꾼다. 틀린 칸에는 bindingResult로 문구를 단다 (틀린 칸이 있으면 돌려준 값은 쓰지 않는다)

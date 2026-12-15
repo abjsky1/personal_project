@@ -33,6 +33,7 @@ import com.jayway.jsonpath.JsonPath;
 
 import backend.analysis.model.entity.FoodAnalysis;
 import backend.analysis.model.repository.FoodAnalysisRepository;
+import backend.body.model.dto.AppComp;
 import backend.body.model.dto.BodyForm;
 import backend.image.ImageStorage;
 import backend.image.TestImages;
@@ -305,6 +306,94 @@ class BodyScreensTest {
         assertThat(noTarget.<Object>read("$.target")).isNull();
         assertThat(noTarget.<String>read("$.compHint")).startsWith("위의 하루 권장량이 나오면");
         sameAsWeb(token , noTarget);
+
+        // 체성분 칸 (JM-147): 측정 셋 (기종에 꺾쇠가 든 값, 시각을 넣은 측정, 확인 표시) → 그래프 셋, 가로축, 목록 셋
+        insertComp(MealDay.today().minusDays(30) + " 00:00:00" , "<i>x</i>" , "70.4" , "30.0" , null , "22.0" , null , null , null , null , null , null);
+        insertComp(MealDay.today().minusDays(10) + " 07:15:00" , null , "69.6" , null , "14.5" , "21.0" , "55.1" , "41.0" , "10.7" , "3.77" , null , "1");
+        DocumentContext three = appGet(token);
+        assertThat(three.<List<Object>>read("$.comps")).hasSize(3);
+        assertThat(three.<List<Object>>read("$.compChart.series")).hasSize(3);
+        sameAsWeb(token , three);
+    }
+
+    // 앱의 체성분 측정 하나 (JM-147)는 같은 회원의 웹 측정 화면(고치기)과 같은 값이다: 칸의 값, 어긋난 검사의 문구, 노란 칸, 비워 두어 계산한 값
+    // 키를 넣은 회원의 결과지 측정: 서버가 채운 제지방량과 체지방률, 지금의 키로 채울 BMI, 어긋난 검사 1번(체수분 합)과 5번(기초대사량)
+    @Test
+    void 앱의_체성분_측정_하나는_같은_회원의_웹_측정_화면과_같은_값이다() throws Exception{
+        Member member = memberRepository.saveAndFlush(new Member("jmbodyscr5" , "jmbodyscr5@example.com" , passwordEncoder.encode("jjikmuk-1234") ,
+                "화면앱측정"));
+        memberId = member.getId();
+        String token = loginService.start(memberId , true , REQUESTER);
+        jdbcTemplate.update("insert into member_bodies (member_id, sex, birth_year, height_cm, consented_at, updated_at) values (?, 'MALE', ?, 173.4, ?, ?)" ,
+                memberId , MealDay.today().getYear() - 40 , Timestamp.from(Instant.now()) , Timestamp.from(Instant.now()));
+        jdbcTemplate.update("insert into body_compositions (member_id, measured_at, device_model, weight_kg, skeletal_muscle_kg, body_fat_kg, body_fat_pct,"
+                + " fat_free_mass_kg, bmr_kcal, visceral_fat_level, waist_cm, waist_hip_ratio, total_body_water_l, protein_kg, mineral_kg, inbody_score,"
+                + " phase_angle_deg, computed_fields, check_flags, source, created_at, updated_at) values (?, ?, 'InBody270S', 70.0, 31.5, 15.0, 21.4, 55.0,"
+                + " 1600, 6, 82.5, 0.88, 40.0, 10.0, 3.5, 78, 5.8, 'fatFreeMassKg,bodyFatPct', '1,5', 'MANUAL', ?, ?)" , memberId ,
+                Timestamp.valueOf(MealDay.today().minusDays(1).atTime(7 , 30)) , Timestamp.from(Instant.now()) , Timestamp.from(Instant.now()));
+        Long id = jdbcTemplate.queryForObject("select id from body_compositions where member_id = ?" , Long.class , memberId);
+
+        HttpResponse<String> app = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/me/body/compositions/" + id))
+                .header("Authorization" , "Bearer " + token)
+                .GET()
+                .build() , HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        assertThat(app.statusCode()).isEqualTo(200);
+        DocumentContext json = JsonPath.parse(app.body());
+        Response web = get("/me/body/compositions/" + id , "jm_login=" + token);
+        assertThat(web.status()).isEqualTo(200);
+        String html = web.body();
+
+        // 1. 칸의 값: 웹의 칸(value)과 앱의 칸이 같은 글자 (웹은 빈 칸을 value=""로 그린다)
+        Map<String,String> form = json.read("$.form");
+        assertThat(form.keySet()).containsExactlyInAnyOrderElementsOf(AppComp.FIELDS);
+        for(String field : AppComp.FIELDS){
+            Matcher input = Pattern.compile("<input[^>]*\\sid=\"" + field + "\"[^>]*>").matcher(html);
+            assertThat(input.find()).as(field + " 칸").isTrue();
+            assertThat(attribute(input.group() , "value")).as(field).isEqualTo(form.get(field) == null ? "" : form.get(field));
+        }
+        assertThat(form.get("weightKg")).isEqualTo("70");
+        assertThat(form.get("bodyFatPct")).isNull();
+
+        // 2. 어긋난 검사의 문구: 웹의 상자 안 목록과 같은 차례
+        List<String> mismatches = new ArrayList<>();
+        Matcher li = Pattern.compile("<li>([\\s\\S]*?)</li>").matcher(between(html , "<div class=\"comp-mismatch\"" , "</div>"));
+        while(li.find()){
+            mismatches.add(plain(li.group(1)));
+        }
+        assertThat(mismatches).hasSize(2).containsExactlyElementsOf(json.<List<String>>read("$.check.mismatches[*].message"));
+
+        // 3. 노란 칸: 웹의 comp-flag 칸과 앱이 노랗게 할 칸(어긋난 검사들의 칸을 모은 것)이 같다
+        List<String> flagged = new ArrayList<>();
+        Matcher flag = Pattern.compile("<div class=\"comp-field comp-flag\">\\s*<label for=\"([A-Za-z]+)\"").matcher(html);
+        while(flag.find()){
+            flagged.add(flag.group(1));
+        }
+        List<String> appFlagged = new ArrayList<>();
+        for(List<String> fields : json.<List<List<String>>>read("$.check.mismatches[*].fields")){
+            for(String field : fields){
+                if(!appFlagged.contains(field)){
+                    appFlagged.add(field);
+                }
+            }
+        }
+        assertThat(flagged).isNotEmpty().containsExactlyInAnyOrderElementsOf(appFlagged);
+
+        // 4. 비워 두어 계산한 값: 웹의 칸 차례대로, 단위는 웹의 칸 이름과 같다 (%는 붙이고 다른 단위는 띄운다. 앱도 같은 모양으로 그린다)
+        Map<String,String> units = Map.of("fatFreeMassKg" , " kg" , "bodyFatPct" , "%" , "bmi" , " kg/m²");
+        Map<String,String> computed = json.read("$.check.computed");
+        List<String> appComputed = new ArrayList<>();
+        for(String field : AppComp.FIELDS){
+            if(computed.containsKey(field)){
+                appComputed.add("비워 두어 계산한 값: " + computed.get(field) + units.get(field));
+            }
+        }
+        List<String> webComputed = new ArrayList<>();
+        Matcher hint = Pattern.compile("<p class=\"hint comp-computed\">([\\s\\S]*?)</p>").matcher(html);
+        while(hint.find()){
+            webComputed.add(plain(hint.group(1)));
+        }
+        assertThat(webComputed).containsExactly("비워 두어 계산한 값: 21.4%" , "비워 두어 계산한 값: 55.0 kg" , "비워 두어 계산한 값: 23.3 kg/m²")
+                .containsExactlyElementsOf(appComputed);
     }
 
     // 권장량 상자 맨 아래의 안내 (앱도 같은 글자를 쓴다. 앱이 가진 글자는 mobile/test/my_body_tab_test.dart가 같은 JSP 파일과 견준다)
@@ -384,6 +473,75 @@ class BodyScreensTest {
         assertThat(radios.keySet()).containsExactlyElementsOf(choices.keySet());
         choices.forEach((name , list) -> assertThat(radios.get(name)).as("고르는 칸 " + name)
                 .containsExactlyElementsOf(list.stream().map(choice -> choice.get("value") + " " + choice.get("label")).toList()));
+
+        // 4. 체성분 칸 (JM-147): 그래프의 이름표(이름, 가장 최근 값, 견준 문구), 점의 자리와 날짜와 값, 가로축의 양 끝, 목록의 줄마다 보이는 글자
+        // 앱이 받은 값으로 만드는 글자(목록 줄의 머리와 값)는 앱과 같은 모양으로 만들어 견준다
+        List<String> captions = new ArrayList<>();
+        Matcher caption = Pattern.compile("<figcaption>([\\s\\S]*?)</figcaption>").matcher(html);
+        while(caption.find()){
+            captions.add(plain(caption.group(1)));
+        }
+        List<String> dots = new ArrayList<>();
+        Matcher dot = Pattern.compile("<span class=\"comp-dot\" style=\"left: ([0-9.]+)%; top: ([0-9.]+)%\" title=\"([^\"]*)\">").matcher(html);
+        while(dot.find()){
+            dots.add(Double.parseDouble(dot.group(1)) + " " + Double.parseDouble(dot.group(2)) + " " + dot.group(3));
+        }
+        List<String> appCaptions = new ArrayList<>();
+        List<String> appDots = new ArrayList<>();
+        if(json.read("$.compChart") != null){
+            List<Map<String,Object>> series = json.read("$.compChart.series");
+            for(int i = 0; i < series.size(); i++){
+                appCaptions.add(series.get(i).get("name") + " " + series.get(i).get("latest") + " " + series.get(i).get("change"));
+                for(Map<String,Object> one : json.<List<Map<String,Object>>>read("$.compChart.series[" + i + "].dots")){
+                    appDots.add(((Number) one.get("x")).doubleValue() + " " + ((Number) one.get("y")).doubleValue() + " " + one.get("label"));
+                }
+            }
+            assertThat(plain(between(html , "<p class=\"comp-axis\">" , "</p>"))).as("그래프의 가로축")
+                    .isEqualTo(json.read("$.compChart.firstDay") + " " + json.read("$.compChart.lastDay"));
+        }
+        else{
+            assertThat(html).doesNotContain("class=\"comp-charts\"");
+        }
+        assertThat(captions).as("그래프의 이름표").containsExactlyElementsOf(appCaptions);
+        assertThat(dots).as("그래프의 점").containsExactlyElementsOf(appDots);
+
+        List<String> rows = new ArrayList<>();
+        List<String> rowIds = new ArrayList<>();
+        if(html.contains("<ul class=\"comp-rows\">")){
+            Matcher li = Pattern.compile("<li>\\s*<a href=\"/me/body/compositions/(\\d+)\">([\\s\\S]*?)</a>\\s*</li>")
+                    .matcher(between(html , "<ul class=\"comp-rows\">" , "</ul>"));
+            while(li.find()){
+                rowIds.add(li.group(1));
+                rows.add(plain(li.group(2)));
+            }
+        }
+        List<String> appRows = new ArrayList<>();
+        List<String> appRowIds = new ArrayList<>();
+        for(Map<String,Object> row : json.<List<Map<String,Object>>>read("$.comps")){
+            appRowIds.add(String.valueOf(row.get("id")));
+            appRows.add(rowText(row));
+        }
+        assertThat(rowIds).as("목록 줄의 측정 번호").containsExactlyElementsOf(appRowIds);
+        assertThat(rows).as("목록 줄의 글자").containsExactlyElementsOf(appRows);
+    }
+
+    // 목록 한 줄의 보이는 글자 (앱이 그리는 차례: 날짜, 시각, 기종, 넣은 방법, 확인 / 체중, 골격근량, 체지방률. 비운 값은 "-")
+    private static String rowText(Map<String,Object> row){
+        StringBuilder text = new StringBuilder((String) row.get("day"));
+        if(row.get("time") != null){
+            text.append(' ').append(row.get("time"));
+        }
+        if(row.get("device") != null){
+            text.append(' ').append(row.get("device"));
+        }
+        text.append(' ').append(row.get("source"));
+        if(Boolean.TRUE.equals(row.get("flagged"))){
+            text.append(" 확인");
+        }
+        text.append(" 체중 ").append(row.get("weight") == null ? "-" : row.get("weight") + " kg");
+        text.append(", 골격근량 ").append(row.get("muscle") == null ? "-" : row.get("muscle") + " kg");
+        text.append(", 체지방률 ").append(row.get("fatPct") == null ? "-" : row.get("fatPct") + "%");
+        return text.toString();
     }
 
     // 앱 API의 몸 탭 (머리글의 로그인 값)
