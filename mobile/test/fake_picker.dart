@@ -13,14 +13,17 @@ class FakePicker extends PhotoPicker {
   Completer<PickedPhoto?>? hold;
   // 어디서 가져오라고 했는지 (부른 순서)
   final List<PhotoSource> asked = [];
+  // 결과지 사진으로 고르라고 했는지 (부른 순서, JM-149)
+  final List<bool> askedForSheet = [];
   // 앱이 닫히기 전에 고른 사진 (recoverLost가 한 번 돌려주고 지운다, JM-130 검토)
   PickedPhoto? lost;
   // recoverLost를 부른 횟수
   int recoverAsked = 0;
 
   @override
-  Future<PickedPhoto?> pick(PhotoSource source) async {
+  Future<PickedPhoto?> pick(PhotoSource source, {bool forSheet = false}) async {
     asked.add(source);
+    askedForSheet.add(forSheet);
     final failure = error;
     if (failure != null) {
       error = null;

@@ -517,6 +517,7 @@ class CommentInputField extends StatelessWidget {
     this.autofill,
     this.latinOnly = false,
     this.flagged = false,
+    this.rowValue = false,
   });
 
   final TextEditingController controller;
@@ -540,6 +541,8 @@ class CommentInputField extends StatelessWidget {
   final bool latinOnly;
   // 맞춰 보기에 걸린 체성분 칸 (JM-147, 웹의 .comp-field.comp-flag input: 노란 테두리와 노란 바탕)
   final bool flagged;
+  // 결과지 확인 화면의 숫자 칸 (JM-149, 웹의 .comp-row input: 글자를 오른쪽에 붙이고 굵게 600)
+  final bool rowValue;
 
   @override
   Widget build(BuildContext context) {
@@ -597,7 +600,12 @@ class CommentInputField extends StatelessWidget {
         onTapOutside: number || decimal || wholeNumber
             ? (_) => FocusManager.instance.primaryFocus?.unfocus()
             : null,
-        style: const TextStyle(fontSize: 16, color: AppColors.text),
+        style: TextStyle(
+          fontSize: 16,
+          color: AppColors.text,
+          fontWeight: rowValue ? FontWeight.w600 : null,
+        ),
+        textAlign: rowValue ? TextAlign.end : TextAlign.start,
         textAlignVertical: TextAlignVertical.center,
         decoration: InputDecoration(
           hintText: hint ?? (placeholder ? label : null),
