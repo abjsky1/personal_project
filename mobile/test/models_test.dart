@@ -456,4 +456,80 @@ void main() {
     expect(feedback.asMember, isTrue);
     expect(feedback.toJson(), {'title': '제목', 'content': '내용'});
   });
+
+  test('체성분 (JM-147): 몸의 측정 줄과 그래프, 측정 하나의 칸과 맞춰 본 결과', () {
+    final body = MyBody.fromJson(
+      myBodyJson(
+        hasComps: true,
+        compHint: null,
+        compNotice: '체성분 측정을 저장했어요.',
+        comps: [
+          compRowJson(flagged: true),
+          compRowJson(id: 139, time: null, weight: null, device: null),
+        ],
+        compChart: compChartJson(),
+      ),
+    );
+    expect(body.compNotice, '체성분 측정을 저장했어요.');
+    expect(body.comps.map((row) => row.id), [140, 139]);
+    final row = body.comps.first;
+    expect(
+      [row.day, row.time, row.weight, row.muscle, row.fatPct, row.device],
+      ['11월 9일', '07:30', '70.6', '30.4', '21.8', 'InBody270S'],
+    );
+    expect(row.source, '직접 입력');
+    expect(row.flagged, isTrue);
+    // 비운 값은 null (화면은 "-")
+    final blank = body.comps.last;
+    expect([blank.time, blank.weight, blank.device], [null, null, null]);
+    expect(blank.flagged, isFalse);
+    final chart = body.compChart!;
+    expect([chart.firstDay, chart.lastDay], ['10월 12일', '11월 9일']);
+    final series = chart.series.single;
+    expect(
+      [series.name, series.latest, series.change],
+      ['체중', '70.6 kg', '10월 12일보다 -0.8 kg'],
+    );
+    expect(series.dots.map((dot) => [dot.x, dot.y, dot.label]), [
+      [4.0, 14.0, '10월 12일 71.4 kg'],
+      [96.0, 86.0, '11월 9일 70.6 kg'],
+    ]);
+    // 서버는 정수로 보이는 점의 자리를 정수로 보낼 수도 있다 (JSON의 4와 4.0은 같은 수)
+    final whole = compChartJson();
+    (whole['series'] as List).first['dots'] = [
+      {'x': 4, 'y': 50, 'label': '10월 12일 71.4 kg'},
+    ];
+    expect(CompChart.fromJson(whole).series.single.dots.single.x, 4.0);
+    // 측정이 없는 몸: 빈 목록, 그래프와 알림은 null
+    final empty = MyBody.fromJson(myBodyJson());
+    expect(empty.comps, isEmpty);
+    expect(empty.compChart, isNull);
+    expect(empty.compNotice, isNull);
+
+    final detail = CompDetail.fromJson(
+      compDetailJson(
+        form: const {'measuredDate': '2026-11-23', 'weightKg': '69.8'},
+        check: {
+          'computed': {'bodyFatPct': '20.9', 'bmi': '22.8'},
+          'mismatches': [
+            {
+              'no': 1,
+              'message': '어긋난 문구',
+              'fields': ['weightKg', 'bodyFatKg'],
+            },
+          ],
+        },
+      ),
+    );
+    expect(detail.id, 140);
+    expect(detail.form.keys, compFormFields);
+    expect(detail.form['weightKg'], '69.8');
+    expect(detail.form['measuredTime'], isNull);
+    expect(detail.check.computed, {'bodyFatPct': '20.9', 'bmi': '22.8'});
+    expect(detail.check.mismatches.single.message, '어긋난 문구');
+    // 어긋난 검사가 가리키는 칸만 노랗게
+    expect(detail.check.flagged('weightKg'), isTrue);
+    expect(detail.check.flagged('bodyFatKg'), isTrue);
+    expect(detail.check.flagged('skeletalMuscleKg'), isFalse);
+  });
 }

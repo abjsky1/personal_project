@@ -30,6 +30,9 @@ import backend.body.model.vo.Kdri2025;
 // yearFrom, yearTo: 출생 연도 칸의 범위 / adultAge: 권장량이 나오는 나이 (19)
 // choices: 고르는 칸의 값과 이름 (웹 화면처럼 서버의 목록 그대로)
 // notice: 저장과 지우기의 결과 문구 ("몸 정보를 저장했어요." 등, 웹 화면 맨 위의 알림과 같다). 열기만 했으면 null
+// 체성분 (JM-147, 웹 몸 화면의 체성분 칸과 같은 값):
+// comps: 측정 목록 (최근부터, 웹의 목록 한 줄과 같은 CompRow) / compChart: 변화 그래프 (측정이 둘보다 적거나 값이 둘 이상인 그래프가 없으면 null)
+// compNotice: 체성분 넣기, 고치기, 지우기의 결과 문구 ("체성분 측정을 저장했어요." 등, 웹 체성분 칸의 알림과 같다). 아니면 null
 public record AppBodyPage(
         Target target ,
         String nextHint ,
@@ -43,7 +46,10 @@ public record AppBodyPage(
         int yearTo ,
         int adultAge ,
         Choices choices ,
-        String notice) {
+        String notice ,
+        List<CompRow> comps ,
+        Chart compChart ,
+        String compNotice) {
 
     // "2026년 12월 10일" (몸 정보에 동의한 날. 웹 BodyController의 CONSENTED와 같다)
     private static final DateTimeFormatter CONSENTED = DateTimeFormatter.ofPattern("yyyy년 M월 d일").withZone(ZoneId.of("Asia/Seoul"));
@@ -75,12 +81,26 @@ public record AppBodyPage(
     public record Choices(List<Choice> sex , List<Choice> workStyle , List<Choice> exerciseBand , List<Choice> strengthTraining , List<Choice> goal) {
     }
 
+    // 체성분 변화 그래프 (웹의 CompChart와 같은 값. 점의 자리는 글자 대신 숫자로 보내고, 선은 앱이 점을 차례대로 이어 그린다)
+    // firstDay, lastDay: 가로축 양 끝의 날 / series: 체중, 골격근량, 체지방률 가운데 값이 둘 이상인 것
+    public record Chart(String firstDay , String lastDay , List<Series> series) {
+    }
+
+    // name: 이름 / latest: 가장 최근 값 ("68.0 kg") / change: 첫 점과 견준 문구 ("12월 1일보다 -2.1 kg") / dots: 점 (왼쪽이 오래된 측정)
+    public record Series(String name , String latest , String change , List<Dot> dots) {
+    }
+
+    // x, y: 그래프 상자 안의 자리 (%, 왼쪽 위가 0) / label: 날짜와 값 ("12월 5일 68.0 kg". 웹은 점에 마우스를 올리면 보인다)
+    public record Dot(double x , double y , String label) {
+    }
+
     // 웹 BodyController.addPage와 같은 값으로 만든다
     // page: 몸 정보와 측정 / basis: 권장량에 넣은 몸의 값 / myTarget: 권장량과 안내 / compTarget: 체성분 기준 (없으면 null)
     // hasCompBase: 기초대사량이나 제지방량을 구할 수 있는 측정이 있는지 (웹의 hasCompBase, BodyService.latestForTarget이 null이 아닌지)
-    // thisYear: 출생 연도 칸의 범위를 정할 올해 (한국 날짜) / notice: 결과 문구 (없으면 null)
+    // thisYear: 출생 연도 칸의 범위를 정할 올해 (한국 날짜. 측정의 날짜에 해를 붙일지도 고른다) / notice: 결과 문구 (없으면 null)
+    // compNotice: 체성분의 결과 문구 (없으면 null)
     public static AppBodyPage of(BodyPage page , BodyBasis basis , MyTarget myTarget , CompTarget compTarget , boolean hasCompBase , int thisYear ,
-            String notice){
+            String notice , String compNotice){
         BodyForm form = BodyForm.from(page.body().map(MemberBody::values).orElse(null));
         String consentedOn = page.body().map(body -> CONSENTED.format(body.getConsentedAt())).orElse(null);
         return new AppBodyPage(
@@ -102,7 +122,26 @@ public record AppBodyPage(
                         Arrays.stream(ExerciseBand.values()).map(band -> new Choice(band.name() , band.getLabel())).toList() ,
                         STRENGTH ,
                         Arrays.stream(Goal.values()).map(goal -> new Choice(goal.name() , goal.getLabel())).toList()) ,
-                notice);
+                notice ,
+                page.comps().stream().map(comp -> CompRow.of(comp , thisYear)).toList() ,
+                chartOf(CompChart.of(page.comps() , thisYear)) ,
+                compNotice);
+    }
+
+    // 웹의 그래프 값을 앱의 모양으로 (점의 자리 "12.5"를 숫자 12.5로. 웹이 SVG에 쓰는 선의 글자는 보내지 않는다)
+    private static Chart chartOf(CompChart chart){
+        if(chart == null){
+            return null;
+        }
+        List<Series> series = new ArrayList<>();
+        for(CompChart.Series one : chart.series()){
+            List<Dot> dots = new ArrayList<>();
+            for(CompChart.Dot dot : one.dots()){
+                dots.add(new Dot(Double.parseDouble(dot.x()) , Double.parseDouble(dot.y()) , dot.label()));
+            }
+            series.add(new Series(one.name() , one.latest() , one.change() , dots));
+        }
+        return new Chart(chart.firstDay() , chart.lastDay() , series);
     }
 
     // 하루 권장량 상자의 문장 (my-body.jsp의 body-target과 같은 글자. 숫자는 EL처럼 그대로, 칼로리 안의 숫자만 쉼표를 찍는다)

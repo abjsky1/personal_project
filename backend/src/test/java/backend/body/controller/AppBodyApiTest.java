@@ -108,10 +108,12 @@ class AppBodyApiTest {
         // 칸 이름이 바뀌면 앱도 바꿔야 해서 이름을 본다
         Map<String,Object> root = json.read("$");
         assertThat(root).containsOnlyKeys("target" , "nextHint" , "form" , "hasBody" , "consentedOn" , "weightCompHint" , "hasComps" , "compHint" ,
-                "yearFrom" , "yearTo" , "adultAge" , "choices" , "notice");
+                "yearFrom" , "yearTo" , "adultAge" , "choices" , "notice" , "comps" , "compChart" , "compNotice");
         assertThat(root).containsEntry("target" , null).containsEntry("nextHint" , "몸 정보를 넣으면 하루 권장량과 견줘 볼 수 있어요.")
                 .containsEntry("hasBody" , false).containsEntry("consentedOn" , null).containsEntry("weightCompHint" , null)
                 .containsEntry("hasComps" , false).containsEntry("compHint" , "아직 넣은 측정이 없어요.").containsEntry("notice" , null)
+                // 체성분 (JM-147): 측정이 없으면 빈 목록, 그래프 없음, 결과 문구 없음
+                .containsEntry("comps" , List.of()).containsEntry("compChart" , null).containsEntry("compNotice" , null)
                 // 출생 연도 칸은 만 14세부터 120년 전까지, 권장량은 19세부터 (웹 화면의 안내와 같은 숫자)
                 .containsEntry("yearFrom" , thisYear - 120).containsEntry("yearTo" , thisYear - 14).containsEntry("adultAge" , 19);
         Map<String,Object> form = json.read("$.form");

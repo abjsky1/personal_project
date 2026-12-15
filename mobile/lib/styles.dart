@@ -73,6 +73,14 @@ class AppColors {
   static const Color navEnd = Color(0xFFCCCCCC);
   // 몸의 권장량 상자에서 칼로리 옆의 목표 알약 바탕 (웹의 .body-goal, JM-144. 글자는 realText)
   static const Color goalBack = Color(0xFFE3EFE4);
+  // 체성분 (JM-147): 맞춰 보기에 걸린 칸의 테두리와 바탕, 어긋난 검사 상자의 왼쪽 띠 (웹의 .comp-field.comp-flag input, .comp-mismatch)
+  static const Color flagLine = Color(0xFFD4A017);
+  static const Color flagBack = Color(0xFFFFF8DB);
+  // "확인" 꼬리표의 바탕과 글자 (웹의 .comp-flag-tag)
+  static const Color flagTagBack = Color(0xFFFFF3C4);
+  static const Color flagTagText = Color(0xFF7A5B00);
+  // 체성분 목록 한 줄의 값 (웹의 .comp-row-values)
+  static const Color compValues = Color(0xFF444444);
 }
 
 // 숫자마다 폭이 같은 글꼴 모양 (웹의 font-variant-numeric: tabular-nums)

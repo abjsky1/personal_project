@@ -8,7 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:jjikmuk/api_client.dart';
 import 'package:jjikmuk/comment_forms.dart';
 import 'package:jjikmuk/formats.dart';
-import 'package:jjikmuk/common_widgets.dart';
+import 'package:jjikmuk/comp_form_page.dart';
 import 'package:jjikmuk/liked_posts.dart';
 import 'package:jjikmuk/login_session.dart';
 import 'package:jjikmuk/models.dart';
@@ -104,6 +104,15 @@ void main() {
     );
   }
 
+  // 체성분 변화 그래프 묶음 (화면 읽기에 알리는 이름으로 찾는다. 그래프의 CustomPaint는 몸 정보의 칸과 단추도 써서 그것으로는 찾을 수 없다)
+  Finder compCharts() {
+    return find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          widget.properties.label == '체성분 변화 (최근 측정 8번까지)',
+    );
+  }
+
   // 여러 조각으로 된 글 (칼로리 줄, 체성분 안내와 링크)
   Finder shownRich(String text, {bool whole = true}) {
     return find.byWidgetPredicate((widget) {
@@ -157,6 +166,28 @@ void main() {
   // 마이페이지의 탭 상태 (지금 고른 탭과 옆으로 넘기는 정도)
   TabController tabsOf(WidgetTester tester) {
     return DefaultTabController.of(tester.element(find.byType(TabBarView)));
+  }
+
+  // 마이페이지의 탭 화면(TabBarView 안의 PageView)이 움직일 때마다 그 자리를 적는다 (JM-147 PR 전 검토)
+  // 몸 탭의 목록만 움직여야 하는 곳에서 비어 있어야 한다 (탭 화면이 잠깐 끌려갔다 돌아와도 적힌다)
+  // 체성분 화면이 위에 덮여 있을 때도 부르므로 가려진 마이페이지에서도 찾는다 (skipOffstage)
+  List<double> watchTabPages(WidgetTester tester) {
+    final moves = <double>[];
+    final position = tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(TabBarView, skipOffstage: false),
+                matching: find.byType(Scrollable, skipOffstage: false),
+                skipOffstage: false,
+              )
+              .first,
+        )
+        .position;
+    void record() => moves.add(position.pixels);
+    position.addListener(record);
+    addTearDown(() => position.removeListener(record));
+    return moves;
   }
 
   // 보통 휴대폰 크기(400 x 800)로 몸 탭을 열고 [저장]이 보이게 내린다 (맨 위의 상자와 알림은 화면 밖)
@@ -378,7 +409,7 @@ void main() {
         expect(find.byType(CheckboxListTile), findsOneWidget);
         // 지우기 칸이 없다 (웹과 같다)
         expect(shownText('몸 정보 지우기'), findsNothing);
-        expect(find.byType(OutlinedButton), findsNothing);
+        expect(find.widgetWithText(OutlinedButton, '몸 정보 지우기'), findsNothing);
       },
     );
 
@@ -421,14 +452,22 @@ void main() {
           '12월 11일 측정의 기초대사량 1,580 kcal(결과지의 값)에 활동(저활동적)의 PAL 1.5를 곱했어요. 감량으로 474 kcal를 줄였어요. 근육이 많으면 높게, 체지방이 많으면 낮게 나와요. 위의 권장량이 기준이고, 이 값은 내 체성분으로 본 참고 값이에요.',
           '권장량에는 더 최근인 12월 11일 체성분 측정의 체중(69.0 kg)을 넣고 있어요. 몸무게를 새로 넣어 저장하면 그 값을 써요.',
           '2026년 12월 10일에 몸 정보에 동의했어요.',
-          '넣은 몸 정보를 모두 바로 지워요. 동의를 거두는 것과 같아요. 올린 글과 내 기록은 그대로 남아요. 체성분 측정은 따로 동의했으니 웹의 마이페이지에서 따로 지워요.',
+          '넣은 몸 정보를 모두 바로 지워요. 동의를 거두는 것과 같아요. 올린 글과 내 기록은 그대로 남아요. 체성분 측정은 따로 동의했으니 위의 "체성분 모두 지우기"로 따로 지워요.',
         ]) {
           expect(shownText(text), findsOneWidget, reason: text);
         }
         expect(shownRich('체성분 기준 하루 1,896 kcal'), findsOneWidget);
-        // 권장량이 있으니 "아직 권장량이 없어요"가 없고, 다 넣어 다음 안내도 없다
+        // 권장량이 있으니 "아직 권장량이 없어요"가 없고, 다 넣어 다음 안내도 없다 (체성분 칸의 안내는 늘 있다)
         expect(shownText('아직 권장량이 없어요'), findsNothing);
-        expect(shownContaining('넣으면'), findsNothing);
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Text &&
+                plain(widget.data).contains('넣으면') &&
+                !plain(widget.data).startsWith('인바디 같은 체성분'),
+          ),
+          findsNothing,
+        );
         // 상자의 차례: 칼로리, 두 줄, 구한 법, 목표의 문구, 체성분 기준 줄, 건강한 성인의 기준
         final order = [
           shownRich('하루 2,000 kcal', whole: false),
@@ -507,11 +546,18 @@ void main() {
         await tester.pump();
         expect(shownText('저장하는 중…'), findsOneWidget);
         expect(shownText('몸 정보를 저장했어요.'), findsNothing);
-        // 저장하는 동안 지우기 단추도 막는다
-        expect(
-          tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
-          isNull,
-        );
+        // 저장하는 동안 지우기 단추와 체성분의 [직접 입력]도 막는다
+        for (final text in ['몸 정보 지우기', '직접 입력']) {
+          expect(
+            tester
+                .widget<OutlinedButton>(
+                  find.widgetWithText(OutlinedButton, text),
+                )
+                .onPressed,
+            isNull,
+            reason: text,
+          );
+        }
         held.complete(
           jsonResponse(
             myBodyJson(
@@ -770,7 +816,7 @@ void main() {
       expect(textOf(tester, '몸무게 (kg)'), isEmpty);
       expect(picked(tester), [null, null, null, null, null]);
       expect(find.byType(CheckboxListTile), findsOneWidget);
-      expect(find.byType(OutlinedButton), findsNothing);
+      expect(find.widgetWithText(OutlinedButton, '몸 정보 지우기'), findsNothing);
     });
 
     testWidgets(
@@ -862,30 +908,101 @@ void main() {
       expect(textOf(tester, '출생 연도'), '199');
     });
 
-    testWidgets('체성분은 아직 웹에서: 링크는 앱 안의 브라우저로 웹의 몸 탭을 연다', (tester) async {
-      final opened = <Uri>[];
-      final original = openWebPage;
-      openWebPage = (uri) async {
-        opened.add(uri);
-        return true;
-      };
-      addTearDown(() => openWebPage = original);
-      final (:server, :api) = loggedIn();
-      server.answerJson(bodyKey, myBodyJson());
-      await showBodyTab(tester, api);
+    testWidgets(
+      '결과지 사진으로 넣기는 아직 웹에서 (JM-147): 앱 안의 브라우저로 웹의 결과지 사진 화면을 열고, 앱으로 돌아오면 한 번 다시 받는다',
+      (tester) async {
+        final opened = <Uri>[];
+        final original = openWebPage;
+        openWebPage = (uri) async {
+          opened.add(uri);
+          return true;
+        };
+        addTearDown(() => openWebPage = original);
+        final (:server, :api) = loggedIn();
+        server.answerJson(bodyKey, myBodyJson());
+        await showBodyTab(tester, api);
 
-      expect(
-        shownRich('인바디 같은 체성분 결과지의 값은 아직 웹의 마이페이지에서 넣고 고쳐요. 웹에서 열기'),
-        findsOneWidget,
-      );
-      // 그 아래 서버가 고른 안내 (측정이 없는 회원)
-      expect(shownText('아직 넣은 측정이 없어요.'), findsOneWidget);
-      await tester.ensureVisible(shownRich('웹에서 열기', whole: false));
-      await tester.pumpAndSettle();
-      await tester.tapOnText(find.textRange.ofSubstring(keepWords('웹에서 열기')));
-      await tester.pumpAndSettle();
-      expect(opened, [Uri.parse('https://test/me/body')]);
-    });
+        // 측정이 없는 회원: 안내, 두 단추, 서버가 고른 안내. 그래프와 목록, 모두 지우기는 없다
+        expect(
+          shownText(
+            '인바디 같은 체성분 결과지의 값을 넣으면 변화를 보고, 체성분 기준 하루 칼로리를 함께 볼 수 있어요. 나만 봐요. 결과지 사진으로 넣을 때만 회원번호를 가린 사진을 AI가 읽어요.',
+          ),
+          findsOneWidget,
+        );
+        expect(shownText('아직 넣은 측정이 없어요.'), findsOneWidget);
+        expect(find.widgetWithText(OutlinedButton, '직접 입력'), findsOneWidget);
+        expect(shownText('체성분 모두 지우기'), findsNothing);
+        // 그래프가 없다 (PR 전 검토: 전에는 CustomPaint가 있는지 봐서 몸 정보의 칸 때문에 늘 통과했고,
+        // 그래프의 이름 줄은 여러 조각의 글이라 shownContaining으로는 찾지 못했다)
+        expect(compCharts(), findsNothing);
+        expect(shownRich('체중 ', whole: false), findsNothing);
+        final reads = server.received.where((key) => key == bodyKey).length;
+
+        await tapShown(
+          tester,
+          find.widgetWithText(FilledButton, '결과지 사진으로 넣기'),
+        );
+        expect(opened, [Uri.parse('https://test/me/body/compositions/photo')]);
+
+        // 앱 안의 브라우저를 닫고 돌아오면 한 번 다시 받는다 (웹에서 넣은 측정이 보이게)
+        server.answerJson(
+          bodyKey,
+          myBodyJson(
+            hasComps: true,
+            compHint: null,
+            comps: [compRowJson(source: '결과지 사진')],
+          ),
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          server.received.where((key) => key == bodyKey).length,
+          reads + 1,
+        );
+        expect(shownRich('11월 9일 07:30 InBody270S 결과지 사진'), findsOneWidget);
+        // 그 뒤로 앞에 와도 더 받지 않는다 (웹 화면을 열었을 때만)
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          server.received.where((key) => key == bodyKey).length,
+          reads + 1,
+        );
+
+        // 열지 못했다는 답이어도 돌아오면 한 번 다시 받는다 (PR 전 검토: 아이폰의 사파리 보기는 첫 화면을 받지 못해도 열린 채로 남아
+        // 그 안에서 다시 불러 저장할 수 있는데, 답은 false다). 알림은 띄운다
+        openWebPage = (uri) async {
+          opened.add(uri);
+          return false;
+        };
+        await tapShown(
+          tester,
+          find.widgetWithText(FilledButton, '결과지 사진으로 넣기'),
+        );
+        expect(opened, hasLength(2));
+        expect(find.text('웹 화면을 열지 못했어요.'), findsOneWidget);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          server.received.where((key) => key == bodyKey).length,
+          reads + 2,
+        );
+      },
+    );
 
     // ---- JM-144 PR 전 검토에서 더한 것 ----
 
@@ -1257,7 +1374,8 @@ void main() {
       // 탭 화면은 넘어가지 않는다 (몸 탭의 목록만 맨 위의 알림 쪽으로 움직인다)
       expect(tabsOf(tester).index, 3);
       expect(
-        shownText('체성분과 계정 설정은 아직 웹의 마이페이지에서 할 수 있어요.').hitTestable(),
+        shownText('계정 설정과 체성분의 결과지 사진으로 넣기는 아직 웹의 마이페이지에서 할 수 있어요.')
+            .hitTestable(),
         findsOneWidget,
       );
 
@@ -1375,6 +1493,558 @@ void main() {
       },
     );
 
+    // ---- JM-147 체성분 ----
+
+    const compsKey = 'POST /api/me/body/compositions';
+    const deleteAllKey = 'POST /api/me/body/compositions/delete-all';
+
+    testWidgets(
+      '체성분 목록과 그래프 (JM-147): 받은 줄과 그래프를 그대로 그리고, 점은 받은 % 자리, 점을 누르면 날짜와 값',
+      (tester) async {
+        final (:server, :api) = loggedIn();
+        server.answerJson(
+          bodyKey,
+          myBodyJson(
+            hasComps: true,
+            compHint: '제지방량이나 기초대사량(또는 체중과 체지방률)을 넣으면 체성분 기준 하루 칼로리가 나와요.',
+            comps: [
+              compRowJson(flagged: true),
+              compRowJson(
+                id: 139,
+                day: '2025년 10월 12일',
+                time: null,
+                weight: null,
+                muscle: '30.2',
+                fatPct: null,
+                device: null,
+                source: '지난 측정',
+              ),
+            ],
+            compChart: compChartJson(
+              series: [
+                {
+                  'name': '체중',
+                  'latest': '70.6 kg',
+                  'change': '10월 12일보다 -0.8 kg',
+                  'dots': [
+                    {'x': 4.0, 'y': 14.0, 'label': '10월 12일 71.4 kg'},
+                    {'x': 96.0, 'y': 86.0, 'label': '11월 9일 70.6 kg'},
+                  ],
+                },
+                {
+                  'name': '골격근량',
+                  'latest': '30.4 kg',
+                  'change': '10월 12일보다 +0.2 kg',
+                  'dots': [
+                    {'x': 4.0, 'y': 86.0, 'label': '10월 12일 30.2 kg'},
+                    {'x': 96.0, 'y': 14.0, 'label': '11월 9일 30.4 kg'},
+                  ],
+                },
+              ],
+            ),
+          ),
+        );
+        await showBodyTab(tester, api);
+
+        // 그래프: 이름, 가장 최근 값, 첫 점과의 차이 (웹의 figcaption과 같은 차례)
+        // 그래프 묶음은 측정이 없을 때 "없다"를 보는 찾기와 같은 찾기로 찾는다 (그 찾기가 그래프를 찾는다는 대조.
+        // 이름 줄은 바로 아래의 shownRich가 찾는다: 측정이 없을 때 보는 shownRich('체중 ', whole: false)는 이 줄과 측정 줄을 모두 찾는다)
+        expect(compCharts(), findsOneWidget);
+        expect(shownRich('체중 70.6 kg 10월 12일보다 -0.8 kg'), findsOneWidget);
+        expect(shownRich('골격근량 30.4 kg 10월 12일보다 +0.2 kg'), findsOneWidget);
+        expect(shownText('10월 12일'), findsOneWidget);
+        expect(shownText('11월 9일'), findsOneWidget);
+        // 점은 그래프 상자 안의 % 자리 (가운데가 그 자리. 누를 자리 24의 가운데)
+        final plot = find.ancestor(
+          of: find.byTooltip('10월 12일 71.4 kg'),
+          matching: find.byType(Stack),
+        );
+        final box = tester.getRect(plot.first);
+        final first = tester.getCenter(find.byTooltip('10월 12일 71.4 kg'));
+        final last = tester.getCenter(find.byTooltip('11월 9일 70.6 kg'));
+        expect(first.dx - box.left, closeTo(box.width * 0.04, 0.01));
+        expect(first.dy - box.top, closeTo(box.height * 0.14, 0.01));
+        expect(last.dx - box.left, closeTo(box.width * 0.96, 0.01));
+        expect(last.dy - box.top, closeTo(box.height * 0.86, 0.01));
+        // 그래프 상자는 웹의 .comp-plot처럼 높이 56 (아래 선 1을 빼면 55)
+        expect(box.height, 55);
+        // 점을 누르면 날짜와 값이 뜬다 (웹은 마우스를 올리면)
+        await tester.tap(find.byTooltip('11월 9일 70.6 kg'));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('11월 9일 70.6 kg'), findsOneWidget);
+        await tester.pumpAndSettle(const Duration(seconds: 2));
+
+        // 목록: 날과 시각, 기종, 넣은 방법, 걸린 채 저장했으면 "확인". 그 아래 세 값 (비웠으면 "-")
+        expect(
+          shownRich('11월 9일 07:30 InBody270S 직접 입력 \uFFFC'),
+          findsOneWidget,
+        );
+        expect(
+          shownText('체중 70.6 kg, 골격근량 30.4 kg, 체지방률 21.8%'),
+          findsOneWidget,
+        );
+        expect(shownRich('2025년 10월 12일 지난 측정'), findsOneWidget);
+        expect(shownText('체중 -, 골격근량 30.2 kg, 체지방률 -'), findsOneWidget);
+        expect(find.byType(CompFlagTag), findsOneWidget);
+        // 목록 아래에 서버가 고른 안내, 그 아래 모두 지우기 (측정 수를 적는다)
+        expect(
+          shownText('제지방량이나 기초대사량(또는 체중과 체지방률)을 넣으면 체성분 기준 하루 칼로리가 나와요.'),
+          findsOneWidget,
+        );
+        expect(
+          shownText('체성분 측정 2개를 모두 지울게요 (동의를 거두는 것과 같아요)'),
+          findsOneWidget,
+        );
+        // 웹과 같은 차례: 안내, 두 단추, 그래프, 목록, 목록 아래 안내, 모두 지우기
+        final order = [
+          shownContaining('인바디 같은 체성분 결과지의 값을 넣으면'),
+          find.widgetWithText(FilledButton, '결과지 사진으로 넣기'),
+          shownRich('체중 70.6 kg 10월 12일보다 -0.8 kg'),
+          shownText('10월 12일'),
+          shownRich('11월 9일 07:30 InBody270S 직접 입력 \uFFFC'),
+          shownRich('2025년 10월 12일 지난 측정'),
+          shownContaining('제지방량이나 기초대사량'),
+          shownContaining('체성분 측정 2개를'),
+          find.widgetWithText(OutlinedButton, '체성분 모두 지우기'),
+        ];
+        for (var i = 1; i < order.length; i++) {
+          expect(
+            topOf(tester, order[i]),
+            greaterThan(topOf(tester, order[i - 1])),
+            reason: '$i',
+          );
+        }
+      },
+    );
+
+    testWidgets(
+      '[직접 입력] (JM-147): 체성분 화면에서 저장하고 돌아오면 받은 몸으로 목록과 체성분의 알림. 몸 정보 칸에 쓰던 것은 그대로',
+      (tester) async {
+        final (:server, :api) = loggedIn();
+        server.answerJson(bodyKey, savedBodyJson());
+        await showBodyTab(tester, api);
+        // 몸 정보 칸에 쓰던 것 (저장하지 않았다)
+        await tester.enterText(field('키 (cm)'), '175');
+
+        await tapShown(tester, find.widgetWithText(OutlinedButton, '직접 입력'));
+        expect(find.byType(CompFormPage), findsOneWidget);
+        expect(find.text('체성분 직접 입력'), findsOneWidget);
+        // 측정이 없는 회원이라 동의 칸이 있다
+        expect(
+          find.descendant(
+            of: find.byType(CompFormPage),
+            matching: find.byType(CheckboxListTile),
+          ),
+          findsOneWidget,
+        );
+
+        server.answerJson(
+          compsKey,
+          myBodyJson(
+            target: bodyTargetJson(),
+            nextHint: null,
+            form: savedForm,
+            hasBody: true,
+            consentedOn: '2026년 12월 10일',
+            hasComps: true,
+            compHint: null,
+            comps: [
+              compRowJson(time: null, device: null, muscle: null, fatPct: null),
+            ],
+            compNotice: '체성분 측정을 저장했어요.',
+          ),
+        );
+        await tester.enterText(
+          find.descendant(
+            of: find.byWidgetPredicate(
+              (widget) =>
+                  widget is CommentInputField && widget.label == '체중 (kg)',
+            ),
+            matching: find.byType(TextField),
+          ),
+          '70.6',
+        );
+        await tapShown(
+          tester,
+          find.descendant(
+            of: find.byType(CompFormPage),
+            matching: find.byType(CheckboxListTile),
+          ),
+        );
+        await tapShown(tester, find.widgetWithText(FilledButton, '저장'));
+
+        // 체성분 화면을 닫고 몸 탭으로 돌아왔다
+        expect(find.byType(CompFormPage), findsNothing);
+        final sent = lastRequest(server, compsKey);
+        expect(sent.headers['authorization'], 'Bearer $token');
+        final json = jsonDecode(sent.body) as Map<String, dynamic>;
+        expect(json['weightKg'], '70.6');
+        expect(json['consent'], isTrue);
+        expect(json['accept'], isFalse);
+        // 체성분 칸 맨 위의 알림과 새 줄
+        expect(shownText('체성분 측정을 저장했어요.'), findsOneWidget);
+        expect(shownRich('11월 9일 직접 입력'), findsOneWidget);
+        expect(shownText('체중 70.6 kg, 골격근량 -, 체지방률 -'), findsOneWidget);
+        // 몸 정보 칸에 쓰던 것은 그대로, 몸 탭 맨 위의 알림은 없다
+        expect(textOf(tester, '키 (cm)'), '175');
+        expect(shownText('몸 정보를 저장했어요.'), findsNothing);
+        // 다시 받으면 알림은 사라진다 (웹의 알림도 한 번 보이고 사라진다)
+        tester
+            .state<RefreshIndicatorState>(find.byType(RefreshIndicator))
+            .show();
+        await tester.pumpAndSettle();
+        expect(shownText('체성분 측정을 저장했어요.'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      '아래쪽 측정을 고치고 돌아오면 체성분 칸의 제목을 화면 맨 위로 옮기고 그 아래에 알림 (JM-147, 웹은 #body-comps로 돌아와 제목이 맨 위에 온다)',
+      (tester) async {
+        final (:server, :api) = loggedIn();
+        final rows = [
+          for (var i = 0; i < 6; i++)
+            compRowJson(id: 140 + i, day: '11월 ${9 + i}일'),
+        ];
+        server.answerJson(
+          bodyKey,
+          myBodyJson(
+            hasComps: true,
+            compHint: null,
+            comps: rows,
+            compChart: compChartJson(),
+          ),
+        );
+        server.answerJson(
+          'GET /api/me/body/compositions/145',
+          compDetailJson(id: 145),
+        );
+        server.answerJson(
+          'POST /api/me/body/compositions/145',
+          myBodyJson(
+            hasComps: true,
+            compHint: null,
+            comps: rows,
+            compChart: compChartJson(),
+            compNotice: '측정을 고쳤어요.',
+          ),
+        );
+        await showBodyTab(tester, api);
+        // 폰 크기의 화면에서 맨 아래 줄을 눌러 고친다 (체성분 칸의 제목은 화면 위로 지나갔다)
+        tester.view.physicalSize = const Size(400, 800);
+        await tester.pumpAndSettle();
+        await tapShown(tester, shownRich('11월 14일 07:30 InBody270S 직접 입력'));
+        await tapShown(tester, find.widgetWithText(FilledButton, '저장'));
+
+        expect(find.byType(CompFormPage), findsNothing);
+        final viewport = tester.getRect(
+          find
+              .descendant(
+                of: find.byType(MyBodyTab),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        expect(tester.getRect(shownText('체성분')).top, viewport.top);
+        expect(
+          tester.getRect(shownText('측정을 고쳤어요.')).bottom,
+          lessThanOrEqualTo(viewport.bottom),
+        );
+
+        // 몸 탭 맨 위로 올렸다가 [직접 입력]이 보일 때까지만 내려 누른다 (단추는 화면 아래 끝, 제목은 그 위 화면 아래쪽에 보인다)
+        // 넣고 돌아와도 제목을 맨 위로 옮겨, 알림과 단추 아래의 그래프와 새 줄이 보인다
+        final list = find
+            .descendant(
+              of: find.byType(MyBodyTab),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        tester.state<ScrollableState>(list).position.jumpTo(0);
+        await tester.pumpAndSettle();
+        server.answerJson(
+          'POST /api/me/body/compositions',
+          myBodyJson(
+            hasComps: true,
+            compHint: null,
+            comps: rows,
+            compChart: compChartJson(),
+            compNotice: '체성분 측정을 저장했어요.',
+          ),
+        );
+        final add = find.widgetWithText(OutlinedButton, '직접 입력');
+        // 조금씩 끌어 내린다 (scrollUntilVisible은 끝에 찾은 것을 맨 위로 맞춰 쓰지 않는다)
+        while (add.hitTestable().evaluate().isEmpty) {
+          await tester.drag(list, const Offset(0, -100));
+          await tester.pumpAndSettle();
+        }
+        expect(
+          tester.getRect(shownText('체성분')).top,
+          greaterThan(viewport.top + 100),
+        );
+        await tester.tap(add);
+        await tester.pumpAndSettle();
+        await tapShown(tester, find.widgetWithText(FilledButton, '저장'));
+        expect(find.byType(CompFormPage), findsNothing);
+        expect(tester.getRect(shownText('체성분')).top, viewport.top);
+        expect(
+          tester.getRect(shownText('체성분 측정을 저장했어요.')).bottom,
+          lessThanOrEqualTo(viewport.bottom),
+        );
+      },
+    );
+
+    testWidgets(
+      '측정 줄을 누르면 그 측정의 화면 (JM-147). 그냥 뒤로 돌아오면 조용히 다시 받는다 (그사이 바뀐 것이 보이게)',
+      (tester) async {
+        final (:server, :api) = loggedIn();
+        server.answerJson(
+          bodyKey,
+          myBodyJson(hasComps: true, compHint: null, comps: [compRowJson()]),
+        );
+        server.answerJson(
+          'GET /api/me/body/compositions/140',
+          compDetailJson(),
+        );
+        await showBodyTab(tester, api);
+        final reads = server.received.where((key) => key == bodyKey).length;
+
+        await tapShown(tester, shownRich('11월 9일 07:30 InBody270S 직접 입력'));
+        expect(find.byType(CompFormPage), findsOneWidget);
+        expect(find.text('체성분 측정'), findsOneWidget);
+        expect(
+          lastRequest(
+            server,
+            'GET /api/me/body/compositions/140',
+          ).headers['authorization'],
+          'Bearer $token',
+        );
+
+        // 그사이 웹에서 지웠다
+        server.answerJson(bodyKey, myBodyJson());
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(CompFormPage), findsNothing);
+        expect(
+          server.received.where((key) => key == bodyKey).length,
+          reads + 1,
+        );
+        expect(shownRich('11월 9일 07:30 InBody270S 직접 입력'), findsNothing);
+        expect(shownText('아직 넣은 측정이 없어요.'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      '체성분 모두 지우기 (JM-147): 칸에 표시하지 않으면 서버의 문구를 단추 아래에, 표시하면 지우고 빈 목록과 체성분의 알림',
+      (tester) async {
+        final (:server, :api) = loggedIn();
+        server.answerJson(
+          bodyKey,
+          myBodyJson(
+            hasComps: true,
+            compHint: null,
+            comps: [
+              compRowJson(),
+              compRowJson(id: 139, day: '10월 12일'),
+            ],
+            compChart: compChartJson(),
+          ),
+        );
+        await showBodyTab(tester, api);
+
+        // 칸에 표시하지 않고 누르면 서버가 지우지 않고 칸의 문구를 준다
+        server.answers[deleteAllKey] = errorResponse(
+          400,
+          'INVALID_REQUEST',
+          '요청 내용이 올바르지 않습니다.',
+          fieldErrors: [
+            {'field': 'confirm', 'message': '모두 지우려면 확인 칸에 표시해 주세요.'},
+          ],
+        );
+        await tapShown(
+          tester,
+          find.widgetWithText(OutlinedButton, '체성분 모두 지우기'),
+        );
+        expect(jsonDecode(lastRequest(server, deleteAllKey).body), {
+          'confirm': false,
+        });
+        // 본문을 JSON으로 알린다 (PR 전 검토: 서버는 @RequestBody라 JSON이 아니면 모두 지우기를 받지 않는데, 가짜 서버는 머리글을 보지 않는다)
+        final deleteAllHeaders = lastRequest(server, deleteAllKey).headers;
+        expect(
+          deleteAllHeaders['content-type'],
+          startsWith('application/json'),
+        );
+        expect(deleteAllHeaders['authorization'], 'Bearer $token');
+        expect(shownText('모두 지우려면 확인 칸에 표시해 주세요.'), findsOneWidget);
+        expect(
+          shownText('체중 70.6 kg, 골격근량 30.4 kg, 체지방률 21.8%'),
+          findsNWidgets(2),
+        );
+
+        // 표시하고 누르면 지운다. 지우는 동안 단추는 "지우는 중…"
+        final held = Completer<http.Response>();
+        server.held[deleteAllKey] = held.future;
+        await tapShown(
+          tester,
+          find.ancestor(
+            of: shownText('체성분 측정 2개를 모두 지울게요 (동의를 거두는 것과 같아요)'),
+            matching: find.byType(CheckboxListTile),
+          ),
+        );
+        await tester.tap(find.widgetWithText(OutlinedButton, '체성분 모두 지우기'));
+        await tester.pump();
+        expect(find.widgetWithText(OutlinedButton, '지우는 중…'), findsOneWidget);
+        expect(shownText('모두 지우려면 확인 칸에 표시해 주세요.'), findsNothing);
+        expect(
+          tester
+              .widget<OutlinedButton>(
+                find.widgetWithText(OutlinedButton, '직접 입력'),
+              )
+              .onPressed,
+          isNull,
+        );
+        held.complete(
+          jsonResponse(myBodyJson(compNotice: '체성분 측정 2개를 모두 지웠어요.')),
+        );
+        await tester.pumpAndSettle();
+        expect(jsonDecode(lastRequest(server, deleteAllKey).body), {
+          'confirm': true,
+        });
+        expect(shownText('체성분 측정 2개를 모두 지웠어요.'), findsOneWidget);
+        expect(shownText('아직 넣은 측정이 없어요.'), findsOneWidget);
+        expect(shownContaining('체중 70.6 kg'), findsNothing);
+        expect(shownText('체성분 모두 지우기'), findsNothing);
+        expect(find.byTooltip('10월 12일 71.4 kg'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      '그래프 아래의 날이 해를 달고 글자가 커도 넘치지 않고, 두 날은 제 칸 안에서 줄을 바꾼다 (JM-147 PR 전 검토, 웹의 .comp-axis와 같다)',
+      (tester) async {
+        final (:server, :api) = loggedIn();
+        // 올해가 아닌 날은 해를 단다 (CompChart.dayLabel). 좁은 휴대폰에 글자 크기 2배
+        server.answerJson(
+          bodyKey,
+          myBodyJson(
+            hasComps: true,
+            compHint: null,
+            comps: [
+              compRowJson(),
+              compRowJson(id: 139, day: '10월 12일'),
+            ],
+            compChart: compChartJson(
+              firstDay: '2025년 12월 20일',
+              lastDay: '2026년 1월 3일',
+            ),
+          ),
+        );
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await showBodyTab(tester, api);
+        tester.view.physicalSize = const Size(360, 3000);
+        await tester.pumpAndSettle();
+
+        // 넘치면 그리는 중에 실패가 난다 (전에는 두 날이 한 줄에 다 들어가지 않아 오른쪽으로 넘쳤다)
+        expect(tester.takeException(), isNull);
+        final first = tester.getRect(shownText('2025년 12월 20일'));
+        final last = tester.getRect(shownText('2026년 1월 3일'));
+        final plot = tester.getRect(compCharts());
+        // 두 날은 그래프의 폭 안에, 첫 날은 왼쪽 끝, 끝 날은 오른쪽에 (웹의 justify-content: space-between)
+        expect(first.left, plot.left);
+        expect(last.right, lessThanOrEqualTo(plot.right));
+        expect(last.left, greaterThanOrEqualTo(first.right));
+        // 제 칸 안에서 줄을 바꿨다 (한 줄 높이보다 높다)
+        expect(first.height, greaterThan(12.8 * 2 * 1.5));
+      },
+    );
+
+    testWidgets(
+      '몸 정보 칸에 쓰던 것이 있어도, 다시 받으면 모두 지우기의 실패 문구는 지운다 (칸은 그대로. JM-147 PR 전 검토)',
+      (tester) async {
+        final (:server, :api) = loggedIn();
+        final withComps = myBodyJson(
+          hasComps: true,
+          compHint: null,
+          comps: [compRowJson()],
+        );
+        server.answerJson(bodyKey, withComps);
+        await showBodyTab(tester, api);
+        // 몸 정보 칸에 쓰던 것이 있다 (다시 받아도 칸은 그대로 둔다)
+        await tester.enterText(field('키 (cm)'), '181');
+        await tester.pump();
+        // 모두 지우다 실패해 단추 아래에 문구
+        server.answers[deleteAllKey] = http.Response('', 500);
+        await tapShown(
+          tester,
+          find.widgetWithText(OutlinedButton, '체성분 모두 지우기'),
+        );
+        const failed = '측정을 지우지 못했어요. 잠시 뒤에 다시 시도해 주세요.';
+        expect(shownText(failed), findsOneWidget);
+
+        // 당겨서 다시 받으면 칸은 그대로, 체성분 칸의 문구는 사라진다
+        server.answerJson(bodyKey, withComps);
+        tester
+            .state<RefreshIndicatorState>(find.byType(RefreshIndicator))
+            .show();
+        await tester.pumpAndSettle();
+        expect(textOf(tester, '키 (cm)'), '181');
+        expect(shownText(failed), findsNothing);
+      },
+    );
+
+    testWidgets(
+      '모두 지우는 중에 계정 탭으로 가면, 지운 답이 와도 계정 탭에 머물고 탭 화면은 움직이지 않는다 (JM-147 PR 전 검토)',
+      (tester) async {
+        final (:server, :api) = loggedIn();
+        server.answerJson(
+          bodyKey,
+          myBodyJson(
+            hasComps: true,
+            compHint: null,
+            comps: [
+              compRowJson(),
+              compRowJson(id: 139, day: '10월 12일'),
+            ],
+            compChart: compChartJson(),
+          ),
+        );
+        await showBodyTab(tester, api);
+        await tapShown(
+          tester,
+          find.ancestor(
+            of: shownText('체성분 측정 2개를 모두 지울게요 (동의를 거두는 것과 같아요)'),
+            matching: find.byType(CheckboxListTile),
+          ),
+        );
+        final held = Completer<http.Response>();
+        server.held[deleteAllKey] = held.future;
+        await tester.tap(find.widgetWithText(OutlinedButton, '체성분 모두 지우기'));
+        await tester.pump();
+        await tester.tap(tabLabel('계정'));
+        await tester.pumpAndSettle();
+        expect(tabsOf(tester).index, 3);
+
+        final pages = watchTabPages(tester);
+        held.complete(
+          jsonResponse(myBodyJson(compNotice: '체성분 측정 2개를 모두 지웠어요.')),
+        );
+        await tester.pumpAndSettle();
+        // 계정 탭에 머문다 (PR 전 검토: 제목을 맨 위로 옮기다 탭 화면까지 몸 탭 쪽으로 끌려 돌아갔다)
+        expect(pages, isEmpty);
+        expect(tabsOf(tester).index, 3);
+        expect(
+          shownText('계정 설정과 체성분의 결과지 사진으로 넣기는 아직 웹의 마이페이지에서 할 수 있어요.')
+              .hitTestable(),
+          findsOneWidget,
+        );
+
+        // 몸 탭으로 돌아오면 조용히 다시 받고, 지운 뒤의 빈 목록이 보인다
+        server.answerJson(bodyKey, myBodyJson());
+        await tester.tap(tabLabel('몸'));
+        await tester.pumpAndSettle();
+        expect(tabsOf(tester).index, 2);
+        expect(shownText('아직 넣은 측정이 없어요.'), findsOneWidget);
+      },
+    );
+
     testWidgets(
       '앱이 스스로 가진 글자(제목, 칸 이름, 안내, 동의, 단추, 칸의 예)는 웹의 몸 화면(my-body.jsp)과 같은 글자다',
       (tester) async {
@@ -1390,16 +2060,17 @@ void main() {
         final jspText =
             '${jsp.replaceAll(RegExp(r'<%--[\s\S]*?--%>'), ' ').replaceAll(RegExp(r'\$\{[^}]*\}'), ' ').replaceAll(RegExp(r'<[^>]+>'), ' ')} $placeholders'
                 .replaceAll(RegExp(r'\s+'), ' ');
+        // EL 안의 글자 (체성분 줄의 ' kg', '%', 비었을 때의 '-'). 웹이 값에 붙이는 글자라 서버가 보낸 값처럼 뺀다 (JM-147)
+        final elWords = [
+          for (final el in RegExp(r'\$\{[^}]*\}').allMatches(jsp))
+            for (final word in RegExp(r"'([^']+)'").allMatches(el.group(0)!))
+              word.group(1)!,
+        ];
 
         // 앱에만 있는 글 (까닭)
         const appOnly = [
           // 웹은 목록의 점을 CSS로 그린다
           '•',
-          // 앱에는 아직 체성분 칸이 없어 웹의 몸 탭을 연다 (앱 안의 체성분은 뒤의 조각)
-          '인바디 같은 체성분 결과지의 값은 아직 웹의 마이페이지에서 넣고 고쳐요.',
-          '웹에서 열기',
-          // 웹은 같은 화면의 "체성분 모두 지우기"를 가리킨다
-          ' 체성분 측정은 따로 동의했으니 웹의 마이페이지에서 따로 지워요.',
         ];
         final checked = <String>{};
 
@@ -1425,9 +2096,11 @@ void main() {
           }
 
           collect(json);
+          // 모두 지우기 칸의 측정 수 (웹은 목록의 수를 EL로 쓴다)
+          numbers.add('${(json['comps'] as List).length}');
           // 긴 것부터 뺀다 (WidgetSpan의 자리 글자 U+FFFC도 뺀다). 숫자는 앞뒤가 숫자가 아닐 때만 뺀다 (칸의 예 1990 안의 19는 두게)
           final removed = <Pattern>[
-            ...(<String>[...sent, ...appOnly, '\uFFFC']
+            ...(<String>[...sent, ...elWords, ...appOnly, '\uFFFC']
               ..sort((a, b) => b.length.compareTo(a.length))),
             for (final number
                 in numbers.toList()
@@ -1458,7 +2131,8 @@ void main() {
 
         // 몸 정보가 없는 회원 (동의 칸, 측정이 없다는 안내)
         await compare(myBodyJson());
-        // 몸 정보와 체성분 측정이 있는 회원 (권장량 상자, 체성분 기준 줄, 몸무게 칸 아래 안내, 동의한 날, 몸 정보 지우기)
+        // 몸 정보와 체성분 측정이 있는 회원 (권장량 상자, 체성분 기준 줄, 몸무게 칸 아래 안내, 동의한 날, 몸 정보 지우기,
+        // 체성분의 알림, 그래프, 목록 (비운 값, 기종이 없는 줄, "확인"), 모두 지우기)
         await compare(
           myBodyJson(
             target: bodyTargetJson(
@@ -1474,6 +2148,20 @@ void main() {
             weightCompHint: '권장량에는 더 최근인 12월 11일 체성분 측정의 체중(69.0 kg)을 넣고 있어요. 몸무게를 새로 넣어 저장하면 그 값을 써요.',
             hasComps: true,
             compHint: null,
+            compNotice: '체성분 측정을 저장했어요.',
+            // 넣은 방법은 단추의 글자(직접 입력, 결과지 사진으로 넣기)와 겹치지 않는 것으로 (서버가 보낸 글자라 빼고 견준다)
+            comps: [
+              compRowJson(
+                id: 141,
+                day: '12월 11일',
+                time: null,
+                device: null,
+                muscle: null,
+                source: '지난 측정',
+              ),
+              compRowJson(flagged: true, source: '지난 측정'),
+            ],
+            compChart: compChartJson(),
           ),
         );
 
@@ -1502,7 +2190,18 @@ void main() {
             '에 몸 정보에 동의했어요.',
             '저장',
             '체성분',
-            '넣은 몸 정보를 모두 바로 지워요. 동의를 거두는 것과 같아요. 올린 글과 내 기록은 그대로 남아요.',
+            // 체성분 측정이 있는 회원은 따로 지우라는 문장이 붙는다 (JM-147)
+            '넣은 몸 정보를 모두 바로 지워요. 동의를 거두는 것과 같아요. 올린 글과 내 기록은 그대로 남아요. 체성분 측정은 따로 동의했으니 위의 "체성분 모두 지우기"로 따로 지워요.',
+            // 체성분 (JM-147). 그래프의 이름(체중 등)은 서버가 보낸 글자라 빠진다
+            '인바디 같은 체성분 결과지의 값을 넣으면 변화를 보고, 체성분 기준 하루 칼로리를 함께 볼 수 있어요. 나만 봐요. 결과지 사진으로 넣을 때만 회원번호를 가린 사진을 AI가 읽어요.',
+            '결과지 사진으로 넣기',
+            '직접 입력',
+            ', 골격근량',
+            ', 체지방률',
+            '확인',
+            '체성분 측정',
+            '개를 모두 지울게요 (동의를 거두는 것과 같아요)',
+            '체성분 모두 지우기',
           ]),
         );
       },

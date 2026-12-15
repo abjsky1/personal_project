@@ -131,7 +131,7 @@ public class BodySheetController {
             switch(saved.result()){
                 case SAVED -> {
                     pending.ifPresent(kept -> bodySheetService.finish(me.id() , kept , form , saved.imported()));
-                    String notice = "체성분 측정을 저장했어요.";
+                    String notice = BodyCompForm.SAVED_NOTICE;
                     if(saved.imported() > 0){
                         notice += " 지난 측정 " + saved.imported() + "개도 가져왔어요.";
                     }

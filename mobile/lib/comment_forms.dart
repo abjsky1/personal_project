@@ -512,9 +512,11 @@ class CommentInputField extends StatelessWidget {
     this.onSubmitted,
     this.number = false,
     this.decimal = false,
+    this.wholeNumber = false,
     this.hint,
     this.autofill,
     this.latinOnly = false,
+    this.flagged = false,
   });
 
   final TextEditingController controller;
@@ -526,6 +528,9 @@ class CommentInputField extends StatelessWidget {
   final VoidCallback? onSubmitted;
   final bool number;
   final bool decimal;
+  // 체성분의 정수 칸 (JM-147 PR 전 검토): 숫자 자판에 숫자와 점만 받는다. 점은 남겨 서버가 웹과 같은 문구("… 정수로 적어 주세요.")로 막게 한다
+  // (number처럼 점을 빼면 "6.5"가 말없이 65가 됐다). 천 단위 쉼표(1,545)와 다른 글자는 서버처럼 빼고 넣는다
+  final bool wholeNumber;
   final String? hint;
   // 휴대폰의 비밀번호 저장과 자동 채우기에 알릴 칸의 뜻 (JM-136, 마이페이지의 로그인 칸만: 아이디, 비밀번호)
   // 넣지 않으면 쓰지 않는다 (댓글과 글의 비밀번호는 사이트 계정이 아니라 그때마다 정하는 값)
@@ -533,12 +538,16 @@ class CommentInputField extends StatelessWidget {
   // 영문 소문자와 숫자만 받는 칸 (JM-136, 로그인 아이디). 아이폰은 영문 자판으로 열고, 추천 단어를 띄우지 않는다
   // 안드로이드도 같은 칸 종류(보이는 비밀번호)로 알려 추천 단어를 끈다. 자동 채우기는 autofill의 뜻을 따른다
   final bool latinOnly;
+  // 맞춰 보기에 걸린 체성분 칸 (JM-147, 웹의 .comp-field.comp-flag input: 노란 테두리와 노란 바탕)
+  final bool flagged;
 
   @override
   Widget build(BuildContext context) {
-    const border = OutlineInputBorder(
-      borderRadius: BorderRadius.all(Radius.circular(2)),
-      borderSide: BorderSide(color: AppColors.inputBorder),
+    final border = OutlineInputBorder(
+      borderRadius: const BorderRadius.all(Radius.circular(2)),
+      borderSide: BorderSide(
+        color: flagged ? AppColors.flagLine : AppColors.inputBorder,
+      ),
     );
     return Semantics(
       label: label,
@@ -563,7 +572,7 @@ class CommentInputField extends StatelessWidget {
         maxLines: lines,
         keyboardType: lines > 1
             ? TextInputType.multiline
-            : number
+            : number || wholeNumber
             ? TextInputType.number
             : decimal
             ? const TextInputType.numberWithOptions(decimal: true)
@@ -572,6 +581,8 @@ class CommentInputField extends StatelessWidget {
             : TextInputType.text,
         inputFormatters: number
             ? [FilteringTextInputFormatter.digitsOnly]
+            : wholeNumber
+            ? _wholeNumberOnly
             : decimal
             ? _decimalOnly
             : null,
@@ -583,7 +594,7 @@ class CommentInputField extends StatelessWidget {
         onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
         // 아이폰의 숫자 자판에는 닫는 단추가 없어서, 칸 밖을 누르면 자판을 내린다 (JM-135, 확정 칸의 양. 소수 칸도 같다)
         // 다른 글자 칸을 누를 때는 부르지 않는다 (글자 칸들은 한 무리라 그 칸으로 초점만 옮긴다)
-        onTapOutside: number || decimal
+        onTapOutside: number || decimal || wholeNumber
             ? (_) => FocusManager.instance.primaryFocus?.unfocus()
             : null,
         style: const TextStyle(fontSize: 16, color: AppColors.text),
@@ -594,6 +605,8 @@ class CommentInputField extends StatelessWidget {
           isDense: true,
           contentPadding: const EdgeInsets.all(8),
           constraints: const BoxConstraints(minHeight: 48),
+          filled: flagged,
+          fillColor: flagged ? AppColors.flagBack : null,
           border: border,
           enabledBorder: border,
           focusedBorder: const OutlineInputBorder(
@@ -611,6 +624,12 @@ class CommentInputField extends StatelessWidget {
 // FilteringTextInputFormatter는 글자를 빼도 커서 자리를 맞춘다
 final List<TextInputFormatter> _decimalOnly = [
   FilteringTextInputFormatter.deny(',', replacementString: '.'),
+  FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+];
+
+// 체성분 정수 칸(wholeNumber)에 들어갈 수 있는 글자: 숫자와 점. 쉼표(천 단위)와 다른 글자는 빼고 넣는다
+// "1,545 kcal"은 1545, "6.5"는 그대로 두어 서버가 웹과 같은 문구로 막는다 (JM-147 PR 전 검토)
+final List<TextInputFormatter> _wholeNumberOnly = [
   FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
 ];
 
@@ -684,6 +703,30 @@ class GreenButton extends StatelessWidget {
       style: FilledButton.styleFrom(
         backgroundColor: AppColors.green,
         foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 18),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        textStyle: const TextStyle(fontSize: 16),
+      ),
+      child: Text(text),
+    );
+  }
+}
+
+// 흰 단추 (웹의 .plain-button: 흰 바탕, 옅은 테두리, 진한 글자. 크기는 초록 단추와 같다)
+// 몸 탭의 [직접 입력], [체성분 모두 지우기], [몸 정보 지우기]와 체성분 화면의 [이대로 저장], [측정 지우기] (JM-144, JM-147)
+class PlainButton extends StatelessWidget {
+  const PlainButton({super.key, required this.text, required this.onPressed});
+
+  final String text;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton(
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: AppColors.text,
+        side: const BorderSide(color: AppColors.backBorder),
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 18),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         textStyle: const TextStyle(fontSize: 16),
