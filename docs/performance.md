@@ -246,6 +246,18 @@ filter message like /latencyMs=/
 - 컨테이너 안의 상태 검사(`/actuator/health`, 30초마다)와 업타임 모니터(HEAD)도 한 줄씩 찍힌다. 위 쿼리는 `/actuator`를 뺐다
 - 사진 주소(무작위 이름)의 첫 글자가 숫자인지 글자인지에 따라 묶음이 갈리지 않게 `id`는 둘째 마디 전체가 숫자일 때만 잡는다 (11-19 첫 쿼리에서 사진이 열 줄 넘게 갈렸다)
 
+사진 올리기 (사진마다 한 줄, 2026-12-15 JM-98부터. 원본 크기, 줄어든 비율, 단계별 시간. 아직 CloudWatch에서 돌려 보지 않았다. 배포 뒤 처음 쓸 때 확인한다):
+
+```
+filter message like /^Photo uploaded:/
+| parse message /format=(?<format>[A-Z]+), bytes=(?<bytes>\d+), size=(?<w>\d+)x(?<h>\d+), orientation=(?<orientation>\d+), readMs=(?<readMs>\d+), resizeMs=(?<resizeMs>\d+), saveMs=(?<saveMs>\d+), savedBytes=(?<saved>\d+)/
+| fields w * h / 1000000 as mp, saved * 100 / bytes as savedPercent
+| stats count(*) as n, pct(bytes, 50) as bytes_p50, pct(bytes, 95) as bytes_p95, pct(mp, 50) as mp_p50, pct(savedPercent, 50) as saved_pct_p50, pct(readMs, 50) as read_p50, pct(resizeMs, 50) as resize_p50, pct(saveMs, 50) as save_p50, pct(saveMs, 95) as save_p95 by format
+```
+
+- `photo=1/2`처럼 글의 몇째 장인지도 남는다. 첫 장은 썸네일 둘까지 만들어 저장하므로 `resizeMs`, `saveMs`, `savedBytes`가 둘째 장부터보다 크다
+- 사진 처리의 차례를 기다린 시간은 들어가지 않는다 (한 번에 한 장, `ImageProcessor`). 기다림까지 보려면 위의 화면별 응답 시간과 견준다
+
 EC2와 RDS 지표는 CloudWatch → 지표 → 모든 지표에서 EC2의 인스턴스별 지표(CPUUtilization, CPUCreditBalance, CPUSurplusCreditsCharged)와 RDS의 DB 인스턴스별 지표(CPUUtilization, FreeableMemory, DatabaseConnections, ReadLatency, WriteLatency, CPUCreditBalance, FreeStorageSpace)를 고르고, 그래프 종류를 **번호**, 옵션의 값을 **시간 범위 값**으로 두면 기간 전체의 평균, 최대, 최소가 숫자 하나씩으로 나온다 (통계는 지표마다 고른다)
 
 ### 4.2 nginx 기록 (CloudWatch, 2026-11-26부터)
