@@ -36,6 +36,7 @@ public class SignupController {
     // 코드를 넣을 때의 문구 셋과 다시 받기의 1분은 비밀번호 찾기(FindAccountController)도 같다
     public static final String ID_IN_USE = "이미 쓰고 있는 아이디예요.";
     public static final String NICKNAME_IN_USE = "다른 회원이 쓰고 있는 닉네임이에요.";
+    // 메일 한도와 이 IP의 가입 시작 한도(JM-156)에 걸렸을 때 같은 문구
     public static final String CODE_MAIL_LIMITED = "지금은 코드를 보낼 수 없어요. 잠시 후 다시 해 주세요.";
     public static final String CODE_USED_UP = "이 코드는 더 쓸 수 없어요. 코드를 다시 받아 주세요.";
     public static final String CODE_LIMITED = "오늘은 코드를 여러 번 넣어서 더 넣을 수 없어요. 내일 다시 해 주세요.";

@@ -44,7 +44,7 @@ public class SignupService {
     private final UserEventRecorder userEventRecorder;
     private final EmailCodeTries emailCodeTries;
 
-    // STARTED: 코드를 보냈다 / TAKEN_ID, TAKEN_NICKNAME: 다른 회원이 쓰고 있다 / TOO_MANY: 메일 횟수 제한
+    // STARTED: 코드를 보냈다 / TAKEN_ID, TAKEN_NICKNAME: 다른 회원이 쓰고 있다 / TOO_MANY: 이 IP의 가입 시작 횟수나 메일 횟수 제한 (MemberLimiter)
     public enum StartOutcome { STARTED, TAKEN_ID, TAKEN_NICKNAME, TOO_MANY }
 
     // ticket: STARTED일 때만. 쿠키(jm_signup)에 넣을 가입표
@@ -68,6 +68,13 @@ public class SignupService {
     public Start start(SignupForm form , String ip){
         String email = form.getEmail().strip().toLowerCase(Locale.ROOT);
         String nickname = form.getNickname().strip();
+        // 아이디와 닉네임이 있는지 보기 전에 이 IP의 가입 시작을 센다 (JM-156): 한 IP가 어떤 아이디가 있는지를 끝없이 물어보지 못하게.
+        // 걸리면 메일 한도와 같은 답이다 (웹과 앱의 문구도 같다)
+        // 메일 한도를 여기로 당기지 않는다: 아이디가 겹쳐 고쳐 넣을 때마다 그 사람의 메일 몫이 줄어든다
+        if(!memberLimiter.trySignupStart(ip)){
+            log.warn("Signup starts limited");
+            return new Start(StartOutcome.TOO_MANY , null);
+        }
         if(memberRepository.existsByLoginId(form.getLoginId())){
             return new Start(StartOutcome.TAKEN_ID , null);
         }

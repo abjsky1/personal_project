@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import io.github.bucket4j.TimeMeter;
 
-// 메일 횟수 제한을 손으로 돌리는 시계로 며칠 흉내 낸다 (MemberLimiter, 기획서 20.7)
+// 메일과 가입 시작의 횟수 제한을 손으로 돌리는 시계로 며칠 흉내 낸다 (MemberLimiter, 기획서 20.7)
 class MemberLimiterTest {
 
     // 테스트가 시간을 넘기는 시계
@@ -38,7 +38,7 @@ class MemberLimiterTest {
 
     private static Result simulate(int mailPerIpPerDay){
         HandClock clock = new HandClock();
-        MemberLimiter limiter = new MemberLimiter(30 , 10 , 30 , 30 , mailPerIpPerDay , 300 , clock);
+        MemberLimiter limiter = new MemberLimiter(30 , 10 , 30 , 30 , mailPerIpPerDay , 300 , 60 , 100 , clock);
         int attackerSent = 0;
         int othersBlocked = 0;
         int firstBlockedHour = -1;
@@ -78,7 +78,7 @@ class MemberLimiterTest {
     @Test
     void IP마다_하루_50통을_넘기면_그_IP만_막힌다(){
         HandClock clock = new HandClock();
-        MemberLimiter limiter = new MemberLimiter(30 , 10 , 30 , 30 , 50 , 300 , clock);
+        MemberLimiter limiter = new MemberLimiter(30 , 10 , 30 , 30 , 50 , 300 , 60 , 100 , clock);
         // 세 시간 동안 1분마다 30통씩 보내 본다
         int sent = 0;
         for(int minute = 0; minute < 3 * 60; minute++){
@@ -93,5 +93,38 @@ class MemberLimiterTest {
         assertThat(sent).isBetween(50 , 57);
         // 같은 때 다른 IP는 그대로 보낸다
         assertThat(limiter.tryMail("203.0.113.3" , "c@example.com")).isTrue();
+    }
+
+    // 가입 시작 (JM-156): 아이디가 있는지를 알려 주므로 IP마다 한 시간 60번과 하루 100번
+    @Test
+    void 가입_시작은_IP마다_한_시간_60번과_하루_100번이고_그_IP만_막힌다(){
+        HandClock clock = new HandClock();
+        MemberLimiter limiter = new MemberLimiter(30 , 10 , 30 , 30 , 50 , 300 , 60 , 100 , clock);
+        // 한꺼번에 보내면 60번까지
+        int burst = 0;
+        for(int i = 0; i < 100; i++){
+            if(limiter.trySignupStart("203.0.113.4")){
+                burst++;
+            }
+        }
+        assertThat(burst).isEqualTo(60);
+        // 같은 때 다른 IP는 그대로 시작한다
+        assertThat(limiter.trySignupStart("203.0.113.5")).isTrue();
+
+        // 그 뒤로 이틀 동안 1분마다 30번씩 보내 본다 (스크립트로 쉬지 않고 보내는 것처럼)
+        int[] perDay = new int[2];
+        for(int minute = 0; minute < 2 * 24 * 60; minute++){
+            for(int i = 0; i < 30; i++){
+                if(limiter.trySignupStart("203.0.113.4")){
+                    perDay[minute / (24 * 60)]++;
+                }
+            }
+            clock.pass(Duration.ofMinutes(1));
+        }
+        System.out.println("MemberLimiterTest signup starts burst " + burst + " day1 " + perDay[0] + " day2 " + perDay[1]);
+        // 첫날은 하루 몫에 남은 40번과 그날 다시 찬 100번쯤, 다음 날은 다시 찬 100번쯤까지만
+        // (한 시간 60번만 있었다면 1분에 한 번씩 다시 차서 하루 1,440번)
+        assertThat(burst + perDay[0]).isBetween(199 , 201);
+        assertThat(perDay[1]).isBetween(99 , 101);
     }
 }

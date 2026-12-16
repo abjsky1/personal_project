@@ -13,7 +13,8 @@ public final class LoginMessages {
     }
 
     // 아이디나 비밀번호가 틀렸을 때. 막히기 3번 전부터 남은 횟수를 붙인다 (LoginService.WARN_LEFT)
-    // 남은 횟수를 알리면 그 아이디가 있다는 것이 드러나지만, 가입 화면이 이미 "쓰는 아이디"를 알려 준다 (웹과 같은 판단)
+    // 남은 횟수를 알리면 그 아이디가 있다는 것이 드러난다. 그래도 알린다: 한 아이디에 7번을 틀려야 하고(IP마다 1분 30번) 그 계정에 틀린 횟수가 남는다.
+    // 가입 화면도 IP마다 정한 횟수 안에서 "쓰는 아이디"를 알려 준다 (JM-156, MemberLimiter.trySignupStart)
     // left: 막히기까지 남은 횟수. 없는 아이디이거나 맞춰 보는 사이 비밀번호가 바뀐 경우는 -1이라 붙이지 않는다
     public static String wrong(int left){
         String message = ErrorCode.LOGIN_FAILED.getMessage();

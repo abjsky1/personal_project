@@ -29,7 +29,7 @@ import lombok.RequiredArgsConstructor;
 
 // 앱의 회원가입 (JM-155, 기획서 20.7, 20.10의 2): 가입 칸 → 메일로 온 코드 → 회원이 되고 바로 로그인
 // 웹의 가입 화면과 코드 화면(SignupController)과 같은 처리(SignupService), 같은 칸 검사(SignupForm), 같은 문구,
-// 같은 횟수 제한(메일은 MemberLimiter의 IP와 이메일 한도, 코드를 넣는 것은 가입표마다 5번과 EmailCodeTries의 하루 한도)이고, 화면 대신 JSON으로 답한다
+// 같은 횟수 제한(가입 시작은 MemberLimiter의 IP 한도(JM-156), 메일은 MemberLimiter의 IP와 이메일 한도, 코드를 넣는 것은 가입표마다 5번과 EmailCodeTries의 하루 한도)이고, 화면 대신 JSON으로 답한다
 // 다른 점 둘:
 // - 가입표를 쿠키(jm_signup)에 넣지 않고 답(JSON)으로 준다. 앱은 그 값을 화면에만 두고, 코드를 넣을 때와 다시 받을 때 본문에 실어 보낸다
 // - 코드가 맞으면 로그인 쿠키 대신 로그인 값을 준다. 앱의 로그인(AppLoginApiController)처럼 늘 30일이다
@@ -48,7 +48,7 @@ public class AppSignupApiController {
     // 성공: 200과 {"ticket":"가입표","email":"코드를 보낸 이메일"} (AppCodeSent)
     // 이미 가입한 이메일이어도 같은 답이다: 그 메일함에는 코드 대신 이미 가입했다는 안내가 간다 (어떤 이메일이 가입했는지 알아내지 못하게, 웹과 같다)
     // 칸이 틀리면 400과 칸의 문구 (비밀번호의 72바이트는 passwordFits, 만 14세는 over14). 아이디나 닉네임을 다른 회원이 쓰면 loginId나 nickname,
-    // 메일 한도에 걸리면 email의 문구 (웹의 가입 화면과 같다)
+    // 이 IP의 가입 시작 한도나 메일 한도에 걸리면 email의 문구 (웹의 가입 화면과 같다)
     @PostMapping(value = "/api/signup" , consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Object> start(@Valid @RequestBody SignupForm form , BindingResult bindingResult , HttpServletRequest request){
         memberFeature.requireOn();
