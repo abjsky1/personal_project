@@ -115,11 +115,13 @@ class _MyAccountTabState extends State<MyAccountTab>
 
   // [닉네임 바꾸기]: 칸에 쓴 그대로 보낸다 (앞뒤 빈칸, 글자 수, 쓸 수 있는 글자는 서버가 웹과 같은 규칙으로 본다)
   // 바꾸면 맨 위에 알림, 칸 아래 안내는 다음에 바꿀 수 있는 때. 바꾸지 못하면 칸 아래에 서버의 문구
+  // 보내기 전에 칸의 초점을 떼고 화면이 그 칸을 기억하지 않게 한다: 기억이 남으면 그 뒤 비밀번호나 탈퇴 화면에 갔다 올 때
+  // 닉네임 칸에 초점이 돌아와 자판이 뜬다 (배포 뒤 사진에서 찾음. 화면을 열 때의 _forgetFocus는 이미 칸에 초점이 없어 기억을 지우지 못한다)
   Future<void> _changeNickname() async {
     if (_changing) {
       return;
     }
-    FocusScope.of(context).unfocus();
+    _forgetFocus();
     _generation++;
     final sent = _nickname.text;
     final before = _account?.nickname ?? widget.user.nickname;
