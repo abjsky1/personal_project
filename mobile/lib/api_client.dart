@@ -70,7 +70,7 @@ class ApiClient {
     return _loginHeaders(token);
   }
 
-  // 웹 화면의 주소 (JM-136). 마이페이지의 회원가입, 아이디 찾기, 비밀번호 찾기는 웹 화면을 연다
+  // 웹 화면의 주소 (JM-136). 가입 화면 아래의 이용약관과 개인정보처리방침을 연다 (가입과 찾기는 JM-155부터 앱 화면이다)
   Uri webPage(String path) {
     return Uri.parse('$baseUrl$path');
   }
@@ -304,6 +304,125 @@ class ApiClient {
     }
   }
 
+  // ---- 가입과 아이디, 비밀번호 찾기 (JM-155) ----
+  // 로그인하지 않고 부른다. 웹의 가입 화면, 찾기 화면과 같은 처리, 같은 칸 검사, 같은 문구, 같은 횟수 제한이다
+  // 표(ticket)는 서버가 답으로 준 값을 화면이 들고 있다가 다음 요청에 싣는다 (웹은 쿠키에 둔다)
+  // 200이 아니면 ApiException을 던진다: 칸이 틀리면 400과 칸마다의 문구 (코드 칸은 code), 회원 기능이 없는 서버면 404,
+  // 가입이나 찾기가 없으면 410 (SIGNUP_GONE, FIND_GONE), 새 비밀번호가 이미 정해졌으면 409 PASSWORD_ALREADY_RESET
+
+  // POST /api/signup. 아이디와 이메일의 앞뒤 빈칸은 떼고 보낸다 (웹은 브라우저의 칸이 뗀다). 비밀번호와 닉네임은 쓴 그대로
+  Future<CodeSent> startSignup({
+    required String loginId,
+    required String email,
+    required String password,
+    required String nickname,
+    required bool over14,
+  }) async {
+    final json = await _postPublic('/api/signup', {
+      'loginId': loginId.trim(),
+      'email': email.trim(),
+      'password': password,
+      'nickname': nickname,
+      'over14': over14,
+    });
+    return CodeSent.fromJson(json);
+  }
+
+  // POST /api/signup/code. 맞으면 회원이 되고 로그인한다: 받은 로그인 값과 닉네임을 로그인 상태와 휴대폰의 보관함에 둔다
+  Future<void> confirmSignup(String ticket, String code) async {
+    final json = await _postPublic('/api/signup/code', {
+      'ticket': ticket,
+      'code': code.trim(),
+    });
+    await _startLogin(json);
+  }
+
+  // POST /api/signup/code/resend. 돌려주는 것은 다시 보냈다는 알림
+  Future<String> resendSignupCode(String ticket) async {
+    final json = await _postPublic('/api/signup/code/resend', {
+      'ticket': ticket,
+    });
+    return json['notice'] as String;
+  }
+
+  // POST /api/find/id. 가입한 이메일이든 아니든 같은 답이다. 돌려주는 것은 메일을 보낸 이메일
+  Future<String> findId(String email) async {
+    final json = await _postPublic('/api/find/id', {'email': email.trim()});
+    return json['email'] as String;
+  }
+
+  // POST /api/find/password. 아이디와 이메일이 맞지 않아도 같은 답이다 (메일로만 갈린다)
+  Future<CodeSent> startPasswordFind(String loginId, String email) async {
+    final json = await _postPublic('/api/find/password', {
+      'loginId': loginId.trim(),
+      'email': email.trim(),
+    });
+    return CodeSent.fromJson(json);
+  }
+
+  // POST /api/find/password/code. 맞으면 새 찾기표와 아이디를 돌려준다
+  Future<CodeChecked> confirmPasswordFind(String ticket, String code) async {
+    final json = await _postPublic('/api/find/password/code', {
+      'ticket': ticket,
+      'code': code.trim(),
+    });
+    return CodeChecked.fromJson(json);
+  }
+
+  // POST /api/find/password/code/resend. 돌려주는 것은 다시 보냈다는 알림
+  Future<String> resendPasswordCode(String ticket) async {
+    final json = await _postPublic('/api/find/password/code/resend', {
+      'ticket': ticket,
+    });
+    return json['notice'] as String;
+  }
+
+  // POST /api/find/password/new. 정하면 그 계정의 로그인이 모두 끝나고 이 앱만 새로 로그인한다
+  // 받은 로그인 값을 로그인 상태와 휴대폰의 보관함에 두고, 서버의 알림을 돌려준다
+  Future<String> resetPassword({
+    required String ticket,
+    required String password,
+    required String passwordAgain,
+  }) async {
+    final json = await _postPublic('/api/find/password/new', {
+      'ticket': ticket,
+      'password': password,
+      'passwordAgain': passwordAgain,
+    });
+    await _startLogin(json);
+    return json['notice'] as String;
+  }
+
+  // 가입이나 새 비밀번호로 받은 로그인을 둔다
+  // 앞서 다른 로그인이 있었으면(계정 탭의 "지금 비밀번호를 모르겠어요"로 연 비밀번호 찾기) 그 로그인을 서버에서 끝낸다:
+  // 같은 계정이면 서버가 이미 끝냈고(새 비밀번호를 정하면 그 계정의 로그인이 모두 끝난다), 다른 계정이면 남지 않게 끝낸다 (웹도 이 브라우저의 앞 로그인을 끝낸다)
+  Future<void> _startLogin(Map<String, dynamic> json) async {
+    final previous = session.token;
+    final token = json['token'] as String;
+    await session.save(
+      LoginUser(token: token, nickname: json['nickname'] as String),
+      newMember: true,
+    );
+    if (previous != null && previous != token) {
+      unawaited(_endLogin(previous));
+    }
+  }
+
+  // 로그인 없이 JSON을 보내고 200의 JSON을 읽는다 (가입과 찾기). 200이 아니면 ApiException을 던진다
+  Future<Map<String, dynamic>> _postPublic(
+    String path,
+    Map<String, Object> body,
+  ) async {
+    final response = await _client
+        .post(
+          Uri.parse('$baseUrl$path'),
+          headers: _jsonHeaders,
+          body: jsonEncode(body),
+        )
+        .timeout(_timeout);
+    return _readJson(response);
+  }
+
   // 받은 닉네임이 로그인 상태의 닉네임과 다르면 맞춘다 (그사이 로그아웃했거나 다른 계정이면 그대로 둔다. _askLogin과 같다)
   Future<void> _syncNickname(String token, String nickname) async {
     if (session.token == token && session.user?.nickname != nickname) {
@@ -312,13 +431,14 @@ class ApiClient {
   }
 
   // 이 로그인 값을 서버에서 끝낸다 (로그아웃처럼 보낸다. 알리지 못해도 30일이 지나면 끝난다)
+  // 비밀번호를 바꾼 답이 늦게 온 때(JM-154)와, 가입이나 새 비밀번호로 앞의 로그인을 바꾼 때(JM-155) 부른다
   Future<void> _endLogin(String token) async {
     try {
       await _client
           .post(Uri.parse('$baseUrl/api/logout'), headers: _loginHeaders(token))
           .timeout(_timeout);
     } catch (error) {
-      debugPrint('바꾼 비밀번호의 새 로그인을 끝내지 못했다: $error');
+      debugPrint('남은 로그인을 서버에서 끝내지 못했다: $error');
     }
   }
 

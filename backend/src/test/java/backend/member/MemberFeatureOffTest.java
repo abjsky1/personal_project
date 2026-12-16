@@ -125,6 +125,12 @@ class MemberFeatureOffTest {
             mockMvc.perform(post(path).header(HttpHeaders.AUTHORIZATION , "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"nickname\":\"\",\"password\":\"\"}")).andExpect(status().isNotFound());
         }
+        // 앱의 가입과 찾기도 없는 주소다 (JM-155). 칸 검사에 걸릴 빈 값을 보낸다: 칸의 문구(400)가 아니라 404여야 한다
+        for(String path : new String[] {"/api/signup" , "/api/signup/code" , "/api/signup/code/resend" , "/api/find/id" , "/api/find/password" ,
+                "/api/find/password/code" , "/api/find/password/code/resend" , "/api/find/password/new"}){
+            mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{\"loginId\":\"\",\"email\":\"\",\"ticket\":\"\"}"))
+                    .andExpect(status().isNotFound());
+        }
         mockMvc.perform(multipart("/api/posts").header(HttpHeaders.AUTHORIZATION , "Bearer " + token))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("LOGIN_EXPIRED"));
     }

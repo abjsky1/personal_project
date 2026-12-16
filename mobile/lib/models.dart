@@ -1803,6 +1803,51 @@ class MyAccount {
   }
 }
 
+// 가입이나 비밀번호 찾기를 시작한 답 (JM-155, POST /api/signup, POST /api/find/password)
+// ticket: 이 가입이나 찾기의 표. 화면이 들고 있다가 코드를 넣을 때와 다시 받을 때 보낸다 (휴대폰의 보관함에는 남기지 않는다)
+// email: 메일을 보낸 주소 (서버가 소문자로 맞춘 값). 코드 칸 위의 "...로 메일을 보냈어요."에 쓴다
+class CodeSent {
+  const CodeSent({required this.ticket, required this.email});
+
+  final String ticket;
+  final String email;
+
+  factory CodeSent.fromJson(Map<String, dynamic> json) {
+    return CodeSent(
+      ticket: json['ticket'] as String,
+      email: json['email'] as String,
+    );
+  }
+
+  // 개발 로그에 찍혀도 표는 보이지 않게 가린다
+  @override
+  String toString() {
+    return 'CodeSent(ticket: (가림), email: $email)';
+  }
+}
+
+// 비밀번호 찾기에서 코드를 맞힌 답 (JM-155, POST /api/find/password/code)
+// ticket: 새 찾기표 (코드를 맞히면 서버가 표를 새것으로 바꾼다). 새 비밀번호를 정할 때 보낸다
+// loginId: 새 비밀번호를 정할 아이디 (새 비밀번호 칸 위의 "아이디 ...의 새 비밀번호를 정해요.")
+class CodeChecked {
+  const CodeChecked({required this.ticket, required this.loginId});
+
+  final String ticket;
+  final String loginId;
+
+  factory CodeChecked.fromJson(Map<String, dynamic> json) {
+    return CodeChecked(
+      ticket: json['ticket'] as String,
+      loginId: json['loginId'] as String,
+    );
+  }
+
+  @override
+  String toString() {
+    return 'CodeChecked(ticket: (가림), loginId: $loginId)';
+  }
+}
+
 // 서버의 칸 문구들 [{"field": "nickname", "message": "..."}, ...]를 "칸 이름 → 문구들"로 묶는다 (한 칸에 문구가 둘일 수 있다)
 // 오류 답(ApiException)과 결과지를 읽은 답(AppSheet, JM-149)이 같이 쓴다. 모양이 다른 것은 건너뛴다
 Map<String, List<String>> fieldErrorsOf(Object? list) {

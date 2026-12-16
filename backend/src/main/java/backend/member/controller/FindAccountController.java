@@ -35,6 +35,16 @@ public class FindAccountController {
     // 찾기표 쿠키의 길이 (가입표와 같다)
     private static final Duration TICKET_LIFE = Duration.ofHours(1);
 
+    // 찾기의 문구: 웹의 찾기 화면들과 앱의 찾기 API(AppFindAccountApiController, JM-155)가 함께 쓴다
+    // 코드를 넣을 때의 문구 셋과 다시 받기의 1분은 가입과 같다 (SignupController)
+    public static final String MAIL_LIMITED = "지금은 메일을 보낼 수 없어요. 잠시 후 다시 해 주세요.";
+    // "코드를"이 아니라 "메일을": 아이디와 이메일이 맞지 않으면 코드 대신 맞는 계정이 없다는 안내가 다시 간다
+    public static final String MAIL_RESENT = "메일을 다시 보냈어요. 앞에 받은 코드는 쓸 수 없어요.";
+    public static final String RESEND_TOO_MANY = "코드를 여러 번 보내서 더 보낼 수 없어요. 나중에 비밀번호 찾기를 다시 해 주세요.";
+    public static final String VERIFIED_EXPIRED = "코드를 확인한 지 10분이 지났어요. 처음부터 다시 해 주세요.";
+    public static final String ALREADY_RESET = "비밀번호가 이미 바뀌었을 수 있어요. 새 비밀번호로 로그인해 보세요.";
+    public static final String PASSWORD_RESET = "새 비밀번호를 정했어요. 다른 기기의 로그인은 모두 끊었어요.";
+
     private final FindAccountService findAccountService;
     private final LoginService loginService;
 
@@ -52,7 +62,7 @@ public class FindAccountController {
             return "member/find-id";
         }
         if(!findAccountService.findId(form.getEmail() , request.getRemoteAddr())){
-            bindingResult.rejectValue("email" , "limited" , "지금은 메일을 보낼 수 없어요. 잠시 후 다시 해 주세요.");
+            bindingResult.rejectValue("email" , "limited" , MAIL_LIMITED);
             return "member/find-id";
         }
         redirectAttributes.addFlashAttribute("sentTo" , form.getEmail().strip());
@@ -73,7 +83,7 @@ public class FindAccountController {
         }
         FindAccountService.Start start = findAccountService.startPasswordFind(form.getLoginId() , form.getEmail() , Requester.of(request));
         if(start.outcome() == FindAccountService.StartOutcome.TOO_MANY){
-            bindingResult.rejectValue("email" , "limited" , "지금은 메일을 보낼 수 없어요. 잠시 후 다시 해 주세요.");
+            bindingResult.rejectValue("email" , "limited" , MAIL_LIMITED);
             return "member/find-password";
         }
         MemberCookies.write(request , response , MemberCookies.RESET , start.ticket() , TICKET_LIFE);
@@ -105,9 +115,9 @@ public class FindAccountController {
                 }
                 return "redirect:/find/password/new";
             }
-            case WRONG -> redirectAttributes.addFlashAttribute("codeError" , "코드가 달라요. 앞으로 " + confirm.triesLeft() + "번 더 넣을 수 있어요.");
-            case USED_UP -> redirectAttributes.addFlashAttribute("codeError" , "이 코드는 더 쓸 수 없어요. 코드를 다시 받아 주세요.");
-            case LIMITED -> redirectAttributes.addFlashAttribute("codeError" , "오늘은 코드를 여러 번 넣어서 더 넣을 수 없어요. 내일 다시 해 주세요.");
+            case WRONG -> redirectAttributes.addFlashAttribute("codeError" , SignupController.wrongCode(confirm.triesLeft()));
+            case USED_UP -> redirectAttributes.addFlashAttribute("codeError" , SignupController.CODE_USED_UP);
+            case LIMITED -> redirectAttributes.addFlashAttribute("codeError" , SignupController.CODE_LIMITED);
             case NONE -> {
                 return "redirect:/find/password";
             }
@@ -119,10 +129,9 @@ public class FindAccountController {
     @PostMapping("/find/password/code/resend")
     public String resend(HttpServletRequest request , RedirectAttributes redirectAttributes){
         switch(findAccountService.resend(ticketOf(request) , request.getRemoteAddr())){
-            // "코드를"이 아니라 "메일을": 아이디와 이메일이 맞지 않으면 코드 대신 맞는 계정이 없다는 안내가 다시 간다
-            case SENT -> redirectAttributes.addFlashAttribute("codeNotice" , "메일을 다시 보냈어요. 앞에 받은 코드는 쓸 수 없어요.");
-            case WAIT -> redirectAttributes.addFlashAttribute("codeError" , "코드를 보낸 지 얼마 안 됐어요. 1분 뒤에 다시 받아 주세요.");
-            case TOO_MANY -> redirectAttributes.addFlashAttribute("codeError" , "코드를 여러 번 보내서 더 보낼 수 없어요. 나중에 비밀번호 찾기를 다시 해 주세요.");
+            case SENT -> redirectAttributes.addFlashAttribute("codeNotice" , MAIL_RESENT);
+            case WAIT -> redirectAttributes.addFlashAttribute("codeError" , SignupController.RESEND_WAIT);
+            case TOO_MANY -> redirectAttributes.addFlashAttribute("codeError" , RESEND_TOO_MANY);
             case NONE -> {
             }
         }
@@ -165,7 +174,7 @@ public class FindAccountController {
         loginService.logout(MemberCookies.read(request , MemberCookies.LOGIN) , requester);
         MemberCookies.write(request , response , MemberCookies.LOGIN , loginService.start(memberId.get() , form.isKeep() , requester) ,
                 form.isKeep() ? LoginService.KEEP : null);
-        redirectAttributes.addFlashAttribute("accountNotice" , "새 비밀번호를 정했어요. 다른 기기의 로그인은 모두 끊었어요.");
+        redirectAttributes.addFlashAttribute("accountNotice" , PASSWORD_RESET);
         return "redirect:/me/account";
     }
 
@@ -183,7 +192,7 @@ public class FindAccountController {
         if(step == FindAccountService.Step.EXPIRED){
             findAccountService.forget(ticket);
             MemberCookies.remove(request , response , MemberCookies.RESET);
-            redirectAttributes.addFlashAttribute("findError" , "코드를 확인한 지 10분이 지났어요. 처음부터 다시 해 주세요.");
+            redirectAttributes.addFlashAttribute("findError" , VERIFIED_EXPIRED);
             return "redirect:/find/password";
         }
         // 새 비밀번호를 보냈는데 찾기표의 찾기 줄이 없다: 이 찾기나 같은 계정의 다른 찾기(두 번 누름, 다른 브라우저)가
@@ -191,7 +200,7 @@ public class FindAccountController {
         // 화면을 열 때(GET)는 알리지 않는다: 코드를 맞힌 뒤 바뀐 찾기표를 받지 못한 경우에도 줄이 없어서, 그때 이 말은 틀린 말이다
         if(submitted && MemberTokens.isToken(ticket)){
             MemberCookies.remove(request , response , MemberCookies.RESET);
-            redirectAttributes.addFlashAttribute("loginNotice" , "비밀번호가 이미 바뀌었을 수 있어요. 새 비밀번호로 로그인해 보세요.");
+            redirectAttributes.addFlashAttribute("loginNotice" , ALREADY_RESET);
             return "redirect:/login";
         }
         return "redirect:/find/password";
