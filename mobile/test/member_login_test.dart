@@ -13,6 +13,7 @@ import 'package:jjikmuk/models.dart';
 import 'package:jjikmuk/my_page.dart';
 import 'package:jjikmuk/post_detail_page.dart';
 import 'package:jjikmuk/post_edit_forms.dart';
+import 'package:jjikmuk/signup_pages.dart';
 import 'package:jjikmuk/upload_page.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -533,7 +534,6 @@ void main() {
           '회원가입',
           '아이디 찾기',
           '비밀번호 찾기',
-          '회원가입과 아이디, 비밀번호 찾기는 웹 화면에서 해요. 마치고 이 앱으로 돌아와 로그인해 주세요.',
         ]) {
           expect(find.text(text), findsOneWidget, reason: text);
         }
@@ -655,32 +655,51 @@ void main() {
       expect(api.session.loggedIn, isFalse);
     });
 
-    testWidgets('회원가입과 찾기는 앱 안의 브라우저로 웹 화면을 열고, 열지 못하면 알린다', (tester) async {
-      final opened = <Uri>[];
-      var canOpen = true;
-      final original = openWebPage;
-      openWebPage = (uri) async {
-        opened.add(uri);
-        return canOpen;
-      };
-      addTearDown(() => openWebPage = original);
-      await showMyPage(tester);
+    testWidgets('회원가입과 찾기는 앱 안의 화면을 열고(JM-155), 열 때 로그인하지 못한 까닭과 칸의 초점을 지운다', (
+      tester,
+    ) async {
+      final (:server, :api) = await showMyPage(tester);
+      server.answers[loginKey] = errorResponse(
+        401,
+        'LOGIN_FAILED',
+        '아이디나 비밀번호가 맞지 않습니다.',
+      );
 
-      await tester.tap(find.text('회원가입'));
-      await tester.tap(find.text('아이디 찾기'));
-      await tester.tap(find.text('비밀번호 찾기'));
-      await tester.pumpAndSettle();
-      expect(opened, [
-        Uri.parse('https://test/signup'),
-        Uri.parse('https://test/find/id'),
-        Uri.parse('https://test/find/password'),
-      ]);
-      expect(find.text('웹 화면을 열지 못했어요.'), findsNothing);
+      for (final (link, title) in [
+        ('회원가입', SignupPage),
+        ('아이디 찾기', FindIdPage),
+        ('비밀번호 찾기', FindPasswordPage),
+      ]) {
+        // 로그인하지 못한 바로 뒤에 링크를 누른다 (칸에 초점을 다시 주지 않는다. JM-155 리뷰:
+        // 화면 묶음의 초점만 떼던 때는 돌아오면 비밀번호 칸에 초점이 돌아와 자판이 떴다)
+        await tester.enterText(field(0), 'jmapp');
+        await tester.enterText(field(1), 'wrong-pass');
+        expect(tester.testTextInput.isVisible, isTrue);
+        await tester.tap(find.widgetWithText(GreenButton, '로그인'));
+        await tester.pumpAndSettle();
+        expect(find.text('아이디나 비밀번호가 맞지 않습니다.'), findsOneWidget);
+        expect(tester.testTextInput.isVisible, isFalse);
 
-      canOpen = false;
-      await tester.tap(find.text('회원가입'));
-      await tester.pumpAndSettle();
-      expect(find.text('웹 화면을 열지 못했어요.'), findsOneWidget);
+        await tester.tap(find.widgetWithText(TextButton, link));
+        await tester.pumpAndSettle();
+        expect(find.byType(title), findsOneWidget, reason: link);
+        // 웹 화면은 열지 않는다 (가입과 찾기는 로그인 없이 /api로 보낸다)
+        expect(
+          server.received.where((key) => !key.startsWith('POST /api/login')),
+          isEmpty,
+        );
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(title), findsNothing);
+        expect(find.text('아이디나 비밀번호가 맞지 않습니다.'), findsNothing);
+        expect(
+          FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<CommentInputField>(),
+          isNull,
+          reason: link,
+        );
+        expect(tester.testTextInput.isVisible, isFalse, reason: link);
+      }
     });
 
     testWidgets('다른 화면에서 로그인이 끝난 것을 알면 로그인 칸이 되고 안내가 보인다. 다시 로그인하면 안내는 사라진다', (

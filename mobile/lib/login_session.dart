@@ -163,6 +163,13 @@ class LoginSession extends ChangeNotifier {
 
   String? get endedToken => _endedToken;
 
+  // 로그인한 채 다른 회원으로 바로 바꾼 횟수 (JM-155 리뷰). 마이페이지가 탭의 열쇠로 써서, 바뀌면 탭을 새로 만든다
+  // (전에는 다른 회원이 되려면 늘 로그아웃을 거쳐 탭이 새로 만들어졌다. 계정 탭에서 다른 계정의 비밀번호를 찾아 정하면
+  // 로그아웃 없이 바뀌어, 앞 회원의 계정 탭, 내 글, 몸 탭의 칸이 남았다)
+  int _switches = 0;
+
+  int get switches => _switches;
+
   // 앱을 켤 때 휴대폰에 남긴 로그인을 읽는다 (main이 부르고, 이어서 ApiClient.checkLogin이 서버에 묻는다)
   Future<void> restore() async {
     final changes = _changes;
@@ -175,7 +182,12 @@ class LoginSession extends ChangeNotifier {
   }
 
   // 로그인했다 (닉네임이 바뀐 것을 알았을 때도). 화면을 먼저 바꾸고 휴대폰에 남긴다
-  Future<void> save(LoginUser user) async {
+  // newMember: 가입이나 비밀번호 찾기로 새 로그인을 받았다. 그때 로그인해 있던 회원과 닉네임이 다르면 다른 회원이다
+  // (닉네임은 겹치지 않는다. 같은 회원이면 탭을 그대로 둬 계정 탭에서 연 찾기를 마치고도 계정 탭에 남는다)
+  Future<void> save(LoginUser user, {bool newMember = false}) async {
+    if (newMember && _user != null && _user!.nickname != user.nickname) {
+      _switches++;
+    }
     _changes++;
     _user = user;
     _notice = null;

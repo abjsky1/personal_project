@@ -10,6 +10,7 @@ import 'package:jjikmuk/liked_posts.dart';
 import 'package:jjikmuk/login_session.dart';
 import 'package:jjikmuk/my_account_tab.dart';
 import 'package:jjikmuk/my_page.dart';
+import 'package:jjikmuk/signup_pages.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -737,19 +738,14 @@ void main() {
       expect(logouts, ['Bearer $tokenA', 'Bearer $tokenB']);
     });
 
-    testWidgets('"지금 비밀번호를 모르겠어요"는 웹의 비밀번호 찾기를 앱 안의 브라우저로 연다', (tester) async {
-      final opened = <Uri>[];
-      final original = openWebPage;
-      openWebPage = (uri) async {
-        opened.add(uri);
-        return true;
-      };
-      addTearDown(() => openWebPage = original);
+    testWidgets('"지금 비밀번호를 모르겠어요"는 앱 안의 비밀번호 찾기를 연다 (JM-155)', (tester) async {
       final (:server, :api) = loggedIn();
       await showAccountTab(tester, api);
       await openPassword(tester);
       await tapShown(tester, find.text('지금 비밀번호를 모르겠어요'));
-      expect(opened, [Uri.parse('https://test/find/password')]);
+      expect(find.byType(FindPasswordPage), findsOneWidget);
+      // 로그인한 채로 연다 (새 비밀번호를 정하기 전에는 이 휴대폰의 로그인을 그대로 둔다)
+      expect(api.session.token, tokenA);
     });
   });
 
@@ -975,6 +971,162 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AccountWithdrawPage), findsNothing);
       expect(find.text(LoginSession.endedText), findsOneWidget);
+    });
+  });
+
+  // 비밀번호 바꾸기와 탈퇴의 "모르겠어요"로 연 비밀번호 찾기 (JM-155 PR 전 검토)
+  group('찾기 화면에 갔다 오기', () {
+    // 바꾸지 못한 바로 뒤에 찾기를 열고 돌아온다 (칸에 초점을 다시 주지 않는다). 화면마다 따로 두어, 고친 줄을 되돌리면 따로 실패한다
+    for (final (name, open, key, wrong, link, page) in [
+      (
+        '비밀번호 바꾸기',
+        '비밀번호 바꾸기',
+        passwordKey,
+        'currentPassword',
+        '지금 비밀번호를 모르겠어요',
+        AccountPasswordPage,
+      ),
+      ('탈퇴', '탈퇴', withdrawKey, 'password', '비밀번호를 모르겠어요', AccountWithdrawPage),
+    ]) {
+      testWidgets('$name를 하지 못한 뒤 찾기 화면에 갔다 와도 칸에 초점이 돌아오지 않고 자판이 뜨지 않는다', (
+        tester,
+      ) async {
+        final (:server, :api) = loggedIn();
+        await showAccountTab(tester, api);
+        server.answerJson(
+          key,
+          fieldErrorJson(wrong, '비밀번호가 맞지 않아요.'),
+          status: 400,
+        );
+        await tapShown(tester, find.text(open));
+        expect(find.byType(page), findsOneWidget);
+        if (page == AccountPasswordPage) {
+          await tester.enterText(field('지금 비밀번호'), 'old-pass-1234');
+          await tester.enterText(field('새 비밀번호'), 'new-pass-5678');
+          await tester.enterText(field('새 비밀번호 확인'), 'new-pass-5678');
+        } else {
+          await tester.enterText(field('비밀번호'), 'old-pass-1234');
+        }
+        expect(tester.testTextInput.isVisible, isTrue);
+        await tapShown(
+          tester,
+          page == AccountPasswordPage
+              ? greenButton('비밀번호 바꾸기')
+              : find.widgetWithText(FilledButton, '탈퇴하기'),
+        );
+        expect(shownText('비밀번호가 맞지 않아요.'), findsOneWidget);
+        expect(tester.testTextInput.isVisible, isFalse);
+
+        await tapShown(tester, find.text(link));
+        expect(find.byType(FindPasswordPage), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(FindPasswordPage), findsNothing);
+        expect(find.byType(page), findsOneWidget);
+        expect(
+          FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<CommentInputField>(),
+          isNull,
+        );
+        expect(tester.testTextInput.isVisible, isFalse);
+      });
+    }
+
+    testWidgets('찾기 화면에 있는 사이 로그인이 끝났으면 돌아올 때 비밀번호 바꾸기 화면도 닫고 로그인 칸이다', (
+      tester,
+    ) async {
+      final (:server, :api) = loggedIn();
+      await showAccountTab(tester, api);
+      await tapShown(tester, find.text('비밀번호 바꾸기'));
+      await tapShown(tester, find.text('지금 비밀번호를 모르겠어요'));
+      expect(find.byType(FindPasswordPage), findsOneWidget);
+      // 다른 요청이 로그인이 끝났다는 답(401)을 받았다
+      await api.session.expire(tokenA);
+      await tester.pumpAndSettle();
+      // 위에 찾기 화면이 있는 동안은 닫지 않는다
+      expect(
+        find.byType(AccountPasswordPage, skipOffstage: false),
+        findsOneWidget,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(FindPasswordPage), findsNothing);
+      expect(find.byType(AccountPasswordPage), findsNothing);
+      expect(find.byType(LoginForm), findsOneWidget);
+      expect(find.text(LoginSession.endedText), findsOneWidget);
+    });
+
+    // 새 비밀번호를 정한 답 (서버의 AppLoggedIn에 notice)
+    Map<String, dynamic> resetJson(String token, String nickname) {
+      return {
+        'token': token,
+        'nickname': nickname,
+        'notice': '새 비밀번호를 정했어요. 다른 기기의 로그인은 모두 끊었어요.',
+      };
+    }
+
+    testWidgets(
+      '로그인한 채 다른 계정의 비밀번호를 정하면 마이페이지의 탭을 새로 만든다 (앞 회원의 계정 탭이 남지 않게)',
+      (tester) async {
+        final (:server, :api) = loggedIn();
+        server.answerJson(
+          accountKey,
+          accountJson('회원시험', next: '12월 17일 9:00'),
+        );
+        await showAccountTab(tester, api);
+        expect(shownText('12월 17일 9:00부터 다시 바꿀 수 있어요.'), findsOneWidget);
+        final posts = server.received
+            .where((key) => key == 'GET /api/me/posts?page=1')
+            .length;
+
+        // 다른 회원(닉네임이 다름)의 새 로그인을 받았다 (계정 탭에서 연 비밀번호 찾기의 끝)
+        server.answerJson(
+          'POST /api/find/password/new',
+          resetJson(tokenB, '다른회원'),
+        );
+        server.answerJson(accountKey, accountJson('다른회원'));
+        await api.resetPassword(
+          ticket: 'c' * 43,
+          password: 'new-pass-5678',
+          passwordAgain: 'new-pass-5678',
+        );
+        await tester.pumpAndSettle();
+        expect(api.session.token, tokenB);
+        // 탭을 새로 만들어 내 글 탭부터 다시 받는다. 앞 회원의 계정 탭 안내는 남지 않는다
+        expect(
+          server.received
+              .where((key) => key == 'GET /api/me/posts?page=1')
+              .length,
+          posts + 1,
+        );
+        await tester.tap(tabLabel('계정'));
+        await tester.pumpAndSettle();
+        expect(shownText('12월 17일 9:00부터 다시 바꿀 수 있어요.'), findsNothing);
+        expect(textOf(tester, '닉네임'), '다른회원');
+      },
+    );
+
+    testWidgets('자기 계정의 비밀번호를 찾아 정하면 탭은 그대로 두어 계정 탭에 남는다', (tester) async {
+      final (:server, :api) = loggedIn();
+      await showAccountTab(tester, api);
+      final accounts = server.received.where((key) => key == accountKey).length;
+
+      server.answerJson(
+        'POST /api/find/password/new',
+        resetJson(tokenB, '회원시험'),
+      );
+      await api.resetPassword(
+        ticket: 'c' * 43,
+        password: 'new-pass-5678',
+        passwordAgain: 'new-pass-5678',
+      );
+      await tester.pumpAndSettle();
+      expect(api.session.token, tokenB);
+      expect(find.byType(MyAccountTab), findsOneWidget);
+      expect(
+        server.received.where((key) => key == accountKey).length,
+        accounts,
+      );
     });
   });
 }

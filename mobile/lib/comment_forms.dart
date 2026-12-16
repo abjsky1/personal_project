@@ -516,6 +516,7 @@ class CommentInputField extends StatelessWidget {
     this.hint,
     this.autofill,
     this.latinOnly = false,
+    this.email = false,
     this.flagged = false,
     this.rowValue = false,
   });
@@ -539,6 +540,8 @@ class CommentInputField extends StatelessWidget {
   // 영문 소문자와 숫자만 받는 칸 (JM-136, 로그인 아이디). 아이폰은 영문 자판으로 열고, 추천 단어를 띄우지 않는다
   // 안드로이드도 같은 칸 종류(보이는 비밀번호)로 알려 추천 단어를 끈다. 자동 채우기는 autofill의 뜻을 따른다
   final bool latinOnly;
+  // 이메일 칸 (JM-155, 가입과 찾기): 이메일 자판(@와 .이 있다)으로 열고, 추천 단어와 자동 고침을 쓰지 않는다
+  final bool email;
   // 맞춰 보기에 걸린 체성분 칸 (JM-147, 웹의 .comp-field.comp-flag input: 노란 테두리와 노란 바탕)
   final bool flagged;
   // 결과지 확인 화면의 숫자 칸 (JM-149, 웹의 .comp-row input: 글자를 오른쪽에 붙이고 굵게 600)
@@ -568,7 +571,7 @@ class CommentInputField extends StatelessWidget {
         // 비밀번호 칸이어도 휴대폰의 비밀번호 저장과 자동 채우기를 쓰지 않는다 (사이트 계정이 아니라 댓글마다 정하는 값)
         // 로그인 칸만 쓴다 (autofill)
         autofillHints: autofill,
-        enableSuggestions: !password && !latinOnly,
+        enableSuggestions: !password && !latinOnly && !email,
         // 자동 고침은 내용 칸에만 (닉네임과 비밀번호는 쓴 그대로)
         autocorrect: lines > 1,
         minLines: lines,
@@ -581,6 +584,8 @@ class CommentInputField extends StatelessWidget {
             ? const TextInputType.numberWithOptions(decimal: true)
             : latinOnly
             ? TextInputType.visiblePassword
+            : email
+            ? TextInputType.emailAddress
             : TextInputType.text,
         inputFormatters: number
             ? [FilteringTextInputFormatter.digitsOnly]

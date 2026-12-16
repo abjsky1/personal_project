@@ -134,6 +134,16 @@ public enum ErrorCode {
     // 401: 앱이 실어 보낸 로그인 값이 끝났거나 틀림 (30일이 지남, 로그아웃, 웹에서 비밀번호를 바꾸거나 다른 기기를 모두 로그아웃함, 탈퇴. JM-136)
     // 앱은 이 답을 받으면 기기에 둔 로그인 값을 지우고 로그인 전 화면으로 돌아간다
     LOGIN_EXPIRED(HttpStatus.UNAUTHORIZED , "로그인이 끝났어요. 마이페이지에서 다시 로그인해 주세요."),
+    // 앱의 가입과 비밀번호 찾기 (JM-155). 앱이 이 문구를 그대로 보여 줘서 해요체로 쓴다
+    // 410: 앱이 보낸 가입표의 가입이 없음 (틀린 값이거나, 이미 가입을 마쳤거나, 그사이 다른 사람이 같은 아이디나 닉네임으로 가입해 지움)
+    // 앱은 가입 칸으로 돌아가 이 문구를 보인다. 다른 사람이 먼저 가입한 때는 웹의 가입 화면과 같은 문구를 붙인다 (SignupController.TAKEN_MEANWHILE)
+    SIGNUP_GONE(HttpStatus.GONE , "진행 중인 가입이 없어요. 처음부터 다시 해 주세요."),
+    // 410: 앱이 보낸 찾기표의 비밀번호 찾기가 없거나, 코드를 맞힌 지 10분이 지남 (그때는 웹과 같은 문구, FindAccountController.VERIFIED_EXPIRED)
+    // 앱은 비밀번호 찾기의 첫 칸으로 돌아가 이 문구를 보인다
+    FIND_GONE(HttpStatus.GONE , "진행 중인 비밀번호 찾기가 없어요. 처음부터 다시 해 주세요."),
+    // 409: 새 비밀번호를 보냈는데 이 찾기가 없음. 이 찾기나 같은 계정의 다른 찾기가 먼저 새 비밀번호를 정해 지워졌다 (두 번 누름, 다른 기기)
+    // 웹의 새 비밀번호 화면과 같은 문구다 (FindAccountController.ALREADY_RESET). 앱은 로그인 칸으로 돌아가 이 문구를 보인다
+    PASSWORD_ALREADY_RESET(HttpStatus.CONFLICT , "비밀번호가 이미 바뀌었을 수 있어요. 새 비밀번호로 로그인해 보세요."),
 
     // ---- 앱 (JM-90) ----
     // 400: 앱 조회 기록(POST /api/posts/{id}/app-view, POST /api/notices/{id}/app-view)에 앱 이름표(User-Agent)가 없거나 모양이 다름

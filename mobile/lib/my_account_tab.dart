@@ -5,7 +5,7 @@ import 'comment_forms.dart';
 import 'common_widgets.dart';
 import 'login_session.dart';
 import 'models.dart';
-import 'my_page.dart';
+import 'signup_pages.dart';
 import 'styles.dart';
 
 // 마이페이지의 계정 탭 (JM-154, 웹의 계정 화면 /me/account와 같은 차례와 글자)
@@ -409,7 +409,8 @@ class _AccountPasswordPageState extends State<AccountPasswordPage> {
     if (_sending) {
       return;
     }
-    FocusScope.of(context).unfocus();
+    // 칸 자신의 초점을 뗀다 (화면 묶음의 초점만 떼면 바꾸지 못한 뒤 찾기 화면에 갔다 오면 자판이 다시 뜬다, JM-155 리뷰)
+    forgetFocus();
     setState(() {
       _sending = true;
       _fieldErrors = {};
@@ -615,7 +616,8 @@ class _AccountWithdrawPageState extends State<AccountWithdrawPage> {
     if (_sending) {
       return;
     }
-    FocusScope.of(context).unfocus();
+    // 칸 자신의 초점을 뗀다 (화면 묶음의 초점만 떼면 바꾸지 못한 뒤 찾기 화면에 갔다 오면 자판이 다시 뜬다, JM-155 리뷰)
+    forgetFocus();
     setState(() {
       _sending = true;
       _errors = null;
@@ -898,7 +900,8 @@ class _Bullets extends StatelessWidget {
   }
 }
 
-// "비밀번호를 모르겠어요": 웹의 비밀번호 찾기를 앱 안의 브라우저로 연다 (웹의 .form-links: 위 16, 가운데)
+// "비밀번호를 모르겠어요": 앱 안의 비밀번호 찾기를 연다 (JM-155. 전에는 웹 화면을 앱 안의 브라우저로 열었다. 웹의 .form-links: 위 16, 가운데)
+// 새 비밀번호를 정하면 이 휴대폰은 새 로그인으로 바뀌고 마이페이지로 돌아간다
 class _FindPasswordLink extends StatelessWidget {
   const _FindPasswordLink({required this.api, required this.text});
 
@@ -912,12 +915,18 @@ class _FindPasswordLink extends StatelessWidget {
       child: Center(
         child: TextButton(
           onPressed: () async {
-            final opened = await openWebPage(api.webPage('/find/password'));
-            if (!opened && context.mounted) {
-              ScaffoldMessenger.of(
-                context,
-              ).showSnackBar(const SnackBar(content: Text('웹 화면을 열지 못했어요.')));
+            forgetFocus();
+            await Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (context) => FindPasswordPage(api: api),
+              ),
+            );
+            // 찾기 화면에 있는 사이 로그인이 끝났으면 돌아와서 이 화면(비밀번호 바꾸기, 탈퇴)도 닫는다.
+            // 위에 다른 화면이 있으면 로그인이 끝난 것을 보고도 닫지 못한다 (leaveIfLoggedOut은 맨 위일 때만, JM-155 리뷰)
+            if (!context.mounted) {
+              return;
             }
+            leaveIfLoggedOut(context, api.session);
           },
           style: TextButton.styleFrom(
             foregroundColor: AppColors.green,

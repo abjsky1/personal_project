@@ -10,12 +10,13 @@ import 'my_account_tab.dart';
 import 'my_body_tab.dart';
 import 'my_days_tab.dart';
 import 'my_posts_tab.dart';
+import 'signup_pages.dart';
 import 'styles.dart';
 
 // 마이페이지 탭 (JM-136). 로그인하지 않았으면 로그인 칸, 로그인했으면 탭 넷: 내 글 | 내 기록 | 몸 | 계정 (JM-140, 몸은 JM-144)
 // 로그인 칸은 웹의 로그인 화면(member/login.jsp)과 같은 칸, 같은 문구, 같은 차례다.
 // 앱의 로그인은 늘 30일 이어져서 웹의 "로그인 유지 (30일)" 칸 대신 안내 한 줄을 둔다
-// 회원가입, 아이디 찾기, 비밀번호 찾기는 앱 안의 브라우저로 웹 화면을 연다 (앱 안의 가입과 찾기는 뒤의 조각)
+// 회원가입, 아이디 찾기, 비밀번호 찾기는 앱 안의 화면으로 연다 (JM-155, signup_pages.dart. 전에는 앱 안의 브라우저로 웹 화면을 열었다)
 // 로그인 상태(api.session)가 바뀌면 다시 그린다: 로그인, 로그아웃, 다른 화면에서 로그인이 끝난 것을 알았을 때
 // (ListenableBuilder: listenable이 바뀌었다고 알릴 때마다 builder를 다시 부른다)
 class MyPage extends StatelessWidget {
@@ -48,7 +49,13 @@ class MyPage extends StatelessWidget {
             ),
           );
         }
-        return _MemberTabs(api: api, user: user, active: active);
+        // 다른 회원으로 바로 바뀌면(계정 탭에서 다른 계정의 비밀번호를 찾아 정함) 탭을 새로 만든다 (JM-155 리뷰)
+        return _MemberTabs(
+          key: ValueKey(api.session.switches),
+          api: api,
+          user: user,
+          active: active,
+        );
       },
     );
   }
@@ -78,6 +85,7 @@ class _MemberTabBar extends StatelessWidget implements PreferredSizeWidget {
 
 class _MemberTabs extends StatelessWidget {
   const _MemberTabs({
+    super.key,
     required this.api,
     required this.user,
     required this.active,
@@ -198,7 +206,9 @@ class _LoginFormState extends State<LoginForm> {
     if (_sending) {
       return;
     }
-    FocusScope.of(context).unfocus();
+    // 칸 자신의 초점을 뗀다. 화면 묶음의 초점만 떼면 그 기억이 남아, 로그인하지 못한 뒤
+    // 가입이나 찾기 화면에 갔다 오면 칸에 초점이 돌아와 자판이 뜬다 (JM-155 리뷰, JM-154와 같은 모양)
+    forgetFocus();
     // 1. 빈 칸은 보내지 않는다 (아이디의 앞뒤 빈칸은 서버가 뗀다)
     if (_loginId.text.trim().isEmpty || _password.text.isEmpty) {
       setState(() {
@@ -227,13 +237,19 @@ class _LoginFormState extends State<LoginForm> {
     }
   }
 
-  // 앱 안의 브라우저로 웹 화면을 연다 (회원가입, 아이디 찾기, 비밀번호 찾기)
-  Future<void> _openWeb(String path) async {
-    final opened = await openWebPage(widget.api.webPage(path));
-    if (!opened && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('웹 화면을 열지 못했어요.')));
+  // 회원가입이나 찾기 화면을 연다 (JM-155). 로그인을 보내는 동안에는 열지 않는다
+  // 열기 전에 칸의 초점을 뗀다: 돌아올 때 아이디 칸에 초점이 되돌아가 자판이 뜨지 않게 (JM-154에서 찾은 것과 같다)
+  // 로그인하지 못한 까닭도 지운다 (웹은 다른 화면에 갔다 오면 로그인 화면을 새로 연다)
+  void _open(Widget Function(ApiClient api) page) {
+    if (_sending) {
+      return;
     }
+    forgetFocus();
+    setState(() {
+      _error = null;
+    });
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (context) => page(widget.api)));
   }
 
   @override
@@ -294,7 +310,10 @@ class _LoginFormState extends State<LoginForm> {
                   '처음이세요?',
                   style: TextStyle(fontSize: 16, color: AppColors.gray),
                 ),
-                _WebLink(text: '회원가입', onTap: () => _openWeb('/signup')),
+                _FormLink(
+                  text: '회원가입',
+                  onTap: () => _open((api) => SignupPage(api: api)),
+                ),
               ],
             ),
           ),
@@ -304,24 +323,26 @@ class _LoginFormState extends State<LoginForm> {
               alignment: WrapAlignment.center,
               spacing: 12,
               children: [
-                _WebLink(text: '아이디 찾기', onTap: () => _openWeb('/find/id')),
-                _WebLink(
+                _FormLink(
+                  text: '아이디 찾기',
+                  onTap: () => _open((api) => FindIdPage(api: api)),
+                ),
+                _FormLink(
                   text: '비밀번호 찾기',
-                  onTap: () => _openWeb('/find/password'),
+                  onTap: () => _open((api) => FindPasswordPage(api: api)),
                 ),
               ],
             ),
           ),
-          const Hint('회원가입과 아이디, 비밀번호 찾기는 웹 화면에서 해요. 마치고 이 앱으로 돌아와 로그인해 주세요.'),
         ],
       ),
     );
   }
 }
 
-// 웹 화면을 여는 링크 글자 (웹의 링크: 초록 밑줄). 누르는 자리는 48 높이다
-class _WebLink extends StatelessWidget {
-  const _WebLink({required this.text, required this.onTap});
+// 가입과 찾기를 여는 링크 글자 (웹의 링크: 초록 밑줄). 누르는 자리는 48 높이다
+class _FormLink extends StatelessWidget {
+  const _FormLink({required this.text, required this.onTap});
 
   final String text;
   final VoidCallback onTap;
