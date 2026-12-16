@@ -486,6 +486,46 @@ void main() {
       },
     );
 
+    // 닉네임을 보낸 뒤 다른 화면에 갔다 오는 차례 (배포 뒤 사진에서 찾음). 화면마다 따로 두어, 고친 줄을 되돌리면 둘 다 따로 실패한다
+    for (final (name, opener, page) in [
+      ('비밀번호 바꾸기 화면', '비밀번호 바꾸기', AccountPasswordPage),
+      ('탈퇴 화면', '탈퇴', AccountWithdrawPage),
+    ]) {
+      testWidgets(
+        '닉네임을 보낸 뒤 $name에 갔다 와도 닉네임 칸에 초점이 돌아오지 않고 자판이 뜨지 않는다 (배포 뒤 사진에서 찾음)',
+        (tester) async {
+          final (:server, :api) = loggedIn();
+          await showAccountTab(tester, api);
+          server.answerJson(
+            nicknameKey,
+            fieldErrorJson('nickname', '지금 닉네임과 같아요.'),
+            status: 400,
+          );
+
+          // 칸에 쓰고 [닉네임 바꾸기]를 누른다 (위의 초안 테스트와 달리 칸에 초점을 다시 주지 않고 다른 화면을 연다)
+          await tester.enterText(field('닉네임'), '쓰던닉네임');
+          expect(tester.testTextInput.isVisible, isTrue);
+          await tapShown(tester, greenButton('닉네임 바꾸기'));
+          expect(shownText('지금 닉네임과 같아요.'), findsOneWidget);
+          expect(tester.testTextInput.isVisible, isFalse);
+
+          // 그 화면을 열고 아무것도 하지 않고 돌아온다 (뒤로 단추: PopScope를 거친다)
+          await tapShown(tester, find.text(opener));
+          expect(find.byType(page), findsOneWidget);
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          expect(find.byType(page), findsNothing);
+          expect(
+            FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<CommentInputField>(),
+            isNull,
+          );
+          expect(tester.testTextInput.isVisible, isFalse);
+          expect(server.received.where((key) => key == nicknameKey).length, 1);
+        },
+      );
+    }
+
     testWidgets('바꾸지 못하면 웹과 같은 자리에 서버의 문구이고 비밀번호 칸은 빈다. 로그인 값은 그대로', (
       tester,
     ) async {
