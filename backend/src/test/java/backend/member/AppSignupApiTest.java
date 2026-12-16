@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.model;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.charset.StandardCharsets;
@@ -50,6 +51,7 @@ import backend.member.service.MemberMailer;
 import backend.member.service.MemberTokens;
 import backend.userevent.model.vo.Requester;
 import jakarta.persistence.EntityManager;
+import jakarta.servlet.http.Cookie;
 import tools.jackson.databind.json.JsonMapper;
 
 // 앱의 회원가입과 아이디, 비밀번호 찾기 API (JM-155)를 실제 요청과 실제 DB로 확인한다
@@ -58,18 +60,21 @@ import tools.jackson.databind.json.JsonMapper;
 // - 맞는 계정이 있든 없든 답이 같은지 (메일에서만 갈린다)
 // 코드를 넣는 사이 다른 사람이 같은 아이디로 가입한 갈래는 AppSignupRaceTest가 본다 (DB의 유일 조건이 막는 것이라 테스트 트랜잭션 안에서는 볼 수 없다)
 // 메일은 보내지 않고(MockitoBean) 보내려던 코드를 꺼내 쓴다
-// IP는 192.0.2.0/24(문서용으로 남겨 둔 대역, 다른 회원 테스트가 쓰지 않는다)를 테스트마다 다르게 쓴다: 메일 한도(MemberLimiter)는 IP마다 센다
+// IP는 192.0.2.0/24(문서용으로 남겨 둔 대역, 다른 회원 테스트가 쓰지 않는다)를 테스트마다 다르게 쓴다: 메일 한도와 가입 시작 한도(MemberLimiter)는 IP마다 센다
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional
 class AppSignupApiTest {
 
     private static final String PASSWORD = "jjikmuk-1234";
+    // 웹의 가입 form에 함께 보내는 값 (MemberFormToken: 쿠키 jm_form과 _csrf가 같아야 한다, MemberPagesTest와 같다)
+    private static final String FORM_TOKEN = "a".repeat(64);
     private static final String NEW_PASSWORD = "jjikmuk-5678";
     private static final Requester REQUESTER = new Requester("192.0.2.250" , "JmTest/1.0");
     // 웹의 가입 화면, 코드 화면, 찾기 화면과 같은 문구
     private static final String ID_IN_USE = "이미 쓰고 있는 아이디예요.";
     private static final String NICKNAME_IN_USE = "다른 회원이 쓰고 있는 닉네임이에요.";
+    private static final String CODE_MAIL_LIMITED = "지금은 코드를 보낼 수 없어요. 잠시 후 다시 해 주세요.";
     private static final String CODE_USED_UP = "이 코드는 더 쓸 수 없어요. 코드를 다시 받아 주세요.";
     private static final String CODE_RESENT = "코드를 다시 보냈어요. 앞에 받은 코드는 쓸 수 없어요.";
     private static final String MAIL_RESENT = "메일을 다시 보냈어요. 앞에 받은 코드는 쓸 수 없어요.";
@@ -177,6 +182,34 @@ class AppSignupApiTest {
         assertThat(root).containsOnlyKeys("ticket" , "email");
         verify(mailer).sendAlreadyMember("jmappsu03@example.com");
         verify(mailer , never()).sendSignupCode(any() , any());
+    }
+
+    // 가입 시작은 아이디와 닉네임이 있는지 보기 전에 IP마다 한 시간 60번까지 센다 (JM-156). 웹과 앱이 한 몫을 함께 쓴다
+    // 다른 회원이 쓰는 아이디로 거듭 보내면 60번째까지는 아이디 칸의 문구이고, 61번째부터는 이메일 칸의 한도 문구다
+    @Test
+    void 가입_시작은_IP마다_웹과_합쳐_한_시간_60번이고_넘으면_아이디가_있는지_알려_주지_않는다() throws Exception{
+        String ip = "192.0.2.11";
+        save("jmappsu11" , "jmappsu11@example.com" , "앱가입한도");
+        long before = pendingSignupRepository.count();
+        // 웹의 가입 시작 10번과 앱의 50번
+        for(int i = 0; i < 10; i++){
+            mockMvc.perform(post("/signup").with(from(ip)).cookie(new Cookie("jm_form" , FORM_TOKEN)).param("_csrf" , FORM_TOKEN)
+                    .param("loginId" , "jmappsu11").param("email" , "jmapplw" + i + "@example.com").param("password" , PASSWORD)
+                    .param("nickname" , "앱가입한도새").param("over14" , "true"))
+                    .andExpect(model().attributeHasFieldErrorCode("form" , "loginId" , "taken"));
+        }
+        for(int i = 0; i < 50; i++){
+            fieldError(signup(ip , "jmappsu11" , "jmappla" + i + "@example.com" , "앱가입한도새" , true) , "loginId" , ID_IN_USE);
+        }
+        // 61번째는 같은 아이디여도 loginId가 아니라 email의 한도 문구 하나다 (웹의 가입 화면과 같다)
+        fieldError(signup(ip , "jmappsu11" , "jmappsu11b@example.com" , "앱가입한도새" , true) , "email" , CODE_MAIL_LIMITED);
+        // 아이디와 닉네임이 모두 새것인 가입도 이 IP에서는 같은 답이다
+        fieldError(signup(ip , "jmappsu11c" , "jmappsu11c@example.com" , "앱가입한도새" , true) , "email" , CODE_MAIL_LIMITED);
+        // 같은 때 다른 IP에서는 그대로 알려 준다
+        fieldError(signup("192.0.2.12" , "jmappsu11" , "jmappsu11b@example.com" , "앱가입한도새" , true) , "loginId" , ID_IN_USE);
+        verify(mailer , never()).sendSignupCode(any() , any());
+        verify(mailer , never()).sendAlreadyMember(any());
+        assertThat(pendingSignupRepository.count()).isEqualTo(before);
     }
 
     @Test

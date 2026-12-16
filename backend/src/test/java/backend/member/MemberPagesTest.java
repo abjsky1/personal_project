@@ -167,6 +167,32 @@ class MemberPagesTest {
         verify(mailer , never()).sendSignupCode(any() , any());
     }
 
+    // 가입 시작은 아이디와 닉네임이 있는지 보기 전에 IP마다 한 시간 60번까지 센다 (JM-156)
+    // 다른 회원이 쓰는 아이디로 거듭 보내면 60번째까지는 아이디 칸의 문구이고, 61번째부터는 이메일 칸의 한도 문구다
+    @Test
+    void 가입_시작은_IP마다_한_시간_60번이고_넘으면_아이디가_있는지_알려_주지_않는다() throws Exception{
+        String ip = "198.51.100.170";
+        save("jmlimit01" , "jmlimit01@example.com" , "가입한도하나");
+        long before = pendingSignupRepository.count();
+
+        for(int i = 0; i < 60; i++){
+            mockMvc.perform(from(ip , signupForm("jmlimit01" , "jmlimit" + i + "@example.com" , PASSWORD , "가입한도새")))
+                    .andExpect(model().attributeHasFieldErrorCode("form" , "loginId" , "taken"))
+                    .andExpect(model().attributeErrorCount("form" , 1));
+        }
+        // 61번째는 같은 아이디여도 아이디 칸이 아니라 이메일 칸의 한도 문구 하나다
+        mockMvc.perform(from(ip , signupForm("jmlimit01" , "jmlimit61@example.com" , PASSWORD , "가입한도새")))
+                .andExpect(view().name("member/signup"))
+                .andExpect(model().attributeHasFieldErrorCode("form" , "email" , "limited"))
+                .andExpect(model().attributeErrorCount("form" , 1));
+        // 같은 때 다른 IP에서는 그대로 알려 준다
+        mockMvc.perform(from("198.51.100.171" , signupForm("jmlimit01" , "jmlimit62@example.com" , PASSWORD , "가입한도하나새")))
+                .andExpect(model().attributeHasFieldErrorCode("form" , "loginId" , "taken"));
+        verify(mailer , never()).sendSignupCode(any() , any());
+        verify(mailer , never()).sendAlreadyMember(any());
+        assertThat(pendingSignupRepository.count()).isEqualTo(before);
+    }
+
     @Test
     void 이미_가입한_이메일이면_화면은_같고_메일로만_알린다() throws Exception{
         save("jmtest05" , "jmtest05@example.com" , "찍먹시험오");
