@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -423,7 +424,9 @@ class MemberPagesTest {
         assertThat(jdbcTemplate.queryForObject("SELECT failures FROM unknown_login_ids WHERE id_key = ?" , Integer.class , loginIdKeys.of("nobody21")))
                 .isEqualTo(10);
         assertThat(loginIdKeys.of("nobody21")).hasSize(64).isNotEqualTo(MemberTokens.sha256("nobody21"));
-        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM unknown_login_ids WHERE id_key LIKE '%nobody21%'" , Integer.class)).isZero();
+        // 열쇠 없는 해시(누구나 같은 값을 만들어 볼 수 있다)로는 세지 않는다
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM unknown_login_ids WHERE id_key = ?" , Integer.class , MemberTokens.sha256("nobody21")))
+                .isZero();
     }
 
     // 아이디 모양(영문 소문자와 숫자 4~20자)이 아닌 값은 회원일 수 없어서 세지 않는다: 몇 번을 넣어도 남은 횟수가 붙지 않고 줄도 생기지 않는다
@@ -437,6 +440,30 @@ class MemberPagesTest {
             }
         }
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM unknown_login_ids" , Integer.class)).isEqualTo(rows);
+    }
+
+    // 아이디 모양이 아닌 값은 DB의 글자 규칙이 회원의 아이디와 같은 글자로 보아도(악센트, 전각 글자, 보이지 않는 글자) 회원을 찾지 않는다 (JM-157 PR 전 검토)
+    // 회원의 틀린 횟수로 세지 않고, 맞는 비밀번호로도 들어가지 못한다: 회원이 아닌 값과 같은 답이다
+    @Test
+    void 아이디_모양이_아닌_값으로는_회원을_찾지_않는다() throws Exception{
+        Member member = save("jmtest22" , "jmtest22@example.com" , "찍먹시험스물둘");
+        String ip = "198.51.100.174";
+        // jmtest22의 e를 e에 악센트를 붙인 글자로, 모두 전각 글자로, 가운데에 보이지 않는 줄표(soft hyphen)를 넣은 것
+        String fullWidth = "jmtest22".chars().mapToObj(c -> String.valueOf((char) (c + 0xFEE0))).collect(Collectors.joining());
+        List<String> lookAlikes = List.of("jmt" + (char) 0xE9 + "st22" , fullWidth , "jm" + (char) 0xAD + "test22");
+
+        for(int i = 1; i <= 7; i++){
+            for(String id : lookAlikes){
+                login(ip , id , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
+            }
+        }
+        for(String id : lookAlikes){
+            login(ip , id , PASSWORD , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
+        }
+        entityManager.clear();
+        assertThat(memberRepository.findById(member.getId()).orElseThrow().getFailedLogins()).isZero();
+        login(ip , "jmtest22" , PASSWORD , true).andExpect(redirectedUrl("/"));
+        verify(mailer , never()).sendLoginBlocked(any());
     }
 
     @Test

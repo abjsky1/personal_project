@@ -16,6 +16,8 @@ import lombok.extern.slf4j.Slf4j;
 // 넣은 아이디를 그대로 두지 않는다: 아이디 칸에 비밀번호를 잘못 넣는 일이 있다. 서버의 비밀 값으로 만든 HMAC-SHA256만 둔다
 // 비밀 값이 DB 밖(서버 .env의 APP_MEMBER_LOGIN_ID_KEY)에 있어서, DB만 새어 나가면 열쇠로 넣은 값을 되짚어 맞혀 볼 수 없다
 // 비밀 값이 비어 있으면(내 컴퓨터, CI, 테스트) 저장소에 적힌 개발용 값을 쓰고, 서버를 켤 때 경고를 남긴다.
+// 운영(application-prod.properties의 app.member.login-id-key-required=true)에서는 비어 있으면 켜지지 않는다:
+// 저장소의 값은 누구나 보므로 그 값으로 만든 열쇠는 되짚어 볼 수 있다. 켜지지 않으면 배포(deploy.sh)가 옛 자리를 그대로 둔다
 // 운영의 비밀 값을 바꾸면 회원이 아닌 아이디의 틀린 횟수가 처음부터 다시 세진다 (바꿀 일이 없게 한 번 정한다)
 @Slf4j
 @Component
@@ -26,8 +28,12 @@ public class LoginIdKeys {
 
     private final SecretKeySpec secret;
 
-    public LoginIdKeys(@Value("${app.member.login-id-key:}") String secret){
+    public LoginIdKeys(@Value("${app.member.login-id-key:}") String secret ,
+            @Value("${app.member.login-id-key-required:false}") boolean required){
         if(secret == null || secret.isBlank()){
+            if(required){
+                throw new IllegalStateException("APP_MEMBER_LOGIN_ID_KEY is required (app.member.login-id-key)");
+            }
             log.warn("Login id key not set: using the development key (APP_MEMBER_LOGIN_ID_KEY)");
             this.secret = new SecretKeySpec(DEVELOPMENT_SECRET.getBytes(StandardCharsets.UTF_8) , ALGORITHM);
         }
@@ -44,8 +50,7 @@ public class LoginIdKeys {
             Mac mac = Mac.getInstance(ALGORITHM);
             mac.init(secret);
             return HexFormat.of().formatHex(mac.doFinal(loginId.getBytes(StandardCharsets.UTF_8)));
-        }
-        catch(GeneralSecurityException e){
+        }catch(GeneralSecurityException e){
             // HmacSHA256은 모든 자바에 있다. 여기에 오면 자바가 잘못 깔린 것이다
             throw new IllegalStateException("HmacSHA256 is not available" , e);
         }

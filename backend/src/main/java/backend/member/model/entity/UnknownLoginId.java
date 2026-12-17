@@ -5,7 +5,6 @@ import java.time.Instant;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
-import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -15,10 +14,10 @@ import lombok.NoArgsConstructor;
 // 회원의 아이디는 회원 줄(members.failed_logins)에 센다. 회원이 아닌 아이디도 같은 수를 세서, 남은 횟수 문구와 막힘이 회원의 아이디와 같다
 // 넣은 아이디는 두지 않고 서버의 비밀 값으로 만든 HMAC만 둔다: 아이디 칸에 비밀번호를 잘못 넣는 일이 있다 (LoginIdKeys)
 // 앱 메모리가 아니라 DB에 세서 배포해도 처음부터 세지 않는다 (회원의 틀린 횟수도 배포와 상관없이 남는다)
-// 줄은 지우지 않는다: 회원의 틀린 횟수도 시간이 지나도 줄지 않는다. 세는 일은 LoginService
+// 줄은 지우지 않는다: 회원의 틀린 횟수는 시간이 지나도 줄지 않아서, 이 줄만 지우면 다시 대 볼 때 회원의 아이디와 답이 달라진다.
+// 줄은 아이디 모양의 값을 넣을 때마다 하나씩 늘 수 있다 (IP마다 1분 30번이라 하루 4만 3천 줄쯤). 실제로 늘면 회원과 함께 오래된 틀림을 지우는 규칙을 둔다 (기획서 20.9)
 @Entity
-@Table(name = "unknown_login_ids" ,
-        indexes = @Index(name = "idx_unknown_login_ids_last_failed_at" , columnList = "last_failed_at"))
+@Table(name = "unknown_login_ids")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class UnknownLoginId {
