@@ -4,16 +4,19 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import backend.member.model.dto.LoginMember;
+import backend.member.model.dto.SignupForm;
 import backend.member.model.entity.Member;
 import backend.member.model.entity.MemberLogin;
 import backend.member.model.repository.MemberLoginRepository;
 import backend.member.model.repository.MemberRepository;
+import backend.member.model.repository.UnknownLoginIdRepository;
 import backend.userevent.model.entity.UserEventType;
 import backend.userevent.model.vo.Requester;
 import backend.userevent.service.UserEventRecorder;
@@ -33,25 +36,32 @@ public class LoginService {
     // 이어서 10번 틀리면 새 비밀번호를 정할 때까지 비밀번호 로그인을 막는다 (운영자 결정 12-04: 잠깐 잠그는 시간은 두지 않는다)
     // 이미 로그인한 기기는 그대로 쓴다: 남이 일부러 틀려도 주인이 쫓겨나지 않게
     public static final int MAX_FAILURES = 10;
-    // 남은 횟수가 이만큼 이하면 화면에 알린다
-    public static final int WARN_LEFT = 3;
+    // 남은 횟수가 이만큼 이하면 화면에 알린다: 5번 틀린 뒤부터 "5번 더", 이어서 4, 3, 2, 1 (운영자 결정 12-17, JM-157)
+    public static final int WARN_LEFT = 5;
+    // 아이디 모양. 이 모양이 아닌 값은 회원일 수 없어서 틀린 횟수를 세지 않는다
+    private static final Pattern LOGIN_ID = Pattern.compile(SignupForm.LOGIN_ID);
 
     private final MemberRepository memberRepository;
     private final MemberLoginRepository memberLoginRepository;
     private final PasswordEncoder passwordEncoder;
     private final MemberMailer mailer;
     private final UserEventRecorder userEventRecorder;
+    private final UnknownLoginIdRepository unknownLoginIdRepository;
+    private final LoginIdKeys loginIdKeys;
     // 없는 아이디일 때 대신 비교하는 해시: 있는 아이디와 걸리는 시간이 같아야 아이디가 있는지 시간으로 알아내지 못한다
     private final String nobodyHash;
 
     // MemberMailer는 회원 기능이 켜졌을 때만 있다 (꺼져 있으면 로그인 화면이 404라 이 서비스도 불리지 않는다)
     public LoginService(MemberRepository memberRepository , MemberLoginRepository memberLoginRepository , PasswordEncoder passwordEncoder ,
-            ObjectProvider<MemberMailer> mailer , UserEventRecorder userEventRecorder){
+            ObjectProvider<MemberMailer> mailer , UserEventRecorder userEventRecorder , UnknownLoginIdRepository unknownLoginIdRepository ,
+            LoginIdKeys loginIdKeys){
         this.memberRepository = memberRepository;
         this.memberLoginRepository = memberLoginRepository;
         this.passwordEncoder = passwordEncoder;
         this.mailer = mailer.getIfAvailable();
         this.userEventRecorder = userEventRecorder;
+        this.unknownLoginIdRepository = unknownLoginIdRepository;
+        this.loginIdKeys = loginIdKeys;
         this.nobodyHash = passwordEncoder.encode(MemberTokens.newToken());
     }
 
@@ -59,7 +69,7 @@ public class LoginService {
 
     // memberId: OK일 때만. 로그인을 만드는 것(start)은 부른 쪽이 이 브라우저의 앞 로그인을 끝낸 뒤에 한다 (기록이 로그아웃, 로그인 차례로 남게)
     // passwordHash: OK일 때만. 넣은 비밀번호와 맞춰 본 해시. 로그인을 만들 때 그사이 비밀번호가 바뀌지 않았는지 이것으로 본다
-    // left: WRONG일 때 막히기까지 남은 횟수. 없는 아이디면 알 수 없어서 -1
+    // left: WRONG일 때 막히기까지 남은 횟수. 아이디 모양이 아닌 값(회원일 수 없어 세지 않는다)이면 -1
     public record Result(Outcome outcome , Long memberId , String passwordHash , int left) {
     }
 
@@ -70,10 +80,7 @@ public class LoginService {
 
         Optional<Member> found = memberRepository.findByLoginId(id);
         if(found.isEmpty()){
-            passwordEncoder.matches(given , nobodyHash);
-            // 넣은 아이디는 남기지 않는다 (남의 아이디나 비밀번호를 아이디 칸에 잘못 넣는 일이 있다)
-            userEventRecorder.record(UserEventType.LOGIN_WRONG , null , requester);
-            return new Result(Outcome.WRONG , null , null , -1);
+            return unknown(id , given , requester);
         }
         Result result = check(found.get() , given , UserEventType.LOGIN_WRONG , requester);
         if(result.outcome() == Outcome.OK){
@@ -92,6 +99,27 @@ public class LoginService {
             return new Result(Outcome.WRONG , null , null , -1);
         }
         return check(found.get() , password == null ? "" : password , UserEventType.PASSWORD_CHECK_WRONG , requester);
+    }
+
+    // 회원이 아닌 아이디 (JM-157). 회원의 아이디와 같은 수를 세고 같은 답을 한다: 5번 틀린 뒤의 남은 횟수 문구도, 10번째의 막힘도 같다.
+    // 막힘 메일만 보낼 곳이 없어 보내지 않는다. 막힌 사람은 아이디 찾기로 자기 아이디를 찾는다
+    // 걸리는 시간도 회원과 맞춘다: 막혔으면 비밀번호 해시를 계산하지 않고(회원도 그렇다), 아니면 같은 비용의 해시를 한 번 계산한다. DB 문장 수도 같다
+    // 아이디 모양이 아닌 값(빈 칸, 아이디 칸에 잘못 넣은 비밀번호의 대부분)은 회원일 수 없어서 세지 않는다
+    // 넣은 아이디는 기록에 남기지 않는다 (남의 아이디나 비밀번호를 아이디 칸에 잘못 넣는 일이 있다). 세는 줄에도 열쇠(LoginIdKeys)만 둔다
+    private Result unknown(String id , String given , Requester requester){
+        userEventRecorder.record(UserEventType.LOGIN_WRONG , null , requester);
+        if(!LOGIN_ID.matcher(id).matches()){
+            passwordEncoder.matches(given , nobodyHash);
+            return new Result(Outcome.WRONG , null , null , -1);
+        }
+        String key = loginIdKeys.of(id);
+        if(unknownLoginIdRepository.failuresOf(key) >= MAX_FAILURES){
+            return new Result(Outcome.LOCKED , null , null , 0);
+        }
+        unknownLoginIdRepository.count(key , MAX_FAILURES , Instant.now());
+        passwordEncoder.matches(given , nobodyHash);
+        int left = MAX_FAILURES - unknownLoginIdRepository.failuresOf(key);
+        return left <= 0 ? new Result(Outcome.LOCKED , null , null , 0) : new Result(Outcome.WRONG , null , null , left);
     }
 
     // 비밀번호를 한 번 대 본다. 틀린 횟수를 먼저 올리고 나서 맞는지 본다 (MemberRepository.takeAttempt)

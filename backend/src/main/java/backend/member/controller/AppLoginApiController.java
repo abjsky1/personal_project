@@ -42,7 +42,7 @@ public class AppLoginApiController {
 
     // 로그인. 보내는 값: {"loginId":"아이디","password":"비밀번호"} (AppLoginForm)
     // 성공: 200과 {"token":"로그인 값","nickname":"닉네임"} (AppLoggedIn)
-    // 실패: 아이디나 비밀번호가 틀리면 401 LOGIN_FAILED (막히기 3번 전부터 남은 횟수를 붙인 문구),
+    // 실패: 아이디나 비밀번호가 틀리면 401 LOGIN_FAILED (막히기 5번 전부터 남은 횟수를 붙인 문구),
     //       이어서 10번(LoginService.MAX_FAILURES) 틀려 막혔으면 403 LOGIN_LOCKED, 같은 IP에서 1분에 30번을 넘으면 429 TOO_MANY_LOGINS (웹의 로그인과 함께 센다)
     // consumes: JSON으로 보낸 요청만 받는다. 다른 사이트의 form(JSON을 보낼 수 없다)이 이 주소를 부르면 본문을 읽기 전에 415
     @PostMapping(value = "/api/login" , consumes = MediaType.APPLICATION_JSON_VALUE)

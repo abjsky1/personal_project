@@ -124,7 +124,7 @@ public enum ErrorCode {
     // 403: 회원 화면의 form에 숨긴 값이 쿠키와 다름 (오래 열어 둔 화면이거나, 쿠키를 막은 브라우저이거나, 다른 사이트가 보낸 요청)
     FORM_EXPIRED(HttpStatus.FORBIDDEN , "화면이 오래되어 보낼 수 없습니다. 앞 화면을 새로 연 뒤 다시 해 주세요. 쿠키를 막아 두었다면 허용해 주세요."),
     // 로그인의 실패 셋은 웹 로그인 화면(LoginController)과 앱 로그인 API(AppLoginApiController)가 같은 문구로 쓴다 (JM-136)
-    // 401: 아이디나 비밀번호가 다름 (없는 아이디도 같은 답이다). 막히기 3번 전부터는 남은 횟수를 붙인다 (LoginMessages.wrong)
+    // 401: 아이디나 비밀번호가 다름 (없는 아이디도 같은 답이다). 막히기 5번 전부터는 남은 횟수를 붙인다 (LoginMessages.wrong)
     LOGIN_FAILED(HttpStatus.UNAUTHORIZED , "아이디나 비밀번호가 맞지 않아요."),
     // 403: 비밀번호를 이어서 틀려 로그인을 막음 (LoginService.MAX_FAILURES번). 새 비밀번호를 정하면 풀린다
     // 웹과 앱에 보이는 문구는 횟수를 넣어 LoginMessages.locked()가 만든다. 아래는 횟수를 모를 때의 문구다
