@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -26,6 +27,7 @@ import backend.member.model.repository.MemberRepository;
 import backend.member.model.repository.PasswordResetRepository;
 import backend.post.model.entity.PostStatus;
 import backend.post.model.repository.PostRepository;
+import backend.post.service.FeedChanged;
 import backend.push.model.repository.MealReminderRepository;
 import backend.push.model.repository.MealReminderSendRepository;
 import backend.push.model.repository.PushSubscriptionRepository;
@@ -71,6 +73,8 @@ public class AccountService {
     private final PasswordEncoder passwordEncoder;
     private final TransactionTemplate transactionTemplate;
     private final UserEventRecorder userEventRecorder;
+    // 닉네임을 바꾸면 피드 카드의 닉네임도 바뀐다고 알린다 (JM-158, FeedChanged). 받는 곳은 첫 화면을 잠깐 들고 있는 FirstPageFeed
+    private final ApplicationEventPublisher events;
 
     public Optional<Member> find(Long memberId){
         return memberRepository.findById(memberId);
@@ -129,6 +133,8 @@ public class AccountService {
             log.info("Member nickname change lost a lock race: memberId={}" , memberId);
             return NicknameOutcome.TAKEN;
         }
+        // 닉네임은 위의 트랜잭션으로 이미 DB에 들어갔다
+        events.publishEvent(new FeedChanged());
         log.info("Member nickname changed: memberId={}" , memberId);
         userEventRecorder.record(UserEventType.NICKNAME_CHANGE , memberId , requester);
         return NicknameOutcome.CHANGED;
