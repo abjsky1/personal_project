@@ -46,6 +46,7 @@ import backend.post.model.dto.SearchResult;
 import backend.post.model.entity.Meal;
 import backend.post.model.entity.PostVisibility;
 import backend.post.model.vo.MealDay;
+import backend.post.service.FirstPageFeed;
 import backend.post.service.PostService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -67,6 +68,8 @@ public class PostController {
     private final CommentService commentService;
     private final MemberNicknames memberNicknames;
     private final BodyService bodyService;
+    // 첫 화면(필터 없는 피드 1쪽)을 잠깐 들고 있는 곳 (JM-158). 매분 0초에 운영 DB가 멈춰도 첫 화면은 늦지 않게
+    private final FirstPageFeed firstPageFeed;
     // 비회원의 글에만 거는 규칙(닉네임, 비밀번호)을 따로 검사할 때 쓴다 (PostCreateForm.Guest, JM-115)
     private final Validator validator;
 
@@ -112,7 +115,8 @@ public class PostController {
         }
         FeedFilter filter = FeedFilter.of(tag , kcalMin , kcalMax);
         if(filter.isEmpty()){
-            model.addAttribute("feed" , postService.getFeed(page));
+            // 1쪽은 들고 있는 것을 쓴다 (JM-158, FirstPageFeed). 2쪽부터는 그대로 DB에서 읽는다
+            model.addAttribute("feed" , page == 1 ? firstPageFeed.get() : postService.getFeed(page));
         }
         else{
             SearchResult result = postService.getFilteredFeed(filter , page);

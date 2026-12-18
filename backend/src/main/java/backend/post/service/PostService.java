@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
@@ -114,6 +115,9 @@ public class PostService {
     private final TransactionTemplate transactionTemplate;
     // 회원의 글을 저장할 때 회원 줄을 잠그고 지금 닉네임을 읽는다 (JM-115)
     private final MemberRepository memberRepository;
+    // 피드에 보이는 것이 바뀌었다고 알린다 (JM-158, FeedChanged). 받는 곳은 첫 화면을 잠깐 들고 있는 FirstPageFeed
+    // ApplicationEventPublisher: Spring에 "이런 일이 있었다"는 알림을 넘기는 도구. Spring이 그 알림을 받는 메서드(@TransactionalEventListener)를 찾아 부른다
+    private final ApplicationEventPublisher events;
 
     // 비회원의 글 저장 (테스트가 쓴다. 웹 글쓰기와 앱의 글 올리기 API는 아래의 create(form, member)를 부른다, JM-136)
     public Long create(PostCreateForm form){
@@ -221,6 +225,9 @@ public class PostService {
         }
 
         logUploaded(postId , images , saveMs);
+        // 새 글이 첫 화면에 바로 보이게, 들고 있던 첫 화면을 버린다 (JM-158). 글은 위의 트랜잭션으로 이미 DB에 들어갔다
+        // 나만 보기 글은 피드에 나오지 않지만 그것까지 가려내지 않는다 (버려서 드는 값은 1쪽을 다시 읽는 한 번뿐)
+        events.publishEvent(new FeedChanged());
 
         // 분석은 트랜잭션이 끝난(DB에 확정된) 뒤에 시작한다. 먼저 시작하면 일꾼이 아직 확정되지 않은 글을 찾지 못한다.
         startAnalysis(postId , imageKey);
@@ -588,6 +595,7 @@ public class PostService {
             log.info("Post deleted before memo edit: postId={}" , id);
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
         }
+        events.publishEvent(new FeedChanged());
         log.info("Post memo edited: postId={}" , id);
     }
 
@@ -614,6 +622,8 @@ public class PostService {
             checkAuthor(post , password , viewerId);
         }
         foodAnalysisService.confirm(id , post.getImageKey() , picks , amounts , names);
+        // 피드 카드의 칼로리가 확정한 값으로 바뀐다 (JM-158)
+        events.publishEvent(new FeedChanged());
     }
 
     // 작성자 삭제: 글쓴이가 맞으면 상태를 DELETED_BY_AUTHOR로 바꾼다. (DB에서 지우지 않는다)
@@ -637,6 +647,7 @@ public class PostService {
             log.info("Post already deleted by another request: postId={}" , id);
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
         }
+        events.publishEvent(new FeedChanged());
         log.info("Post deleted by author: postId={}" , id);
         return post.isByMember();
     }
@@ -654,6 +665,7 @@ public class PostService {
         // 그 뒤에 나만 보기로 바꾸면 아무도 볼 수 없는 글이 남으므로, 아직 이 회원의 살아 있는 글일 때만 바꾸는 UPDATE 한 문장으로 쓴다 (PR 전 검토)
         if(post.getVisibility() != visibility
                 && postRepository.changeVisibility(id , viewerId , visibility , PostStatus.ACTIVE) == 1){
+            events.publishEvent(new FeedChanged());
             log.info("Post visibility changed: postId={}, visibility={}" , id , visibility);
         }
     }
@@ -673,6 +685,7 @@ public class PostService {
             return false;
         }
         if(postRepository.changeMealDay(id , viewerId , mealDay.meal() , mealDay.eatenOn() , PostStatus.ACTIVE) == 1){
+            events.publishEvent(new FeedChanged());
             log.info("Post meal changed: postId={}" , id);
         }
         return true;
@@ -696,6 +709,7 @@ public class PostService {
         if(postRepository.markDeleted(id , PostStatus.DELETED_BY_ADMIN , Instant.now() , PostStatus.ACTIVE) == 0){
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
         }
+        events.publishEvent(new FeedChanged());
         log.info("Admin deleted post: postId={}" , id);
     }
 
@@ -739,6 +753,7 @@ public class PostService {
             throw new BusinessException(ErrorCode.POST_OWNER_LEFT);
         }
         post.restoreByAdmin();
+        events.publishEvent(new FeedChanged());
         log.info("Admin restored post: postId={}" , id);
     }
 
@@ -808,6 +823,7 @@ public class PostService {
             throw new BusinessException(ErrorCode.POST_NOT_HELD);
         }
         post.approvePhoto();
+        events.publishEvent(new FeedChanged());
         log.info("Admin approved held photo: postId={}" , id);
     }
 
