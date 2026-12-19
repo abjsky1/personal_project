@@ -17,8 +17,11 @@ public class SignupForm {
     // [^...]{1,64}@: 앞부분 / (이름.)+이름: 도메인은 점이 하나 이상
     public static final String EMAIL = "[A-Za-z0-9._%+\\-]{1,64}@([A-Za-z0-9]([A-Za-z0-9\\-]*[A-Za-z0-9])?\\.)+[A-Za-z]{2,}";
 
+    // 아이디 모양 (로그인도 쓴다: 이 모양이 아닌 값은 회원일 수 없어서 틀린 횟수를 세지 않는다, LoginService)
+    public static final String LOGIN_ID = "[a-z0-9]{4,20}";
+
     @NotNull(message = "아이디를 입력해 주세요.")
-    @Pattern(regexp = "[a-z0-9]{4,20}" , message = "아이디는 영문 소문자와 숫자 4~20자로 정해 주세요.")
+    @Pattern(regexp = LOGIN_ID , message = "아이디는 영문 소문자와 숫자 4~20자로 정해 주세요.")
     private String loginId;
 
     @NotNull(message = "이메일을 입력해 주세요.")

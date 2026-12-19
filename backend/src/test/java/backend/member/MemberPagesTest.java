@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -41,6 +42,7 @@ import backend.member.model.repository.MemberRepository;
 import backend.member.model.repository.EmailCodeTryRepository;
 import backend.member.model.repository.PasswordResetRepository;
 import backend.member.model.repository.PendingSignupRepository;
+import backend.member.service.LoginIdKeys;
 import backend.member.service.LoginService;
 import backend.member.service.MemberCleaner;
 import backend.member.service.MemberMailer;
@@ -82,6 +84,9 @@ class MemberPagesTest {
 
     @Autowired
     private LoginService loginService;
+
+    @Autowired
+    private LoginIdKeys loginIdKeys;
 
     @Autowired
     private PasswordEncoder passwordEncoder;
@@ -364,10 +369,10 @@ class MemberPagesTest {
         // 이미 로그인해 둔 기기
         String kept = loginService.start(member.getId() , true , REQUESTER);
 
-        for(int i = 1; i <= 6; i++){
+        for(int i = 1; i <= 4; i++){
             login("198.51.100.14" , "jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
         }
-        for(int left = 3; left >= 1; left--){
+        for(int left = 5; left >= 1; left--){
             login("198.51.100.14" , "jmtest14" , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요. " + left + "번 더 틀리면 로그인이 막혀요."));
         }
         verify(mailer , never()).sendLoginBlocked(any());
@@ -395,6 +400,70 @@ class MemberPagesTest {
         expected.addAll(Collections.nCopies(9 , "LOGIN_WRONG"));
         expected.addAll(List.of("LOGIN_BLOCKED" , "LOGIN_REFUSED" , "LOGIN_REFUSED" , "LOGIN"));
         assertThat(eventsOf(member.getId())).isEqualTo(expected);
+    }
+
+    // 회원이 아닌 아이디도 같은 수를 세서 회원의 아이디와 같은 문구다 (JM-157): 5번 틀린 뒤부터 남은 횟수, 10번째부터 막힘.
+    // 막힘 메일은 회원에게만 간다. 세는 줄에는 넣은 아이디가 아니라 열쇠(LoginIdKeys)만 남는다
+    @Test
+    void 회원이_아닌_아이디도_회원의_아이디와_같은_문구다() throws Exception{
+        save("jmtest21" , "jmtest21@example.com" , "찍먹시험스물하나");
+        String ip = "198.51.100.172";
+        String blocked = "비밀번호를 10번 틀려서 로그인을 막았어요. 가입한 이메일로 안내를 보냈어요. 비밀번호 찾기에서 새 비밀번호를 정하면 다시 로그인할 수 있어요.";
+
+        for(int i = 1; i <= 11; i++){
+            String expected = i <= 4 ? "아이디나 비밀번호가 맞지 않아요."
+                    : i <= 9 ? "아이디나 비밀번호가 맞지 않아요. " + (10 - i) + "번 더 틀리면 로그인이 막혀요." : blocked;
+            login(ip , "jmtest21" , "wrong" , true).andExpect(model().attribute("loginError" , expected));
+            login(ip , "nobody21" , "wrong" , true).andExpect(model().attribute("loginError" , expected));
+        }
+        // 대문자와 앞뒤 빈칸은 같은 아이디로 센다 (회원의 아이디와 같다)
+        login(ip , " NOBODY21 " , PASSWORD , true).andExpect(model().attribute("loginError" , blocked));
+        verify(mailer , org.mockito.Mockito.times(1)).sendLoginBlocked(any());
+        verify(mailer).sendLoginBlocked("jmtest21@example.com");
+
+        assertThat(jdbcTemplate.queryForObject("SELECT failures FROM unknown_login_ids WHERE id_key = ?" , Integer.class , loginIdKeys.of("nobody21")))
+                .isEqualTo(10);
+        assertThat(loginIdKeys.of("nobody21")).hasSize(64).isNotEqualTo(MemberTokens.sha256("nobody21"));
+        // 열쇠 없는 해시(누구나 같은 값을 만들어 볼 수 있다)로는 세지 않는다
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM unknown_login_ids WHERE id_key = ?" , Integer.class , MemberTokens.sha256("nobody21")))
+                .isZero();
+    }
+
+    // 아이디 모양(영문 소문자와 숫자 4~20자)이 아닌 값은 회원일 수 없어서 세지 않는다: 몇 번을 넣어도 남은 횟수가 붙지 않고 줄도 생기지 않는다
+    @Test
+    void 아이디_모양이_아닌_값은_세지_않는다() throws Exception{
+        String ip = "198.51.100.173";
+        int rows = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM unknown_login_ids" , Integer.class);
+        for(int i = 1; i <= 11; i++){
+            for(String wrong : new String[] {"no!", "a".repeat(21)}){
+                login(ip , wrong , PASSWORD , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
+            }
+        }
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM unknown_login_ids" , Integer.class)).isEqualTo(rows);
+    }
+
+    // 아이디 모양이 아닌 값은 DB의 글자 규칙이 회원의 아이디와 같은 글자로 보아도(악센트, 전각 글자, 보이지 않는 글자) 회원을 찾지 않는다 (JM-157 PR 전 검토)
+    // 회원의 틀린 횟수로 세지 않고, 맞는 비밀번호로도 들어가지 못한다: 회원이 아닌 값과 같은 답이다
+    @Test
+    void 아이디_모양이_아닌_값으로는_회원을_찾지_않는다() throws Exception{
+        Member member = save("jmtest22" , "jmtest22@example.com" , "찍먹시험스물둘");
+        String ip = "198.51.100.174";
+        // jmtest22의 e를 e에 악센트를 붙인 글자로, 모두 전각 글자로, 가운데에 보이지 않는 줄표(soft hyphen)를 넣은 것
+        String fullWidth = "jmtest22".chars().mapToObj(c -> String.valueOf((char) (c + 0xFEE0))).collect(Collectors.joining());
+        List<String> lookAlikes = List.of("jmt" + (char) 0xE9 + "st22" , fullWidth , "jm" + (char) 0xAD + "test22");
+
+        for(int i = 1; i <= 7; i++){
+            for(String id : lookAlikes){
+                login(ip , id , "wrong" , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
+            }
+        }
+        for(String id : lookAlikes){
+            login(ip , id , PASSWORD , true).andExpect(model().attribute("loginError" , "아이디나 비밀번호가 맞지 않아요."));
+        }
+        entityManager.clear();
+        assertThat(memberRepository.findById(member.getId()).orElseThrow().getFailedLogins()).isZero();
+        login(ip , "jmtest22" , PASSWORD , true).andExpect(redirectedUrl("/"));
+        verify(mailer , never()).sendLoginBlocked(any());
     }
 
     @Test

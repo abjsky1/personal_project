@@ -78,7 +78,7 @@ class ApiClient {
   // POST /api/login (JM-136). 웹의 로그인 화면과 같은 확인, 같은 문구, 같은 횟수 제한이다. 앱의 로그인은 늘 30일 이어진다
   // 200이면 받은 로그인 값과 닉네임을 로그인 상태(session)에 두고 휴대폰의 보관함에도 남긴다
   // 200이 아니면 ApiException을 던진다. 문구(message)는 웹의 로그인 화면과 같다:
-  // 아이디나 비밀번호가 다르면 401 LOGIN_FAILED (막히기 3번 전부터는 남은 횟수가 붙는다), 10번 틀려 막혔으면 403 LOGIN_LOCKED,
+  // 아이디나 비밀번호가 다르면 401 LOGIN_FAILED (막히기 5번 전부터는 남은 횟수가 붙는다), 10번 틀려 막혔으면 403 LOGIN_LOCKED,
   // 같은 IP에서 1분에 30번을 넘으면 429 TOO_MANY_LOGINS, 회원 기능을 끈 서버면 404
   Future<void> login(String loginId, String password) async {
     final response = await _client

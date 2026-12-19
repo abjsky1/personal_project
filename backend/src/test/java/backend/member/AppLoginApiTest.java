@@ -1,6 +1,7 @@
 package backend.member;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -159,10 +160,10 @@ class AppLoginApiTest {
         // 이미 로그인해 둔 기기
         String kept = loginService.start(member.getId() , true , WEB);
 
-        for(int i = 1; i <= 6; i++){
+        for(int i = 1; i <= 4; i++){
             failed(login(ip , "jmapp03" , "wrong" , IOS_APP) , 401 , "LOGIN_FAILED" , WRONG);
         }
-        for(int left = 3; left >= 1; left--){
+        for(int left = 5; left >= 1; left--){
             failed(login(ip , "jmapp03" , "wrong" , IOS_APP) , 401 , "LOGIN_FAILED" , WRONG + " " + left + "번 더 틀리면 로그인이 막혀요.");
         }
         failed(login(ip , "jmapp03" , "wrong" , IOS_APP) , 403 , "LOGIN_LOCKED" , BLOCKED);
@@ -178,6 +179,23 @@ class AppLoginApiTest {
         // JSON이 아니면 본문을 읽지 않는다 (다른 사이트의 form은 JSON을 보낼 수 없다)
         mockMvc.perform(post("/api/login").with(from(ip)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .content("loginId=jmapp03&password=" + PASSWORD)).andExpect(status().isUnsupportedMediaType());
+    }
+
+    // 회원이 아닌 아이디도 같은 수를 세서 회원의 아이디와 같은 답이다 (JM-157, 웹은 MemberPagesTest): 상태, 코드, 문구가 모두 같다
+    // 막힘 메일은 회원에게만 간다
+    @Test
+    void 회원이_아닌_아이디도_회원의_아이디와_같은_답이다() throws Exception{
+        save("jmapp12" , "앱로그인십이");
+        String ip = "203.0.113.112";
+        for(int i = 1; i <= 11; i++){
+            int status = i <= 9 ? 401 : 403;
+            String code = i <= 9 ? "LOGIN_FAILED" : "LOGIN_LOCKED";
+            String message = i <= 4 ? WRONG : i <= 9 ? WRONG + " " + (10 - i) + "번 더 틀리면 로그인이 막혀요." : BLOCKED;
+            failed(login(ip , "jmapp12" , "wrong" , IOS_APP) , status , code , message);
+            failed(login(ip , "nobody12" , "wrong" , IOS_APP) , status , code , message);
+        }
+        verify(mailer , times(1)).sendLoginBlocked(any());
+        verify(mailer).sendLoginBlocked("jmapp12@example.com");
     }
 
     // 같은 IP의 로그인 한도(1분에 30번, MemberLimiter)는 웹과 앱이 함께 쓰고, 비밀번호를 맞춰 보기 전에 본다
@@ -216,11 +234,10 @@ class AppLoginApiTest {
     void 웹과_앱에서_틀린_횟수를_합해_열_번째에_막는다() throws Exception{
         Member member = save("jmapp05" , "앱로그인오");
         String ip = "203.0.113.109";
-        for(int i = 1; i <= 5; i++){
+        for(int i = 1; i <= 4; i++){
             failed(login(ip , "jmapp05" , "wrong" , IOS_APP) , 401 , "LOGIN_FAILED" , WRONG);
         }
-        mockMvc.perform(webLogin(ip , "jmapp05" , "wrong")).andExpect(model().attribute("loginError" , WRONG));
-        for(int left = 3; left >= 1; left--){
+        for(int left = 5; left >= 1; left--){
             mockMvc.perform(webLogin(ip , "jmapp05" , "wrong")).andExpect(model().attribute("loginError" , WRONG + " " + left + "번 더 틀리면 로그인이 막혀요."));
         }
         failed(login(ip , "jmapp05" , "wrong" , IOS_APP) , 403 , "LOGIN_LOCKED" , BLOCKED);
@@ -233,7 +250,7 @@ class AppLoginApiTest {
         assertThat(types.subList(9 , types.size())).containsExactly("LOGIN_BLOCKED" , "LOGIN_REFUSED");
         List<String> agents = jdbcTemplate.queryForList("SELECT user_agent FROM user_events WHERE member_id = ? ORDER BY id" , String.class ,
                 member.getId());
-        assertThat(agents.subList(0 , 5)).containsOnly(IOS_APP);
+        assertThat(agents.subList(0 , 4)).containsOnly(IOS_APP);
         assertThat(agents.get(9)).isEqualTo(IOS_APP);
     }
 

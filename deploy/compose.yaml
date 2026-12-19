@@ -81,6 +81,8 @@ x-app: &app
     # .env에 적기만 하면 컨테이너로 넘어가지 않는다: .env는 이 파일의 ${...}를 채우는 데만 쓰이므로, app에 줄 값은 여기에 하나씩 적는다.
     # 바꾼 뒤에는 deploy 폴더에서 bash deploy.sh current (끊기지 않는다)
     APP_MEMBER_ENABLED: ${APP_MEMBER_ENABLED:-false}
+    # 회원이 아닌 아이디의 틀린 횟수를 세는 줄의 열쇠를 만드는 비밀 값 (JM-157). 비어 있으면 저장소의 개발용 값을 쓴다 (켤 때 경고)
+    APP_MEMBER_LOGIN_ID_KEY: ${APP_MEMBER_LOGIN_ID_KEY:-}
     # 끼니 알림의 웹 푸시 열쇠 한 쌍 (JM-120, VAPID, base64url). 비어 있으면 끼니 알림이 꺼진다 (설정 화면에 "준비 중").
     # 만드는 법과 넣는 순서는 기획서 20.8. 바꾼 뒤에는 bash deploy.sh current
     APP_PUSH_VAPID_PUBLIC_KEY: ${APP_PUSH_VAPID_PUBLIC_KEY:-}

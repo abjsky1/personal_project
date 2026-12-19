@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -30,6 +31,7 @@ import backend.member.model.entity.Member;
 import backend.member.model.repository.MemberRepository;
 import backend.member.service.AccountService;
 import backend.member.service.FindAccountService;
+import backend.member.service.LoginIdKeys;
 import backend.member.service.LoginService;
 import backend.member.service.MemberMailer;
 import backend.member.service.SignupService;
@@ -63,6 +65,9 @@ class MemberRaceTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private LoginIdKeys loginIdKeys;
 
     @MockitoBean
     private MemberMailer mailer;
@@ -99,6 +104,25 @@ class MemberRaceTest {
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM user_events WHERE member_id = ? AND type = 'LOGIN_WRONG'" , Integer.class ,
                 member.getId())).isEqualTo(9);
         assertThat(loginService.login("jmrace1" , PASSWORD , REQUESTER).outcome()).isEqualTo(LoginService.Outcome.LOCKED);
+    }
+
+    // 회원이 아닌 아이디도 같다 (JM-157): 같이 온 틀림 서른 번 가운데 자격을 얻는 것은 열 번뿐이고 셈은 10에서 멈춘다. 메일은 없다
+    // 이 클래스는 트랜잭션 없이 돌아서 문장마다 바로 저장된다 (운영과 같다). 같은 아이디의 첫 요청 여럿이 같이 와도 줄은 하나다
+    @Test
+    void 회원이_아닌_아이디로_틀린_서른_번이_한꺼번에_와도_세는_것은_열_번뿐이다() throws Exception{
+        Requester requester = new Requester("198.51.100.175" , "JmRaceNobody/1.0");
+        String key = loginIdKeys.of("jmracenobody1");
+        try{
+            List<LoginService.Outcome> outcomes = together(30 , () -> loginService.login("jmracenobody1" , "wrong" , requester).outcome());
+
+            assertThat(outcomes).doesNotContain(LoginService.Outcome.OK);
+            assertThat(outcomes.stream().filter(o -> o == LoginService.Outcome.LOCKED).count()).isGreaterThanOrEqualTo(20);
+            assertThat(jdbcTemplate.queryForObject("SELECT failures FROM unknown_login_ids WHERE id_key = ?" , Integer.class , key)).isEqualTo(10);
+            verify(mailer , never()).sendLoginBlocked(any());
+        }finally{
+            jdbcTemplate.update("DELETE FROM unknown_login_ids WHERE id_key = ?" , key);
+            jdbcTemplate.update("DELETE FROM user_events WHERE member_id IS NULL AND user_agent = 'JmRaceNobody/1.0'");
+        }
     }
 
     @Test
