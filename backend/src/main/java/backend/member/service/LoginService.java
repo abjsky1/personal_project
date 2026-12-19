@@ -4,16 +4,18 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import backend.member.model.dto.LoginMember;
+import backend.member.model.dto.SignupForm;
 import backend.member.model.entity.Member;
 import backend.member.model.entity.MemberLogin;
 import backend.member.model.repository.MemberLoginRepository;
 import backend.member.model.repository.MemberRepository;
+import backend.member.model.repository.UnknownLoginIdRepository;
 import backend.userevent.model.entity.UserEventType;
 import backend.userevent.model.vo.Requester;
 import backend.userevent.service.UserEventRecorder;
@@ -33,25 +35,31 @@ public class LoginService {
     // 이어서 10번 틀리면 새 비밀번호를 정할 때까지 비밀번호 로그인을 막는다 (운영자 결정 12-04: 잠깐 잠그는 시간은 두지 않는다)
     // 이미 로그인한 기기는 그대로 쓴다: 남이 일부러 틀려도 주인이 쫓겨나지 않게
     public static final int MAX_FAILURES = 10;
-    // 남은 횟수가 이만큼 이하면 화면에 알린다
-    public static final int WARN_LEFT = 3;
+    // 남은 횟수가 이만큼 이하면 화면에 알린다: 5번 틀린 뒤부터 "5번 더", 이어서 4, 3, 2, 1 (운영자 결정 12-17, JM-157)
+    public static final int WARN_LEFT = 5;
+    // 아이디 모양. 이 모양이 아닌 값은 회원일 수 없어서 DB에서 찾지 않고 틀린 횟수도 세지 않는다
+    private static final Pattern LOGIN_ID = Pattern.compile(SignupForm.LOGIN_ID);
 
     private final MemberRepository memberRepository;
     private final MemberLoginRepository memberLoginRepository;
     private final PasswordEncoder passwordEncoder;
-    private final MemberMailer mailer;
+    private final LoginBlockedMail loginBlockedMail;
     private final UserEventRecorder userEventRecorder;
+    private final UnknownLoginIdRepository unknownLoginIdRepository;
+    private final LoginIdKeys loginIdKeys;
     // 없는 아이디일 때 대신 비교하는 해시: 있는 아이디와 걸리는 시간이 같아야 아이디가 있는지 시간으로 알아내지 못한다
     private final String nobodyHash;
 
-    // MemberMailer는 회원 기능이 켜졌을 때만 있다 (꺼져 있으면 로그인 화면이 404라 이 서비스도 불리지 않는다)
     public LoginService(MemberRepository memberRepository , MemberLoginRepository memberLoginRepository , PasswordEncoder passwordEncoder ,
-            ObjectProvider<MemberMailer> mailer , UserEventRecorder userEventRecorder){
+            LoginBlockedMail loginBlockedMail , UserEventRecorder userEventRecorder , UnknownLoginIdRepository unknownLoginIdRepository ,
+            LoginIdKeys loginIdKeys){
         this.memberRepository = memberRepository;
         this.memberLoginRepository = memberLoginRepository;
         this.passwordEncoder = passwordEncoder;
-        this.mailer = mailer.getIfAvailable();
+        this.loginBlockedMail = loginBlockedMail;
         this.userEventRecorder = userEventRecorder;
+        this.unknownLoginIdRepository = unknownLoginIdRepository;
+        this.loginIdKeys = loginIdKeys;
         this.nobodyHash = passwordEncoder.encode(MemberTokens.newToken());
     }
 
@@ -59,7 +67,7 @@ public class LoginService {
 
     // memberId: OK일 때만. 로그인을 만드는 것(start)은 부른 쪽이 이 브라우저의 앞 로그인을 끝낸 뒤에 한다 (기록이 로그아웃, 로그인 차례로 남게)
     // passwordHash: OK일 때만. 넣은 비밀번호와 맞춰 본 해시. 로그인을 만들 때 그사이 비밀번호가 바뀌지 않았는지 이것으로 본다
-    // left: WRONG일 때 막히기까지 남은 횟수. 없는 아이디면 알 수 없어서 -1
+    // left: WRONG일 때 막히기까지 남은 횟수. 아이디 모양이 아닌 값(회원일 수 없어 세지 않는다)이면 -1
     public record Result(Outcome outcome , Long memberId , String passwordHash , int left) {
     }
 
@@ -68,12 +76,17 @@ public class LoginService {
         String id = loginId == null ? "" : loginId.strip().toLowerCase(Locale.ROOT);
         String given = password == null ? "" : password;
 
-        Optional<Member> found = memberRepository.findByLoginId(id);
-        if(found.isEmpty()){
+        // 아이디 모양이 아닌 값은 회원일 수 없다: DB에서 찾지 않고, 회원이 아닌 아이디처럼 세지도 않는다 (빈 칸, 아이디 칸에 잘못 넣은 비밀번호의 대부분).
+        // 찾기 전에 보는 까닭: members.login_id의 글자 규칙(utf8mb4_0900_ai_ci)은 악센트나 전각 글자도 같은 글자로 보아서,
+        // 모양이 아닌 값으로도 회원을 찾는다 (JM-157 PR 전 검토). 회원은 가입 때 이 모양으로만 아이디를 정했다 (SignupForm.LOGIN_ID)
+        if(!LOGIN_ID.matcher(id).matches()){
             passwordEncoder.matches(given , nobodyHash);
-            // 넣은 아이디는 남기지 않는다 (남의 아이디나 비밀번호를 아이디 칸에 잘못 넣는 일이 있다)
             userEventRecorder.record(UserEventType.LOGIN_WRONG , null , requester);
             return new Result(Outcome.WRONG , null , null , -1);
+        }
+        Optional<Member> found = memberRepository.findByLoginId(id);
+        if(found.isEmpty()){
+            return unknown(id , given , requester);
         }
         Result result = check(found.get() , given , UserEventType.LOGIN_WRONG , requester);
         if(result.outcome() == Outcome.OK){
@@ -94,6 +107,32 @@ public class LoginService {
         return check(found.get() , password == null ? "" : password , UserEventType.PASSWORD_CHECK_WRONG , requester);
     }
 
+    // 회원이 아닌 아이디 (JM-157). 회원의 아이디와 같은 수를 세고 같은 답을 한다: 5번 틀린 뒤의 남은 횟수 문구도, 10번째의 막힘도 같다.
+    // 막힘 메일만 보낼 곳이 없어 보내지 않는다. 막힌 사람은 아이디 찾기로 자기 아이디를 찾는다
+    // 걸리는 시간도 회원과 맞춘다: 회원처럼 틀린 횟수를 먼저 올려 자격을 얻고, 막혔으면 비밀번호 해시를 계산하지 않고(회원도 그렇다),
+    // 아니면 같은 비용의 해시를 한 번 계산한다. 회원의 막힘 메일은 요청 밖에서 보내서 열 번째 답을 늦추지 않는다 (LoginBlockedMail).
+    // DB 문장 수는 2 ~ 9번째가 같다 (다섯). 첫 번째, 열 번째와 막힌 뒤는 하나씩 다르다: 문장 하나는 해시 계산보다 훨씬 짧다
+    // 넣은 아이디는 기록에 남기지 않는다 (남의 아이디나 비밀번호를 아이디 칸에 잘못 넣는 일이 있다). 세는 줄에도 열쇠(LoginIdKeys)만 둔다
+    private Result unknown(String id , String given , Requester requester){
+        userEventRecorder.record(UserEventType.LOGIN_WRONG , null , requester);
+        String key = loginIdKeys.of(id);
+        if(!takeUnknownAttempt(key , Instant.now())){
+            return new Result(Outcome.LOCKED , null , null , 0);
+        }
+        passwordEncoder.matches(given , nobodyHash);
+        int left = MAX_FAILURES - unknownLoginIdRepository.failuresOf(key);
+        return left <= 0 ? new Result(Outcome.LOCKED , null , null , 0) : new Result(Outcome.WRONG , null , null , left);
+    }
+
+    // 회원이 아닌 아이디로 한 번 대 보는 자격 (회원의 MemberRepository.takeAttempt와 같다): 틀린 횟수를 먼저 하나 올린다. false면 이미 MAX_FAILURES번
+    // 처음이면 1로 줄을 만들고, 줄이 있으면 :max 아래일 때만 올린다. 같은 아이디로 같이 온 요청도 MAX_FAILURES번만 자격을 얻는다
+    private boolean takeUnknownAttempt(String key , Instant now){
+        if(unknownLoginIdRepository.insertFirst(key , now) == 1){
+            return true;
+        }
+        return unknownLoginIdRepository.takeAttempt(key , MAX_FAILURES , now) == 1;
+    }
+
     // 비밀번호를 한 번 대 본다. 틀린 횟수를 먼저 올리고 나서 맞는지 본다 (MemberRepository.takeAttempt)
     // wrongType: 틀렸을 때 남기는 기록 (로그인 화면이면 LOGIN_WRONG, 계정 화면이면 PASSWORD_CHECK_WRONG)
     private Result check(Member member , String given , UserEventType wrongType , Requester requester){
@@ -104,10 +143,11 @@ public class LoginService {
         }
         if(!passwordEncoder.matches(given , member.getPasswordHash())){
             // 열 번째로 틀린 요청 하나만 막은 때를 적고 메일을 보낸다. 같이 온 다른 요청은 막혔다는 답만 받는다
+            // 메일은 뒤에서 보낸다: 기다리면 회원의 아이디일 때만 열 번째의 답이 늦어진다 (JM-157, LoginBlockedMail)
             if(memberRepository.lockIfUsedUp(member.getId() , Instant.now() , MAX_FAILURES) == 1){
                 log.warn("Member login blocked after {} failures: memberId={}" , MAX_FAILURES , member.getId());
                 userEventRecorder.record(UserEventType.LOGIN_BLOCKED , member.getId() , requester);
-                mailer.sendLoginBlocked(member.getEmail());
+                loginBlockedMail.send(member.getEmail());
                 return new Result(Outcome.LOCKED , null , null , 0);
             }
             int left = MAX_FAILURES - memberRepository.failedLoginsOf(member.getId());

@@ -58,7 +58,7 @@ public class LoginController {
                 MemberCookies.write(request , response , MemberCookies.LOGIN , token.get() , form.isKeep() ? LoginService.KEEP : null);
                 return "redirect:/";
             }
-            // 막히기 3번 전부터 남은 횟수를 알린다. 문구는 앱 로그인 API와 같다 (LoginMessages, JM-136)
+            // 막히기 5번 전부터 남은 횟수를 알린다. 문구는 앱 로그인 API와 같다 (LoginMessages, JM-136)
             case WRONG -> model.addAttribute("loginError" , LoginMessages.wrong(result.left()));
             case LOCKED -> model.addAttribute("loginError" , LoginMessages.locked());
         }
