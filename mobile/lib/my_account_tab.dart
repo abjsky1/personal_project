@@ -73,7 +73,7 @@ class _MyAccountTabState extends State<MyAccountTab>
     }
     // 다른 탭으로 넘기면 닉네임 칸의 초점을 뗀다: 자판이 남아 보이지 않는 칸에 글자가 들어가지 않게 (PR 전 검토)
     if (!widget.active && oldWidget.active) {
-      _forgetFocus();
+      forgetFocus(context);
     }
   }
 
@@ -116,12 +116,12 @@ class _MyAccountTabState extends State<MyAccountTab>
   // [닉네임 바꾸기]: 칸에 쓴 그대로 보낸다 (앞뒤 빈칸, 글자 수, 쓸 수 있는 글자는 서버가 웹과 같은 규칙으로 본다)
   // 바꾸면 맨 위에 알림, 칸 아래 안내는 다음에 바꿀 수 있는 때. 바꾸지 못하면 칸 아래에 서버의 문구
   // 보내기 전에 칸의 초점을 떼고 화면이 그 칸을 기억하지 않게 한다: 기억이 남으면 그 뒤 비밀번호나 탈퇴 화면에 갔다 올 때
-  // 닉네임 칸에 초점이 돌아와 자판이 뜬다 (배포 뒤 사진에서 찾음. 화면을 열 때의 _forgetFocus는 이미 칸에 초점이 없어 기억을 지우지 못한다)
+  // 닉네임 칸에 초점이 돌아와 자판이 뜬다 (배포 뒤 사진에서 찾음. 화면을 열 때의 forgetFocus는 이미 칸에 초점이 없어 기억을 지우지 못한다)
   Future<void> _changeNickname() async {
     if (_changing) {
       return;
     }
-    _forgetFocus();
+    forgetFocus(context);
     _generation++;
     final sent = _nickname.text;
     final before = _account?.nickname ?? widget.user.nickname;
@@ -178,7 +178,7 @@ class _MyAccountTabState extends State<MyAccountTab>
     if (_changing) {
       return;
     }
-    _forgetFocus();
+    forgetFocus(context);
     setState(() {
       _notice = null;
       _nicknameErrors = null;
@@ -202,7 +202,7 @@ class _MyAccountTabState extends State<MyAccountTab>
     if (_changing) {
       return;
     }
-    _forgetFocus();
+    forgetFocus(context);
     setState(() {
       _nicknameErrors = null;
     });
@@ -211,14 +211,6 @@ class _MyAccountTabState extends State<MyAccountTab>
         builder: (context) => AccountWithdrawPage(api: widget.api),
       ),
     );
-  }
-
-  // 지금 초점이 있는 칸에서 초점을 떼고, 이 화면이 그 칸을 기억하지 않게 한다
-  // 화면 하나(route)는 마지막에 초점이 있던 칸을 기억했다가 위에 연 화면이 닫히면 그 칸에 초점을 되돌린다.
-  // FocusScope.of(context).unfocus()는 화면의 묶음(scope)에서 초점을 뗄 뿐 그 기억은 남는다.
-  // 칸 자신의 unfocus()는 그 기억을 지운다 (Flutter의 FocusNode.unfocus: UnfocusDisposition.scope)
-  void _forgetFocus() {
-    FocusManager.instance.primaryFocus?.unfocus();
   }
 
   // [로그아웃]: 서버에 알리고 휴대폰의 로그인을 지운다. 로그인 상태가 바뀌어 로그인 칸이 보인다 (MyPage가 다시 그린다)
@@ -410,7 +402,7 @@ class _AccountPasswordPageState extends State<AccountPasswordPage> {
       return;
     }
     // 칸 자신의 초점을 뗀다 (화면 묶음의 초점만 떼면 바꾸지 못한 뒤 찾기 화면에 갔다 오면 자판이 다시 뜬다, JM-155 리뷰)
-    forgetFocus();
+    forgetFocus(context);
     setState(() {
       _sending = true;
       _fieldErrors = {};
@@ -617,7 +609,7 @@ class _AccountWithdrawPageState extends State<AccountWithdrawPage> {
       return;
     }
     // 칸 자신의 초점을 뗀다 (화면 묶음의 초점만 떼면 바꾸지 못한 뒤 찾기 화면에 갔다 오면 자판이 다시 뜬다, JM-155 리뷰)
-    forgetFocus();
+    forgetFocus(context);
     setState(() {
       _sending = true;
       _errors = null;
@@ -915,7 +907,7 @@ class _FindPasswordLink extends StatelessWidget {
       child: Center(
         child: TextButton(
           onPressed: () async {
-            forgetFocus();
+            forgetFocus(context);
             await Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (context) => FindPasswordPage(api: api),

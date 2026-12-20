@@ -47,11 +47,6 @@ void backToMyPage(BuildContext context, String? notice) {
   }
 }
 
-// 다른 화면을 열기 전에 칸의 초점을 뗀다: 돌아올 때 그 칸에 초점이 되돌아가 자판이 뜨지 않게 (JM-154에서 찾은 것과 같다)
-void forgetFocus() {
-  FocusManager.instance.primaryFocus?.unfocus();
-}
-
 // 회원가입 (웹의 /signup): 안내, 아이디, 이메일, 비밀번호, 닉네임, 만 14세, [코드 받기], 로그인 링크, 약관 링크
 // [코드 받기]가 받아들여지면 코드 화면으로 간다. 코드 화면에서 가입이 없다는 답을 받고 돌아오면 그 문구를 [코드 받기] 아래에 보인다
 class SignupPage extends StatefulWidget {
@@ -99,7 +94,7 @@ class _SignupPageState extends State<SignupPage> {
     if (_sending) {
       return;
     }
-    forgetFocus();
+    forgetFocus(context);
     setState(() {
       _sending = true;
       _fieldErrors = {};
@@ -325,7 +320,7 @@ class _FindIdPageState extends State<FindIdPage> {
     if (_sending) {
       return;
     }
-    forgetFocus();
+    forgetFocus(context);
     setState(() {
       _sending = true;
       _emailErrors = null;
@@ -362,7 +357,7 @@ class _FindIdPageState extends State<FindIdPage> {
 
   // 비밀번호 찾기로 (이 화면 대신)
   void _openFindPassword() {
-    forgetFocus();
+    forgetFocus(context);
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
         builder: (context) => FindPasswordPage(api: widget.api),
@@ -459,7 +454,7 @@ class _FindPasswordPageState extends State<FindPasswordPage> {
     if (_sending) {
       return;
     }
-    forgetFocus();
+    forgetFocus(context);
     setState(() {
       _sending = true;
       _fieldErrors = {};
@@ -510,7 +505,7 @@ class _FindPasswordPageState extends State<FindPasswordPage> {
 
   // 아이디 찾기로 (이 화면 대신)
   void _openFindId() {
-    forgetFocus();
+    forgetFocus(context);
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(builder: (context) => FindIdPage(api: widget.api)),
     );
@@ -670,7 +665,7 @@ class _NewPasswordPageState extends State<NewPasswordPage> {
     if (_sending) {
       return;
     }
-    forgetFocus();
+    forgetFocus(context);
     setState(() {
       _sending = true;
       _fieldErrors = {};
@@ -826,7 +821,7 @@ abstract class _CodeStepState<T extends StatefulWidget> extends State<T> {
     if (_busy) {
       return;
     }
-    forgetFocus();
+    forgetFocus(context);
     setState(() {
       _sending = true;
       _codeErrors = null;
@@ -851,7 +846,7 @@ abstract class _CodeStepState<T extends StatefulWidget> extends State<T> {
     if (_busy) {
       return;
     }
-    forgetFocus();
+    forgetFocus(context);
     setState(() {
       _resending = true;
       _codeErrors = null;
@@ -1113,6 +1108,7 @@ class TermsLinks extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Future<void> open(String path) async {
+      forgetFocus(context);
       final opened = await openWebPage(api.webPage(path));
       if (!opened && context.mounted) {
         ScaffoldMessenger.of(context)

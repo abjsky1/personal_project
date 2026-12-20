@@ -309,7 +309,7 @@ class _CompFormPageState extends State<CompFormPage> {
     if (_busy) {
       return;
     }
-    FocusScope.of(context).unfocus();
+    forgetFocus(context);
     final consent = _askConsent && _consent;
     final history = _historyChecked;
     setState(() {
@@ -393,7 +393,7 @@ class _CompFormPageState extends State<CompFormPage> {
     if (id == null || _busy) {
       return;
     }
-    FocusScope.of(context).unfocus();
+    forgetFocus(context);
     setState(() {
       _sending = _Sending.delete;
       _fieldErrors = {};
@@ -433,6 +433,7 @@ class _CompFormPageState extends State<CompFormPage> {
 
   // 검사일 칸: 휴대폰의 날짜 고르기 창. 고를 수 있는 날은 2000년 1월 1일부터 오늘까지 (웹의 min, 서버의 검사와 같다)
   Future<void> _pickDay() async {
+    forgetFocus(context);
     final today = koreaToday();
     final first = DateTime(2000, 1, 1);
     var initial = _day ?? today;
@@ -470,6 +471,7 @@ class _CompFormPageState extends State<CompFormPage> {
 
   // 검사 시각 칸: 휴대폰의 시각 고르기 창. 칸과 목록처럼 24시간으로 보인다 (07:30)
   Future<void> _pickTime() async {
+    forgetFocus(context);
     final now = koreaNow();
     final picked = await showTimePicker(
       context: context,
@@ -1571,6 +1573,7 @@ class _SheetPhotoBar extends StatelessWidget {
 // 가린 결과지 사진을 화면 가득 보인다 (JM-149, 웹의 .sheet-light: 거의 검은 바탕, 오른쪽 위의 [닫기], 아무 곳이나 누르면 닫는다)
 // 두 손가락으로 벌려 크게 볼 수 있다 (웹은 휴대폰의 브라우저가 화면을 키운다). 보이는 사진은 Google에 보낸 사진 그대로다
 Future<void> showSheetPhoto(BuildContext context, Uint8List photo) {
+  forgetFocus(context);
   return showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,

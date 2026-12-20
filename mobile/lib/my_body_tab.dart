@@ -108,6 +108,11 @@ class _MyBodyTabState extends State<MyBodyTab>
     if (widget.active && !oldWidget.active && _body != null && !_busy) {
       _load(pull: false);
     }
+    // 다른 탭으로 넘기면 칸의 초점을 뗀다 (계정 탭과 같다): 화면 읽기 프로그램으로 넘기면 숫자 칸이 스스로 떼지 않아,
+    // 자판이 남아 보이지 않는 칸에 글자가 들어간다 (JM-159 PR 전 검토)
+    if (!widget.active && oldWidget.active) {
+      forgetFocus(context);
+    }
   }
 
   @override
@@ -231,7 +236,7 @@ class _MyBodyTabState extends State<MyBodyTab>
     if (body == null || _busy) {
       return;
     }
-    FocusScope.of(context).unfocus();
+    forgetFocus(context);
     final consent = _askConsent(body) && _consent;
     _generation++;
     setState(() {
@@ -302,7 +307,7 @@ class _MyBodyTabState extends State<MyBodyTab>
     if (_body == null || _busy) {
       return;
     }
-    FocusScope.of(context).unfocus();
+    forgetFocus(context);
     _generation++;
     setState(() {
       _deleting = true;
@@ -393,7 +398,7 @@ class _MyBodyTabState extends State<MyBodyTab>
     if (body == null || _busy) {
       return;
     }
-    FocusScope.of(context).unfocus();
+    forgetFocus(context);
     final changed = await Navigator.of(context)
         .push<MyBody>(MaterialPageRoute(builder: (context) => page(body)));
     if (!mounted) {
@@ -432,7 +437,7 @@ class _MyBodyTabState extends State<MyBodyTab>
     if (_body == null || _busy) {
       return;
     }
-    FocusScope.of(context).unfocus();
+    forgetFocus(context);
     _generation++;
     setState(() {
       _deletingAll = true;
