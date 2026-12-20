@@ -72,7 +72,7 @@ class _FeedbackWritePageState extends State<FeedbackWritePage> {
     if (_sending) {
       return;
     }
-    FocusScope.of(context).unfocus();
+    forgetFocus(context);
     // 로그인했으면 회원으로 남긴다: 닉네임과 비밀번호는 보내지 않는다 (JM-142)
     final member = widget.api.session.loggedIn;
     setState(() {

@@ -208,7 +208,7 @@ class _LoginFormState extends State<LoginForm> {
     }
     // 칸 자신의 초점을 뗀다. 화면 묶음의 초점만 떼면 그 기억이 남아, 로그인하지 못한 뒤
     // 가입이나 찾기 화면에 갔다 오면 칸에 초점이 돌아와 자판이 뜬다 (JM-155 리뷰, JM-154와 같은 모양)
-    forgetFocus();
+    forgetFocus(context);
     // 1. 빈 칸은 보내지 않는다 (아이디의 앞뒤 빈칸은 서버가 뗀다)
     if (_loginId.text.trim().isEmpty || _password.text.isEmpty) {
       setState(() {
@@ -244,7 +244,7 @@ class _LoginFormState extends State<LoginForm> {
     if (_sending) {
       return;
     }
-    forgetFocus();
+    forgetFocus(context);
     setState(() {
       _error = null;
     });

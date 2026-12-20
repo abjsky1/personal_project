@@ -237,7 +237,7 @@ class _FeedPageState extends State<FeedPage> {
   void _applyQuery(FeedQuery next) {
     // 1. 자판을 내리고, 검색어가 바뀌면 검색 칸의 글자도 맞춘다 (찾으면 다듬은 검색어, 전체 보기를 누르면 빈칸)
     //    필터만 바꿀 때는 칸을 그대로 둔다 ([찾기]를 누르기 전에 쓴 글자를 지우지 않게)
-    FocusScope.of(context).unfocus();
+    forgetFocus(context);
     if (next.text != _query.text) {
       _searchText.text = next.text;
     }
@@ -291,7 +291,7 @@ class _FeedPageState extends State<FeedPage> {
     if (_query.hasText) {
       _applyQuery(_query.withText(''));
     } else {
-      FocusScope.of(context).unfocus();
+      forgetFocus(context);
       _searchText.clear();
     }
   }
@@ -316,6 +316,8 @@ class _FeedPageState extends State<FeedPage> {
           !(ModalRoute.of(context)?.isCurrent ?? false)) {
         return;
       }
+      // 목록을 받는 사이 검색 칸을 다시 눌렀을 수 있어, 판을 열기 바로 전에 뗀다
+      forgetFocus(context);
       final picked = await showModalBottomSheet<FeedQuery>(
         context: context,
         // 내용이 길면 화면 높이까지 올라오되, 위의 상태 표시줄 아래에서 멈춘다 (끌기 손잡이가 가리지 않게)
@@ -356,6 +358,7 @@ class _FeedPageState extends State<FeedPage> {
 
   // 카드를 누르면 글 상세 화면으로 간다
   void _open(FeedPost post) {
+    forgetFocus(context);
     Navigator.of(context)
         .push(MaterialPageRoute(builder: (context) => _detailPage(post.id)));
   }
