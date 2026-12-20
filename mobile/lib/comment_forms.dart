@@ -603,7 +603,7 @@ class CommentInputField extends StatelessWidget {
         // 아이폰의 숫자 자판에는 닫는 단추가 없어서, 칸 밖을 누르면 자판을 내린다 (JM-135, 확정 칸의 양. 소수 칸도 같다)
         // 다른 글자 칸을 누를 때는 부르지 않는다 (글자 칸들은 한 무리라 그 칸으로 초점만 옮긴다)
         onTapOutside: number || decimal || wholeNumber
-            ? (_) => FocusManager.instance.primaryFocus?.unfocus()
+            ? (_) => forgetFocus(context)
             : null,
         style: TextStyle(
           fontSize: 16,

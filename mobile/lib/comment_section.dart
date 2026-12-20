@@ -277,8 +277,11 @@ class _CommentSectionState extends State<CommentSection>
     );
   }
 
-  // 펼치거나 접는다
+  // 펼치거나 접는다. 접기 전에 초점을 뗀다: 접는 칸이 없어지면 화면이 기억한 앞의 칸(쓰던 댓글)으로 초점이 옮겨 가 자판이 뜬다 (JM-159)
   void _toggle(Set<int> open, int id) {
+    if (open.contains(id)) {
+      forgetFocus(context);
+    }
     setState(() {
       if (!open.remove(id)) {
         open.add(id);
@@ -290,7 +293,7 @@ class _CommentSectionState extends State<CommentSection>
   // (작은 화면에서는 키보드나 화면 끝이 문구를 가릴 수 있다. 화면 읽기 프로그램은 liveRegion으로 읽는다)
   // showOnScreen: 포커스를 옮길 때 플러터가 쓰는 것과 같다. 이미 보이면 움직이지 않고, 위에 있으면 위 끝, 아래에 있으면 아래 끝에 맞춘다
   void _showFailure(GlobalKey messageKey) {
-    FocusScope.of(context).unfocus();
+    forgetFocus(context);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;
@@ -320,7 +323,7 @@ class _CommentSectionState extends State<CommentSection>
         return;
       }
       // 웹은 단 뒤 상세 화면을 다시 열어 키보드가 내려간다
-      FocusScope.of(context).unfocus();
+      forgetFocus(context);
       setState(() {
         draft.clear();
         draft.sending = false;
@@ -353,7 +356,7 @@ class _CommentSectionState extends State<CommentSection>
       if (!mounted) {
         return;
       }
-      FocusScope.of(context).unfocus();
+      forgetFocus(context);
       setState(() {
         draft.clear();
         draft.sending = false;
@@ -391,7 +394,7 @@ class _CommentSectionState extends State<CommentSection>
     }
     if (!withPassword) {
       // 묻는 창이 닫힐 때 자판이 다시 올라오지 않게 칸의 초점을 먼저 푼다 (글 삭제와 같다)
-      FocusManager.instance.primaryFocus?.unfocus();
+      forgetFocus(context);
       final yes = await askBeforeSending(context, '이 댓글을 지울까요?');
       // 묻는 사이에 화면을 나갔거나 이미 보냈으면(두 번 누름) 그만둔다
       if (!yes || !mounted || draft.sending) {
@@ -407,7 +410,7 @@ class _CommentSectionState extends State<CommentSection>
       if (!mounted) {
         return;
       }
-      FocusScope.of(context).unfocus();
+      forgetFocus(context);
       setState(() {
         draft.password.clear();
         draft.sending = false;

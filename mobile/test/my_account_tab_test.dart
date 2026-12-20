@@ -527,6 +527,26 @@ void main() {
       );
     }
 
+    // 비밀번호 바꾸기 화면의 같은 차례는 위의 초안 테스트가 본다 (JM-159: 탈퇴 쪽의 호출을 지워도 실패하는 테스트가 없던 것)
+    testWidgets('닉네임 칸을 쓰다가 탈퇴 화면에 갔다 와도 자판이 뜨지 않는다', (tester) async {
+      final (server: _, :api) = loggedIn();
+      await showAccountTab(tester, api);
+      await tester.enterText(field('닉네임'), '쓰던닉네임');
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tapShown(tester, find.text('탈퇴'));
+      expect(find.byType(AccountWithdrawPage), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(AccountWithdrawPage), findsNothing);
+      expect(
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<CommentInputField>(),
+        isNull,
+      );
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(tester.widget<TextField>(field('닉네임')).controller!.text, '쓰던닉네임');
+    });
+
     testWidgets('바꾸지 못하면 웹과 같은 자리에 서버의 문구이고 비밀번호 칸은 빈다. 로그인 값은 그대로', (
       tester,
     ) async {

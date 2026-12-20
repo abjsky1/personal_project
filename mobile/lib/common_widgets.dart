@@ -7,7 +7,20 @@ import 'package:material_ui/material_ui.dart';
 import 'styles.dart';
 
 // 여러 화면이 함께 쓰는 화면 조각: 사진, 가린 사진의 안내, 꼬리표, 안내 글, 안내 화면 (JM-90), 위 막대의 초록 단추 (JM-134),
-// 사진 찍기와 고르기 단추 (JM-149), 사진 여러 장의 그림과 넘겨 보기 (JM-152)
+// 사진 찍기와 고르기 단추 (JM-149), 사진 여러 장의 그림과 넘겨 보기 (JM-152), 칸의 초점을 떼어 자판 내리기 (JM-159)
+
+// 자판을 내린다: 이 화면의 칸에 초점이 있으면 떼고, 화면이 그 칸을 기억하지 않게 한다 (JM-159에서 한 곳으로 모았다)
+// 화면 하나(route)는 마지막에 초점이 있던 칸을 기억했다가, 위에 연 화면이나 창이 닫히면 그 칸에 초점을 되돌린다 (자판이 다시 뜬다)
+// - FocusScope.of(context).unfocus()는 화면의 묶음(scope)에서 초점을 뗄 뿐 그 기억이 남는다. 앱에서는 쓰지 않는다 (keyboard_test가 본다)
+// - 칸 자신의 unfocus()는 그 기억을 지운다 (Flutter의 FocusNode.unfocus: UnfocusDisposition.scope)
+// 칸이 있는 화면에서 보내거나 고르기 전, 다른 화면이나 창을 열기 전, 펼친 칸을 접기 전에 부른다
+// 칸에 초점이 있을 때만 기억이 지워지므로, 먼저 떼는 쪽이 이 함수여야 한다 (한 번 다른 방법으로 뗀 뒤에 불러도 기억은 남는다)
+// 초점이 다른 화면이나 위의 창에 있으면 아무것도 하지 않는다: 답을 기다리는 사이 다른 글에 댓글을 쓰고 있으면 그 자판을 내리지 않는다 (PR 전 검토)
+void forgetFocus(BuildContext context) {
+  if (FocusScope.of(context, createDependency: false).hasFocus) {
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
+}
 
 // 한국어 글이 단어 가운데에서 줄이 바뀌지 않게, 글자 사이에 "여기서 줄을 바꾸지 말라"는 보이지 않는 글자(U+2060)를 넣는다
 // 웹의 word-break: keep-all과 같은 일이다. 웹이 keep-all을 쓰는 곳에 쓴다:

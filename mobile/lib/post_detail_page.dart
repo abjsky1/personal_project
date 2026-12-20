@@ -617,7 +617,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   // "메모 수정", "글 삭제"를 누르면 그 칸을 펼치거나 접는다. 하나를 펼치면 다른 하나는 접힌다 (JM-135, 웹과 같다)
   // 메모 수정 칸을 처음 펼칠 때(저장한 뒤로는 다시 처음) 지금의 메모를 채운다. 끼니와 날짜 칸도 같다 (JM-143)
+  // 펼친 칸을 접기 전에 초점을 뗀다: 접는 칸이 없어지면 화면이 기억한 앞의 칸(쓰던 댓글)으로 초점이 옮겨 가 자판이 뜬다 (JM-159)
   void _toggleAction(PostAction action) {
+    if (_openAction != null) {
+      forgetFocus(context);
+    }
     setState(() {
       if (_openAction == action) {
         _openAction = null;
@@ -645,7 +649,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
   // 끼니와 날짜 칸의 먹은 날을 눌렀다: 날짜 고르기 창을 열고, 골랐으면 바꾼다 (JM-143)
   // 1년이 지난 글은 창이 저장된 날짜부터 열린다 (saved, 웹의 min과 같다)
   Future<void> _pickMealDay() async {
-    _closeKeyboard();
+    forgetFocus(context);
     final picked = await pickMealDay(
       context,
       _mealDraft.day,
@@ -791,7 +795,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
     if (draft.sending) {
       return;
     }
-    _closeKeyboard();
+    forgetFocus(context);
     final mine = _post?.mine ?? false;
     // 1. 빈 비밀번호는 보내지 않는다 (웹은 브라우저가 막는다. 서버도 같은 문구로 막는다)
     if (!mine && draft.password.text.isEmpty) {
@@ -867,7 +871,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
     if (draft.sending) {
       return;
     }
-    _closeKeyboard();
+    forgetFocus(context);
     final mine = _post?.mine ?? false;
     // 1. 빈 비밀번호는 보내지 않는다 (웹은 브라우저가 막는다)
     if (!mine && draft.password.text.isEmpty) {
@@ -935,6 +939,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
     if (draft == null) {
       return;
     }
+    // 접기 전에 초점을 뗀다 (_toggleAction과 같다)
+    if (draft.open) {
+      forgetFocus(context);
+    }
     setState(() {
       draft.open = !draft.open;
     });
@@ -955,7 +963,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
     if (draft == null || draft.sending) {
       return;
     }
-    _closeKeyboard();
+    forgetFocus(context);
     // 내 글이면 비밀번호 없이 로그인으로 (null, JM-136), 방금 올린 글이면 그때의 비밀번호, 아니면 칸에 넣은 비밀번호
     final String? password;
     if (draft.mine) {
@@ -1101,12 +1109,6 @@ class _PostDetailPageState extends State<PostDetailPage> {
     if (mounted && widget.api.session.token != sentToken) {
       _load();
     }
-  }
-
-  // 자판을 내린다 (JM-135). 묻는 창이 닫히면 플러터는 이 화면이 마지막으로 기억한 칸에 초점을 되돌려 자판이 다시 올라온다
-  // (아이폰의 숫자 자판에는 닫는 단추도 없다). 칸의 초점을 칸에서 직접 풀면 화면이 기억한 칸도 지워진다
-  void _closeKeyboard() {
-    FocusManager.instance.primaryFocus?.unfocus();
   }
 
   // 칸 아래의 문구가 보이게 화면을 움직인다 (사진 올리기 화면과 같다: 이미 보이면 그대로 둔다)

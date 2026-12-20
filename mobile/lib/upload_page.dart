@@ -156,7 +156,7 @@ class _UploadPageState extends State<UploadPage> {
     setState(() {
       _picking = true;
     });
-    FocusScope.of(context).unfocus();
+    forgetFocus(context);
     try {
       final photos = await widget.picker.pickMany(
         source,
@@ -237,10 +237,8 @@ class _UploadPageState extends State<UploadPage> {
   }
 
   // 먹은 날 칸을 눌렀다: 날짜 고르기 창을 열고, 다른 날을 골랐으면 바꾼다 (회원이 직접 바꾼 것이 된다)
-  // 자판은 칸의 초점을 직접 풀어 내린다 (글 화면의 _closeKeyboard와 같다). FocusScope.of(context).unfocus()는
-  // 화면이 기억한 칸을 지우지 않아, 창이 닫히면 메모 칸에 초점이 돌아와 자판이 다시 올라온다 (JM-143 PR 전 검토)
   Future<void> _changeDay() async {
-    FocusManager.instance.primaryFocus?.unfocus();
+    forgetFocus(context);
     final picked = await pickMealDay(context, _eatenOn);
     if (!mounted || picked == null || _sending) {
       return;
@@ -261,7 +259,7 @@ class _UploadPageState extends State<UploadPage> {
     if (_sending || _picking) {
       return;
     }
-    FocusScope.of(context).unfocus();
+    forgetFocus(context);
     final photos = _photos;
     // 1. 10MB가 넘는 사진이 한 장이라도 있으면 보내기 전에 막는다 (웹과 같다. 큰 파일을 끝까지 보낸 뒤에 거절당하면 그동안 기다려야 한다)
     if (photos.any((photo) => photo.bytes.length > maxPhotoBytes)) {
