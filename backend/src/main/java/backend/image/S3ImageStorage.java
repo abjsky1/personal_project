@@ -92,18 +92,19 @@ public class S3ImageStorage implements ImageStorage, DisposableBean {
     // → 역할의 권한이 어느 쪽이어도 없는 사진은 없는 사진으로 다룬다.
     //
     // 403을 모두 없는 사진으로 보지는 않는다: 읽기 권한이나 암호화 키(KMS)가 막힌 고장까지 404가 되면
-    // 사이트의 사진이 모두 사라져도 에러 경보가 울리지 않고, 뒤에서 도는 일꾼(태그 채우기)은 다시 하지 않을 실패로 센다.
-    // 그래서 S3가 막힌 권한의 이름을 적어 주었고 그것이 목록 권한이 아니면(s3:GetObject, kms:Decrypt 등) 고장으로 보고 그대로 던진다
+    // 사이트의 사진이 모두 사라져도 에러 경보가 울리지 않고, 뒤에서 도는 일꾼(태그 채우기)은 기다리는 대신 세 번뿐인 기회를 쓴다.
+    // 그래서 S3가 적어 준 까닭이 목록 권한일 때와 까닭이 아예 없을 때만 없는 사진으로 보고,
+    // 다른 까닭(s3:GetObject나 kms:Decrypt가 막힘, 암호화 키가 없음 등)이 적혀 있으면 고장으로 보고 그대로 던진다
     private static boolean isMissingAnsweredAs403(S3Exception e){
         AwsErrorDetails details = e.awsErrorDetails();
         // 403에는 서버 시계 어긋남(RequestTimeTooSkewed) 같은 것도 있다 → 오류 이름이 AccessDenied인 것만
         if(e.statusCode() != 403 || details == null || !"AccessDenied".equals(details.errorCode())){
             return false;
         }
-        // 막힌 권한이 적힌 모양: "User: ... is not authorized to perform: s3:GetObject on resource: ... because ..."
-        // 까닭 없이 "Access Denied"만 오면 없는 파일로 본다
+        // 까닭이 적힌 모양: "User: ... is not authorized to perform: s3:ListBucket on resource: ... because ..."
+        // 까닭이 없는 모양: "Access Denied"
         String message = details.errorMessage();
-        return message == null || !message.contains("not authorized to perform") || message.contains("s3:ListBucket");
+        return message == null || message.equals("Access Denied") || message.contains("s3:ListBucket");
     }
 
     // S3에서 파일 하나를 지운다 (JM-132, 보관함의 완전 삭제). 없는 파일을 지워도 S3는 성공으로 답한다 → 다시 눌러도 된다.

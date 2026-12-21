@@ -108,7 +108,9 @@ class S3ImageStorageTest {
             USER + "is not authorized to perform: s3:GetObject on resource: \"arn:aws:s3:::test-bucket/images/" + KEY + "\""
                     + " with an explicit deny in a resource-based policy",
             USER + "is not authorized to perform: kms:Decrypt on the resource associated with this ciphertext"
-                    + " because no identity-based policy allows the kms:Decrypt action"})
+                    + " because no identity-based policy allows the kms:Decrypt action",
+            "The ciphertext refers to a customer master key that does not exist, does not exist in this region,"
+                    + " or you are not allowed to access."})
     void 읽기나_암호화_키가_막힌_403은_던진다(String message){
         answerError(403 , "AccessDenied" , message);
 
